@@ -1,6 +1,6 @@
 <div align="center">
 
-# Tuber Studio
+# Aqua Studio
 
 **大肥鱼工坊：面向创作者的自部署 AI 创作搭档与虚拟直播工作台（Aqua / 大肥鱼）——四支柱元认知 Agent、自主运营、Remotion 制片、OBS 直播舞台与内嵌 Aqua 桌宠（`0.3.0`）。**
 
@@ -20,7 +20,7 @@
 
 ---
 
-**大肥鱼工坊（Tuber Studio）**是号主与 **Aqua**共同使用的自部署创作搭档。在首页告诉她要调研的内容，你可以一边聊天一边让她去后台看视频、查出处，稍后在任意设备上打开带时码的私有提纲，指定需要微调的地方。工坊独占持有目标、来源、成品版本、记忆、授权与平台回执；独立工作站网关通过标准 API 提供长上下文推理、全双工语音与生图能力。你也完全可以替换自己的角色卡、形象和音色。
+**大肥鱼工坊（Aqua Studio）**是号主与 **Aqua**共同使用的自部署创作搭档。在首页告诉她要调研的内容，你可以一边聊天一边让她去后台看视频、查出处，稍后在任意设备上打开带时码的私有提纲，指定需要微调的地方。工坊独占持有目标、来源、成品版本、记忆、授权与平台回执；独立工作站网关通过标准 API 提供长上下文推理、全双工语音与生图能力。你也完全可以替换自己的角色卡、形象和音色。
 
 > “小鱼，帮我准备下场直播。看看这个视频的 P2，挑两个适合开场的片段，带上时码和出处，先别发。”
 
@@ -45,7 +45,7 @@ flowchart LR
 
 | 仓库 | 定位 | 运行载体 |
 |---|---|---|
-| [**Tuber_Studio**](https://github.com/4everWZ/Tuber_Studio) | 自部署 AI 创作搭档与虚拟直播工作台（Agent、社区运营、OBS 舞台、Remotion 制片与内嵌桌宠） | Linux / Windows 工作站与浏览器 |
+| [**AquaStudio**](https://github.com/4everWZ/AquaStudio) | 自部署 AI 创作搭档与虚拟直播工作台（Agent、社区运营、OBS 舞台、Remotion 制片与内嵌桌宠） | Linux / Windows 工作站与浏览器 |
 | [**AquaAvatar**](https://github.com/4everWZ/AquaAvatar) | 独立 Windows Tauri 2 多桌宠宿主、WebGL 2.5D 共享引擎（`0.3.0`）、Blender/WebP 管线与 Jetson 32K 聊天 | Windows 11 + Jetson Orin Nano 8GB |
 | [**omni-avatar-api**](https://github.com/4everWZ/omni-avatar-api) | 自部署多模态推理网关（双卡 `TP=2` Qwen4-35B-A3B 262K、纯 CPU 全双工、Qwen3-TTS、faster-whisper、FLUX.2-klein + LoRA） | 双 RTX 3090 Linux 工作站 |
 

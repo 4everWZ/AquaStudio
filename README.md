@@ -1,6 +1,6 @@
 <div align="center">
 
-# Tuber Studio
+# Aqua Studio
 
 **Self-hosted AI creative partner & VTuber workbench for Aqua (*Da-Fei-Yu* / 大肥鱼) — 4-pillar metacognitive agent, community ops, Remotion video studio, OBS live stage, and embedded Aqua Pets (0.3.0).**
 
@@ -20,7 +20,7 @@ English · [简体中文](README.zh-CN.md)
 
 ---
 
-Tuber Studio is a self-hosted creative partner for a channel owner. Ask **Aqua** to research material, keep chatting while she works, then open the private result and tell her which part to change. Studio owns the goals, sources, editions, memories, authorizations, and platform receipts, while a separate workstation gateway provides Omni inference, voice, and image generation over an API. You can also bring your own character card, artwork, and voice.
+Aqua Studio is a self-hosted creative partner for a channel owner. Ask **Aqua** to research material, keep chatting while she works, then open the private result and tell her which part to change. Studio owns the goals, sources, editions, memories, authorizations, and platform receipts, while a separate workstation gateway provides Omni inference, voice, and image generation over an API. You can also bring your own character card, artwork, and voice.
 
 > “Help me prep for my next stream. Watch part two of this video and pick two clips I could open with. Include timestamps and sources, and keep the brief private.”
 
@@ -45,7 +45,7 @@ flowchart LR
 
 | Repository | Role | Target Hardware |
 |---|---|---|
-| [**Tuber_Studio**](https://github.com/4everWZ/Tuber_Studio) | Self-hosted AI creative partner & VTuber workbench (agent, ops, OBS stage, Remotion video, embedded Aqua Pets) | Linux / Windows workstation & browser |
+| [**AquaStudio**](https://github.com/4everWZ/AquaStudio) | Self-hosted AI creative partner & VTuber workbench (agent, ops, OBS stage, Remotion video, embedded Aqua Pets) | Linux / Windows workstation & browser |
 | [**AquaAvatar**](https://github.com/4everWZ/AquaAvatar) | Standalone Windows Tauri 2 desktop companion, WebGL 2.5D shared runtime (`0.3.0`), Blender/WebP pipeline & Jetson 32K edge chat | Windows 11 + Jetson Orin Nano 8GB |
 | [**omni-avatar-api**](https://github.com/4everWZ/omni-avatar-api) | Self-hosted multimodal inference gateway (`TP=2` Qwen4-35B-A3B 262K, CPU full-duplex voice/vision, Qwen3-TTS, faster-whisper, FLUX.2-klein + LoRA) | Dual RTX 3090 Linux workstation |
 
@@ -95,7 +95,7 @@ See [Deployment & Dev Guide](docs/guides/deployment.md#提交前检查) for the 
 
 ## Acknowledgements
 
-Tuber Studio's original code and documentation are licensed under the [MIT License](LICENSE). Bundled third-party code, character artwork, and voice recordings retain the terms listed with their sources.
+Aqua Studio's original code and documentation are licensed under the [MIT License](LICENSE). Bundled third-party code, character artwork, and voice recordings retain the terms listed with their sources.
 
 See [Codex notices](third_party/openai-codex/NOTICE) for bundled third-party materials.
 

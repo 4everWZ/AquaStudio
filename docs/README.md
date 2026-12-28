@@ -69,9 +69,9 @@
 
 按原项目阶段查实现、复现步骤和当时的评估。
 
-- 设备与语音 · [Jetson 本地语音](https://github.com/4everWZ/Tuber_Studio/tree/archive/jetson-local-speech) · [分布式 Gemma](https://github.com/4everWZ/Tuber_Studio/tree/archive/distributed-gemma)
-- 角色与训练 · [MiniCPM 角色实验](https://github.com/4everWZ/Tuber_Studio/tree/archive/minicpm-grounded-oc) · [大肥鱼动漫角色训练](https://github.com/4everWZ/Tuber_Studio/tree/archive/dafeiyu-anime-training)
-- 主线演进 · [Omni 接入前的 9B 版本](https://github.com/4everWZ/Tuber_Studio/tree/archive/pre-omni-9b) · [创作 Agent 改版前](https://github.com/4everWZ/Tuber_Studio/tree/archive/pre-creative-agent)
+- 设备与语音 · [Jetson 本地语音](https://github.com/4everWZ/AquaStudio/tree/archive/jetson-local-speech) · [分布式 Gemma](https://github.com/4everWZ/AquaStudio/tree/archive/distributed-gemma)
+- 角色与训练 · [MiniCPM 角色实验](https://github.com/4everWZ/AquaStudio/tree/archive/minicpm-grounded-oc) · [大肥鱼动漫角色训练](https://github.com/4everWZ/AquaStudio/tree/archive/dafeiyu-anime-training)
+- 主线演进 · [Omni 接入前的 9B 版本](https://github.com/4everWZ/AquaStudio/tree/archive/pre-omni-9b) · [创作 Agent 改版前](https://github.com/4everWZ/AquaStudio/tree/archive/pre-creative-agent)
 
 ## 关联仓库
 
