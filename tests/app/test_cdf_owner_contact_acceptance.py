@@ -132,6 +132,7 @@ async def test_real_app_chat_commitment_preferred_qq_wechat_dm_filters_recheck_r
             assert runtime.owner_contact.preferred_channel() == "qq"
 
             # Enable operations and disable quiet hours on heartbeat; keep surface_to_chat=True to prove NO Chat+QQ double send!
+            runtime.store.set("browsing_policy", {"autonomous_window": {"enabled": False}})
             runtime.operations.configure({"enabled": True, "emergency": False}, account_id=studio_acct, character=runtime.character)
             now = [time.time() + 20.0]
             runtime.heartbeat._clock = lambda: now[0]

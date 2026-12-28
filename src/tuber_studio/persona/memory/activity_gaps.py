@@ -56,7 +56,8 @@ def latest_autonomous_activity(store, character, account_id, now):
     return max((ts for ts in timestamps if ts is not None), default=None)
 
 
-def previous_owner_contact(store, memory, scope, now):
+def previous_owner_contact(store, memory, scope, now, *, exclude_request_id=None):
+    """Find the last prior contact; the turn being delivered is not its own predecessor."""
     preference = owner_history_preference(store, scope.principal, scope.character_id)
     if not preference["history_enabled"] or not store.one(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='operator_chat_turns'"
@@ -68,8 +69,9 @@ def previous_owner_contact(store, memory, scope, now):
         "AND json_extract(result,'$.account_id')=? AND json_extract(result,'$.owner_source')=? "
         "AND COALESCE(json_extract(result,'$.conversation_id'),character_id)=? "
         "AND length(trim(message))>0 AND COALESCE(json_extract(result,'$.assistant_only'),0)=0 AND created_at<=? "
-        "ORDER BY created_at DESC,request_id DESC LIMIT 1",
-        (scope.character_id, scope.character_version, scope.account_id, scope.principal, conversation, now),
+        "AND (? IS NULL OR request_id<>?) ORDER BY created_at DESC,request_id DESC LIMIT 1",
+        (scope.character_id, scope.character_version, scope.account_id, scope.principal, conversation, now,
+         exclude_request_id, exclude_request_id),
     )
     identity = (scope.account_id, scope.character_id, scope.character_version)
     if row and _parse_unix_ts(row["created_at"]) and memory.history_turn_available(identity, "turn:" + row["request_id"], scope.principal):

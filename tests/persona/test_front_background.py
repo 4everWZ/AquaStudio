@@ -59,6 +59,7 @@ def test_stored_experiences_follow_last_available_topic_only():
     assert front_background(card, "说说你的经历")[0] == experience
     assert front_background(card, "你以前有什么经历？")[0] == experience
     assert not front_background(card, "讲讲你以前在火星采矿的事")
+    assert front_background(card, "讲讲你以前在雾港寻铃的事情") == [experience]
     assert front_background(card, "后来呢？", history=history) == [experience]
     assert front_background(card, "你是谁？后来呢？", history=history) == [experience]
     saved = {"text": "算术题", "event_id": "雾港寻铃"}

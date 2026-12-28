@@ -694,6 +694,14 @@ async def finish_comment_round(browsing_service):
     return row
 
 
+async def cache_comment_work(browsing_service):
+    """A comment-only visit can answer a native mention using previously read work."""
+    _, material = await browsing_service.evidence.prepare_light(BV, browsing_service.effective())
+    row = {"account_id": "100", "character_id": browsing_service.runtime.character["id"]}
+    assert any(part.get("segments") for part in material["parts"])
+    browsing_service.repo.save_watch_evidence(row, BV, {"material": material})
+
+
 def stamp(value):
     return dt.datetime.fromisoformat(value).timestamp()
 

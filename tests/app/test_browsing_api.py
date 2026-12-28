@@ -263,8 +263,11 @@ def test_comment_workbench_combines_public_drafts_and_redacts_handoff(admin):
     assert not admin.app.state.bilibili_account.adapter.sent
 
 
-@pytest.mark.parametrize("clear_account_cache", [False, True])
-def test_unified_operations_requires_explicit_restart_activation(settings, clear_account_cache):
+@pytest.mark.parametrize(("clear_account_cache", "restart_mode"), [
+    (False, "resume"), (True, "resume"), (False, "stopped"), (True, "stopped"),
+    (False, "other_account"), (False, "revised_character"),
+])
+def test_unified_operations_restores_only_current_authorized_scope(settings, clear_account_cache, restart_mode):
     with TestClient(make_app(settings)) as first:
         first.post("/api/v1/system/auth/login", json={"token": settings.admin_token}).raise_for_status()
         path = "/api/v1/operations/discovery"
@@ -272,6 +275,7 @@ def test_unified_operations_requires_explicit_restart_activation(settings, clear
             "discovery_enabled": True,
             "top_level_enabled": True,
             "top_level_auto_publish": True,
+            "autonomous_window": {"enabled": False},
         }).raise_for_status()
         assert first.put(path, json={"enabled": True}).status_code == 405
         response = first.post("/api/v1/operations/automation/enable", json={"enabled": True}).raise_for_status().json()
@@ -290,20 +294,46 @@ def test_unified_operations_requires_explicit_restart_activation(settings, clear
             and item["video_id"] == intent["target"]["bvid"]
             for item in first.get(f"{queue}?view=history").raise_for_status().json()["items"]
         )
+        if restart_mode == "stopped":
+            first.post("/api/v1/operations/automation/enable", json={"enabled": False}).raise_for_status()
         if clear_account_cache:
             first.app.state.browsing.store.set("browsing_discovery_account", None)
-    with TestClient(make_app(settings)) as second:
+    restarted = make_app(settings)
+    if restart_mode == "other_account":
+        restarted.state.bilibili_account.adapter.account = "101"
+        restarted.state.bilibili_account.credentials = {"sessdata": "another-session", "csrf": "another-csrf"}
+    elif restart_mode == "revised_character":
+        restarted.state.store.save_character(restarted.state.runtime.character)
+    with TestClient(restarted) as second:
         second.post("/api/v1/system/auth/login", json={"token": settings.admin_token}).raise_for_status()
         state = second.get(path).json()
-        assert state["state"] == "off" and not state["enabled"]
-        assert state["last_round"] and state["sent"] == 1
-        activity = second.get(path + "/records?recent=true").json()["activity"]
-        assert any(row["status"] == "published" and row["title"] == "盐水实验" for row in activity)
-        assert not second.get("/api/v1/operations/automation").json()["active_round"]
-        assert second.get("/api/v1/operations/intents").json()[0]["status"] == "published"
+        policy = second.get("/api/v1/operations/automation").json()["policy"]
+        if restart_mode == "resume":
+            assert state["state"] in {"waiting", "running"} and state["enabled"] and policy["enabled"]
+        else:
+            assert state["state"] == "off" and not state["enabled"] and not policy["enabled"]
+            assert not second.get("/api/v1/operations/automation").json()["active_round"]
+        if restart_mode in {"resume", "stopped"}:
+            assert state["last_round"]
+            # Discovery's counter belongs to the selected round, not the
+            # previous round when an authorized runner has already resumed.
+            rounds = second.get("/api/v1/operations/rounds").raise_for_status().json()
+            original = next(row for row in rounds if row["id"] == intent["round_id"])
+            assert original["public_published"] == 1
+            assert sum(row["public_published"] for row in rounds) == 1
+            selected_round = state["active_round"] or state["last_round"]
+            selected = next(row for row in rounds if row["id"] == selected_round["id"])
+            assert state["sent"] == selected["public_published"]
+            activity = second.get(path + "/records?recent=true").json()["activity"]
+            assert any(row["status"] == "published" and row["title"] == "盐水实验" for row in activity)
+            restored = second.get("/api/v1/operations/intents").json()
+            assert len(restored) == 1 and restored[0]["id"] == intent["id"] and restored[0]["status"] == "published"
+        elif restart_mode == "other_account":
+            assert state["last_round"] is None
+            assert second.get(path + "/records?recent=true").json()["activity"] == []
         assert not second.app.state.bilibili_account.adapter.sent
-        second.app.state.bilibili_account.credentials = {"sessdata": "another-session", "csrf": "another-csrf"}
-        second.app.state.bilibili_account.adapter.account = "101"
+        second.app.state.bilibili_account.credentials = {"sessdata": "switched-session", "csrf": "switched-csrf"}
+        second.app.state.bilibili_account.adapter.account = "102"
         assert second.get(path).json()["last_round"] is None
         assert second.get(path + "/records?recent=true").json()["activity"] == []
 

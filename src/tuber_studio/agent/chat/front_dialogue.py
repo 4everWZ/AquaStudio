@@ -254,6 +254,7 @@ async def generate_chat_reply(context: ChatContext, char, account, request_id, d
     store = getattr(runtime, "store", None)
     world = runtime.world_state.owner_context(
         char, account, temporary=data.temporary, focused=discussed_facts is not None, cues=data.message,
+        contact_request_id=request_id,
     )
     relationship = world.relationship
     activity_summary = world.activity

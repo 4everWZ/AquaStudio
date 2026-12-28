@@ -211,7 +211,18 @@ async def test_work_plan_uses_capabilities_and_current_request_instead_of_repeat
     monkeypatch.setattr(runtime.llm, "generate_assistant_json", model, raising=False)
     monkeypatch.setattr(runtime.live.game_livestream, "status",
                         lambda: {"active_status": {"summary": "还有 7 格没浇水。"}})
-    assert (await turn(client, "陪我说会儿话", stream=True))["reply_text"] == "聊会儿呀。"
+    # A done event generated after recording this turn still uses its real predecessor.
+    request = {"request_id": str(uuid4()), "message": "陪我说会儿话"}
+    response = (await client.post(CHAT + "/stream", json=request)).raise_for_status()
+    first = next(json.loads(part.split("\ndata: ")[1]) for part in response.text.split("\n\n")
+                 if part.startswith("event: done"))
+    assert first["reply_text"] == "聊会儿呀。"
+    persisted = runtime.store.one("SELECT result FROM operator_chat_turns WHERE request_id=?", (request["request_id"],))
+    audit = json.loads(persisted["result"])["organized_memory"]["owner_gaps"]
+    assert audit["contact"]["at"] == 101 and audit["contact_request_id"] == request["request_id"]
+    # Exact immediate retry has no new model call, no duplicate and no spurious revocation notice.
+    assert (await client.post(CHAT, json=request)).raise_for_status().json()["reply_text"] == first["reply_text"]
+    assert calls == ["route", "front"]
     assert (await turn(client, "田里还有什么活？"))["reply_text"] == "还有 7 格没浇水。"
     assert calls == ["route", "front", "route"]
     assert (await client.get(CHAT)).json()["turns"][0]["reply_text"] == old_reply

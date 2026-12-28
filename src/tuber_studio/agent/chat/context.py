@@ -227,7 +227,7 @@ class ChatContext:
             portable = " OR json_extract(result,'$.private_owner')=?"
             bindings.append(self.private_owner)
         rows = self.store.all(
-            "SELECT request_id,message,result,character_version FROM operator_chat_turns WHERE character_id=? AND "
+            "SELECT request_id,message,result,character_version,created_at FROM operator_chat_turns WHERE character_id=? AND "
             "COALESCE(json_extract(result,'$.conversation_id'),character_id)=? AND "
             "COALESCE(json_extract(result,'$.owner_source')=?,1) AND json_type(result,'$.call_origin') IS NULL AND "
             "(json_extract(result,'$.private')=1 OR json_extract(result,'$.assistant_read_scope')=?) AND "
@@ -253,8 +253,12 @@ class ChatContext:
                 except MemoryChanged:
                     continue
             readback = saved.get("assistant_read_scope") == read_scope
+            memory_audit = saved.get("organized_memory")
+            contact_history = memory_audit and self.runtime.world_state.owner_contact_history_available(
+                memory_audit, char, account, row["request_id"], row["created_at"],
+            )
             if (not readback and (not saved.get("private") or saved.get("memory_intent", "chat") != "chat")
-                    or saved.get("organized_memory") or saved.get("memory") or saved.get("task_reference")):
+                    or (memory_audit and not contact_history) or saved.get("memory") or saved.get("task_reference")):
                 continue
             if not (discussion or readback or saved.get("assistant_context")):
                 continue

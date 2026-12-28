@@ -5,12 +5,13 @@ import json
 
 import pytest
 
-from tests.support.operations_helpers import BV, comment, enable_comment_choices, finished
+from tests.support.operations_helpers import BV, cache_comment_work, comment, enable_comment_choices, finished
 from tests.support.operations_helpers import browsing as browsing
 
 
 async def test_discovery_uses_verified_addressee_at_enqueue_and_before_automatic_send(browsing, monkeypatch):
     await enable_comment_choices(browsing, monkeypatch)
+    await cache_comment_work(browsing)
     elsewhere = comment() | {
         "content": "@Aqua 你上周的二创视频是怎么做的？",
         "mentions": [{"uid": "299", "name": "Aqua"}],
@@ -56,6 +57,22 @@ async def test_discovery_uses_verified_addressee_at_enqueue_and_before_automatic
     published = await browsing.publish(intent["id"])
     assert published["status"] == "published"
     assert len(browsing.adapter.sent) == 1
+
+
+async def test_discovery_defers_verified_mention_without_read_work(browsing, monkeypatch):
+    _, calls = await enable_comment_choices(browsing, monkeypatch, automatic=True)
+    invited = comment() | {"mentions": [{"uid": "100", "name": "Aqua"}]}
+
+    async def fetch(*args, **kwargs):
+        return {"items": [invited]}
+
+    monkeypatch.setattr(browsing.adapter, "fetch", fetch)
+    await finished(browsing, automatic=True, video_only=True)
+    event = browsing.store.one("SELECT status,error FROM browsing_events WHERE kind='comment_visit'")
+    assert event == {"status": "skipped", "error": "评论扫描缺少原片材料，留待提及通知取材"}
+    assert calls == [("CandidateBatchPlan", "background")]
+    assert not browsing.intents() and not browsing.adapter.sent
+    assert not any(call[0] == "subtitles" for call in browsing.adapter.calls)
 
 
 async def test_fixed_comment_page_blocks_next_batch_and_survives_restart(browsing, monkeypatch):

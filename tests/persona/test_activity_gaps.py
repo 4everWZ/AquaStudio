@@ -72,8 +72,33 @@ async def test_world_gaps_distinguish_runtime_activity_and_current_owner_history
         assert "收到搭档发言" not in world.owner_context(char, account, focused=True).text_context()
         assert "收到搭档发言" not in str(world.social_context(char, account, "qq", "other", channel="direct_message"))
         runtime.validate_memory_delivery(context.audit)
+        mixed = world.owner_context(char, account, contact_request_id="returning-turn")
+        assert not world.owner_contact_history_available(mixed.audit, char, account, "returning-turn", now - 1)
+        # A later ordinary startup no longer projects the earlier recovery event.
+        runtime.store.set("system_runtime_started_at", now)
+        bound = world.owner_context(char, account, contact_request_id="returning-turn")
+        owner_turn("returning-turn", now - 1)
+        runtime.validate_memory_delivery(bound.audit)
+        assert world.owner_contact_history_available(bound.audit, char, account, "returning-turn", now - 1)
+        assert not world.owner_contact_history_available(bound.audit, char, "other", "returning-turn", now - 1)
+        assert not world.owner_contact_history_available(
+            bound.audit | {"organized_memory": [{"id": "other"}]}, char, account, "returning-turn", now - 1,
+        )
+        # Another independently recorded inbound contact still invalidates the in-flight gap.
+        owner_turn("other-valid-contact", now - .5)
+        with pytest.raises(MemoryChanged, match="联系记录"):
+            runtime.validate_memory_delivery(bound.audit)
+        # Past delivery stays historical even when another authorized contact has arrived.
+        assert world.owner_contact_history_available(bound.audit, char, account, "returning-turn", now - 1)
+        runtime.store.execute("INSERT INTO memory_source_tombstones VALUES(?,?,?)", (principal, char["id"], "turn:actual"))
+        assert not world.owner_contact_history_available(bound.audit, char, account, "returning-turn", now - 1)
+        runtime.store.execute("DELETE FROM memory_source_tombstones WHERE owner=? AND character=? AND source_key=?",
+                              (principal, char["id"], "turn:actual"))
+        # Restore the fixture for the permission and conversation regression below.
+        runtime.store.execute("DELETE FROM operator_chat_turns WHERE request_id IN ('returning-turn','other-valid-contact')")
 
         history_preference(runtime, False)
+        assert not world.owner_contact_history_available(bound.audit, char, account, "returning-turn", now - 1)
         with pytest.raises(MemoryChanged):
             runtime.validate_memory_delivery(context.audit)
         assert "收到搭档发言" not in world.owner_context(char, account).text_context()

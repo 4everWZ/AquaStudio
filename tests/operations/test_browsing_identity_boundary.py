@@ -152,7 +152,7 @@ def test_plain_text_at_handles_without_structured_mentions_flag_third_party_dial
     assert {"Eeeveevee", "Mocha_Eeeveevee"} <= names
 
 
-def test_floor_branch_frames_third_party_public_comments_neutrally_and_gates_zhao_mao():
+def test_floor_branch_keeps_video_ownership_separate_from_who_was_addressed():
     card = {
         "id": "whale",
         "name": "Aqua",
@@ -187,7 +187,7 @@ def test_floor_branch_frames_third_party_public_comments_neutrally_and_gates_zha
         video_author={"uid": "88888", "name": "原作UP", "is_self": False},
     )
     public_text = "\n".join(m["content"] for m in render_openai_messages(tree, public_branch.node_id))
-    assert "第三方作者，不是你" in public_text
+    assert "other_creator｜视频作者：原作UP (UID:88888)" in public_text
     assert "当前浏览到的公开评论（作者：路人" in public_text
     assert "请针对 路人" not in public_text
     assert "切勿对号入座" in public_text
@@ -204,7 +204,9 @@ def test_floor_branch_frames_third_party_public_comments_neutrally_and_gates_zha
     )
     direct_text = "\n".join(m["content"] for m in render_openai_messages(tree, direct_branch.node_id))
     assert "请针对 粉丝" in direct_text
-    assert "炸毛纠正" in direct_text
+    assert "other_creator｜视频作者：原作UP (UID:88888)" in direct_text
+    assert "对方正在直接 @ 或回复本账号" in direct_text
+    assert "你是这条视频的 UP 主" not in direct_text
 
     public_prompt = render_self_model_prompt(
         build_metacognitive_profile(card, channel="video_browsing", self_actor=self_actor),

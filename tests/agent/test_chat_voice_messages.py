@@ -35,6 +35,8 @@ async def test_owner_dispatch_routes_voice_once_and_rechecks_call_permission(set
     app = create_app(settings, adapter=ControlledPlatform())
     runtime = app.state.runtime
     contacts = runtime.owner_contact
+    runtime.store.set("browsing_policy", {"autonomous_window": {"enabled": False}})
+    runtime.operations.configure({"enabled": True}, account_id="100", character=runtime.character)
     runtime.heartbeat.configure({"quiet_hours_start": "", "quiet_hours_end": ""})
     spoken = []
 

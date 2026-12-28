@@ -122,6 +122,8 @@ async def test_observation_hook_isolates_plugins_respects_policy_and_blocks_sile
     store = runtime.store
     char_id = store.character()["id"]
     ledger = runtime.observation_ledger
+    store.set("browsing_policy", {"autonomous_window": {"enabled": False}})
+    runtime.operations.configure({"enabled": True}, account_id="900", character=runtime.character)
 
     registry = runtime.plugins.get_registry("observation")
     # Disable network feed polling in test and register synthetic plugins.

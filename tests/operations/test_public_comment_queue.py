@@ -5,6 +5,7 @@ import pytest
 
 from tests.support.operations_helpers import (
     BV,
+    cache_comment_work,
     enable_comment_choices,
     finish_comment_round,
     finished,
@@ -120,6 +121,7 @@ async def test_duplicate_notification_and_visit_share_context(browsing, monkeypa
 @pytest.mark.parametrize("earlier_page", [False, True])
 async def test_operator_reply_is_rechecked_when_publishing_a_prepared_visit_draft(browsing, monkeypatch, earlier_page):
     await enable_comment_choices(browsing, monkeypatch)
+    await cache_comment_work(browsing)
     source = item("601") | {"mentions": [{"uid": "100", "name": "鱼鱼"}]}
     items = [source, item("602", uid="100", parent="999")]
 
@@ -269,6 +271,7 @@ async def test_comment_like_after_reply_quota_is_full_is_single_and_reconcilable
     await enable_comment_choices(browsing, monkeypatch, automatic=True)
     await browsing.configure({"comment_like_enabled": True, "comment_like_auto_publish": mode != "review",
                               "max_replies_per_video": 1})
+    await cache_comment_work(browsing)
     monkeypatch.setattr(browsing.comments, "publication_limits", lambda: {"max_per_day": 1})
     generate = browsing.runtime.operation_llm.generate_json
     offered = []

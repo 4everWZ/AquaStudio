@@ -732,6 +732,9 @@ async def test_heartbeat_runs_dreaming_and_goals_respecting_toggles(settings, mo
     app = create_app(settings, adapter=ControlledPlatform())
     runtime = app.state.runtime
     char = runtime.character
+    account_id = await runtime.account.account_id()
+    runtime.store.set("browsing_policy", {"autonomous_window": {"enabled": False}})
+    runtime.operations.configure({"enabled": True}, account_id=account_id, character=char)
 
     dream_calls: list[str] = []
 
@@ -743,6 +746,7 @@ async def test_heartbeat_runs_dreaming_and_goals_respecting_toggles(settings, mo
 
     due_goal = runtime.goals.create_goal(
         {
+            "account_id": account_id,
             "character_id": char["id"],
             "scope": "owner",
             "domain": "general",
@@ -763,7 +767,7 @@ async def test_heartbeat_runs_dreaming_and_goals_respecting_toggles(settings, mo
         ControlOp(domain="persona", target="always_on_activity_enabled", value=False),
         scope="persistent",
     )
-    await runtime.heartbeat.tick(snapshot={"account_id": "", "control_state": "off", "hot_topics": []})
+    await runtime.heartbeat.tick(snapshot={"account_id": account_id, "control_state": "running", "hot_topics": []})
     assert dream_calls == []
     assert runtime.goals.get_goal(due_goal.id).status == "active"
 
@@ -778,7 +782,7 @@ async def test_heartbeat_runs_dreaming_and_goals_respecting_toggles(settings, mo
         ControlOp(domain="persona", target="always_on_activity_enabled", value=True),
         scope="persistent",
     )
-    await runtime.heartbeat.tick(snapshot={"account_id": "", "control_state": "off", "hot_topics": []})
+    await runtime.heartbeat.tick(snapshot={"account_id": account_id, "control_state": "running", "hot_topics": []})
     assert set(dream_calls) == {"owner", "public"}
     assert runtime.goals.get_goal(due_goal.id).status == "active"
     assert runtime.goals.get_goal(due_goal.id).checkpoint.state.get("task_id")

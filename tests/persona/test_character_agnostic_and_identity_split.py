@@ -341,7 +341,8 @@ def test_comments_strict_self_channel_vs_other_creator_and_dynamic_aliases():
     )
     other_msgs = render_openai_messages(tree, other_branch.node_id)
     other_prompt = "\n".join(m["content"] for m in other_msgs)
-    assert "other_creator" in other_prompt and "第三方作者，不是你" in other_prompt and "切勿对号入座" in other_prompt
+    assert "other_creator｜视频作者：其他UP (UID:99999)" in other_prompt
+    assert "切勿对号入座" in other_prompt and "你是这条视频的 UP 主" not in other_prompt
     _assert_no_legacy_leaks("\n".join(m["content"] for m in other_msgs[1:]))
 
     # Timeline speaker_role uses character_name (default "当前角色")

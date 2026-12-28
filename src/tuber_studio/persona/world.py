@@ -109,7 +109,7 @@ class WorldState:
             character_id, account_id=account_id, scope="owner", tz_name=self.timezone(), now=now,
         )
 
-    def owner_context(self, character, account_id, *, temporary=False, focused=False, cues=None):
+    def owner_context(self, character, account_id, *, temporary=False, focused=False, cues=None, contact_request_id=None):
         """Shared by Studio text and voice. Never use this context for an external recipient."""
         relation = self.relationships.owner_view(
             character, account_id, self.memory, temporary=temporary, affect=self.affect,
@@ -139,10 +139,14 @@ class WorldState:
                 recent = latest_autonomous_activity(self.store, character, account, now)
                 if elapsed := long_gap(recent, now=now, timezone=self.timezone()):
                     lines.append(f"本账号该角色上次记录到自主浏览或运营送达为{elapsed}。")
-            if contact := previous_owner_contact(self.store, self.memory, relation.scope, now):
+            if contact := previous_owner_contact(
+                self.store, self.memory, relation.scope, now, exclude_request_id=contact_request_id,
+            ):
                 if elapsed := long_gap(contact["at"], now=now, timezone=self.timezone()):
                     lines.append(f"在当前工作台会话，上次收到搭档发言为{elapsed}。")
                     gaps["contact"] = contact
+                    if contact_request_id is not None:
+                        gaps["contact_request_id"] = contact_request_id
             if self._reassessment_context:
                 commitments = self._reassessment_context(account, character["id"], relation.scope.principal)
                 if commitments:
@@ -182,12 +186,29 @@ class WorldState:
                 raise MemoryChanged("号主关系或历史授权已变化，请重新生成")
             if "runtime" in gaps and self.memory.current_downtime(character["id"], character["version"]) != gaps["runtime"]:
                 raise MemoryChanged("工作台恢复记录已变化，请重新生成")
-            if "contact" in gaps and previous_owner_contact(self.store, self.memory, current, time.time()) != gaps["contact"]:
+            if "contact" in gaps and previous_owner_contact(
+                self.store, self.memory, current, time.time(), exclude_request_id=gaps.get("contact_request_id"),
+            ) != gaps["contact"]:
                 raise MemoryChanged("原会话的联系记录或授权已变化，请重新生成")
             if "commitments" in gaps and (not self._reassessment_context or self._reassessment_context(
                 current.account_id, current.character_id, current.principal,
             ) != gaps["commitments"]):
                 raise MemoryChanged("约定已重新安排或结束，请重新生成")
+
+    def owner_contact_history_available(self, audit, character, account, request_id, at):
+        """A delivered gap-only reply may remain in its original authorized conversation."""
+        if not isinstance(audit, dict) or set(audit) != {"owner_gaps"}:
+            return False
+        gaps = audit["owner_gaps"]
+        if (set(gaps) != {"scope", "contact", "contact_request_id"}
+                or gaps["contact_request_id"] != request_id):
+            return False
+        current = self.relationships.owner_scope(character, account, self.memory)
+        if current is None or list(current) != gaps["scope"]:
+            return False
+        return previous_owner_contact(
+            self.store, self.memory, current, at, exclude_request_id=request_id,
+        ) == gaps["contact"]
 
     def social_context(self, character, account_id, platform, uid, *, channel):
         """Project the current relationship and discrete affect, independently of fictional stories."""
