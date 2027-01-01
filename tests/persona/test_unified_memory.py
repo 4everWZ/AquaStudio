@@ -98,9 +98,10 @@ def test_comment_thread_context_keeps_16_turns_and_speaker_roles():
          "display_name": f"用户{i}", "content": f"楼内第{i}条"}
         for i in range(1, 20)
     ]
+    receipt = {"confirmed_ids": {"3"}, "provenance": {"3": "autonomous"}}
     ctx = comment_thread_context(
         items[-1], items, {"root": "1", "parent": "19"},
-        account_id="100", resource_author_uid="200", confirmed_ids={"3"},
+        account_id="100", resource_author_uid="200", **receipt,
     )
     assert len(ctx["timeline"]) == 16
     assert ctx["timeline"][0]["comment_id"] == "1"
@@ -109,7 +110,7 @@ def test_comment_thread_context_keeps_16_turns_and_speaker_roles():
     assert role_by_id["19"] == "评论者"
     ctx_early = comment_thread_context(
         items[3], items[:6], {"root": "1", "parent": "4"},
-        account_id="100", resource_author_uid="200", confirmed_ids={"3"},
+        account_id="100", resource_author_uid="200", **receipt,
     )
     early_roles = {entry["comment_id"]: entry["speaker_role"] for entry in ctx_early["timeline"]}
     assert early_roles["1"] == "UP主"
@@ -119,7 +120,7 @@ def test_comment_thread_context_keeps_16_turns_and_speaker_roles():
 
     ctx_named = comment_thread_context(
         items[3], items[:6], {"root": "1", "parent": "4"},
-        account_id="100", resource_author_uid="200", confirmed_ids={"3"}, character_name="星璃",
+        account_id="100", resource_author_uid="200", character_name="星璃", **receipt,
     )
     named_roles = {entry["comment_id"]: entry["speaker_role"] for entry in ctx_named["timeline"]}
     assert named_roles["3"] == "星璃"

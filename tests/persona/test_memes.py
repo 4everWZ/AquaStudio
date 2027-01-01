@@ -341,7 +341,7 @@ def test_database_storage_path_is_not_trusted(catalog, store):
 async def test_selector_inherits_parent_budget_and_counts_actual_native_usage(
     catalog, image, settings, store
 ):
-    asset = await register(catalog, image)
+    asset = await register(catalog, image, usage_triggers=["谢谢", "你好"])
     repository = BrowsingRepository(store)
     parent, _ = repository.create_round(
         "900", store.character(), BrowsingPolicy(max_model_calls=1).model_dump(), 0, True
@@ -378,6 +378,8 @@ async def test_selector_inherits_parent_budget_and_counts_actual_native_usage(
     runtime = SimpleNamespace(operation_llm=model)
     try:
         with GenerationMeter(repository, parent["id"]):
+            assert await select_meme(runtime, catalog, store.character(), {"text": "今天开心"}, "开心") is None
+            assert not calls and repository.round(parent["id"])["budget"]["model_calls"] == 0
             selected = await select_meme(runtime, catalog, store.character(), {"text": "谢谢"}, "不客气呀")
             assert selected["asset_id"] == asset["asset_id"]
             with pytest.raises(ValueError, match="预算耗尽"):

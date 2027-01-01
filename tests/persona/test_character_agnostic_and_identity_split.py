@@ -347,10 +347,25 @@ def test_comments_strict_self_channel_vs_other_creator_and_dynamic_aliases():
 
     # Timeline speaker_role uses character_name (default "当前角色")
     items = [{"comment_id": "1", "thread_id": "1", "platform_user_id": "55001", "display_name": "星璃Official", "content": "你好"}]
-    ctx_default = comment_thread_context(items[0], items, {"root": "1", "parent": "1"}, account_id="55001", confirmed_ids={"1"})
+    target = {"root": "1", "parent": "1"}
+    for receipts, source, expected in (
+        ({"1"}, {}, "同账号发言（执笔人未确认）"),
+        (set(), {"1": "autonomous"}, "同账号发言（执笔人未确认）"),
+        ({"1"}, {"1": "owner_manual"}, "同账号发言（号主手动提交）"),
+    ):
+        context = comment_thread_context(
+            items[0], items, target, account_id="55001", confirmed_ids=receipts,
+            provenance=source, character_name="星璃",
+        )
+        assert context["timeline"][0]["speaker_role"] == expected
+        assert context["root"]["speaker_role"] == expected
+    ctx_default = comment_thread_context(
+        items[0], items, target, account_id="55001", confirmed_ids={"1"}, provenance={"1": "autonomous"},
+    )
     assert ctx_default["timeline"][0]["speaker_role"] == "当前角色"
     ctx_named = comment_thread_context(
-        items[0], items, {"root": "1", "parent": "1"}, account_id="55001", confirmed_ids={"1"}, character_name="星璃"
+        items[0], items, target, account_id="55001", confirmed_ids={"1"}, provenance={"1": "autonomous"},
+        character_name="星璃",
     )
     assert ctx_named["timeline"][0]["speaker_role"] == "星璃"
 

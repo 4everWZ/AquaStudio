@@ -308,12 +308,14 @@ async def test_usage_scope_enforced_on_dynamic_channel_only(settings, store, run
     png_all = _pattern_png((96, 96))
     png_inter = _solid_gradient_png((96, 96))
     all_meme = await catalog.register(
-        "whale", png_all, title="公开表情", emotions=["cheerful"], source=SOURCE, license=LICENSE, usage_scope="all_channels"
+        "whale", png_all, title="公开表情", emotions=["cheerful"], source=SOURCE, license=LICENSE,
+        usage_scope="all_channels", usage_triggers=["好耶"],
     )
     inter_meme = await catalog.register(
         "whale",
         png_inter,
         title="互动专属表情",
+        usage_triggers=["好耶"],
         emotions=["shy"],
         source={"kind": "bilibili_comment", "author": "网友"},
         license=LICENSE,
@@ -332,18 +334,27 @@ async def test_usage_scope_enforced_on_dynamic_channel_only(settings, store, run
 
     llm = SelectorLLM()
     fake_rt = SimpleNamespace(operation_llm=llm)
+    # A generic mood cannot qualify a picture. Both assets qualify for the explicit positive cue.
+    assert await select_meme(fake_rt, catalog, "whale", {"text": "今天开心"}, "今天开心", mode="dynamic") is None
+    assert not llm.offered_schemas
     dyn_pick = await select_meme(fake_rt, catalog, "whale", {"text": "今天开心"}, "好耶", mode="dynamic")
     assert dyn_pick["asset_id"] == all_meme["asset_id"]
     dyn_enum = llm.offered_schemas[-1]["properties"]["asset_id"]["anyOf"][1]["enum"]
     assert dyn_enum == [all_meme["asset_id"]]
+    await select_meme(fake_rt, catalog, "whale", {"text": "今天开心"}, "好耶", mode="direct_message")
+    dm_enum = llm.offered_schemas[-1]["properties"]["asset_id"]["anyOf"][1]["enum"]
+    assert set(dm_enum) == {all_meme["asset_id"], inter_meme["asset_id"]}
 
     # 2. OperationImages: dynamic shortlist excludes interaction_only and rejects GalleryImage if interaction_only
     store.set("illustration_policy", {"use_memes": True, "generate_images": False})
     images = runtime.operation_images
     images.catalog = catalog
     dyn_scope = ops_images.ImageScope(account_id="owner", character_id="whale", channel="dynamic", source_id="post-1")
-    job = images.decide(dyn_scope, request_key="dyn-k1", context={"source": "测试"}, draft="互动专属表情")
+    job = images.decide(dyn_scope, request_key="dyn-k1", context={"source": "测试"}, draft="好耶，互动专属表情")
     row = store.one("SELECT * FROM operation_image_jobs WHERE job_id=?", (job["job_id"],))
+    # A cue found only in external evidence cannot authorize a public reaction.
+    evidence_only = json.loads(row["material"]) | {"draft": "互动专属表情", "context": {"source": "好耶"}}
+    assert not images._choice_material(dyn_scope, {"material": json.dumps(evidence_only)})["gallery"]
     material = images._choice_material(dyn_scope, row)
     assert [item["asset_id"] for item in material["gallery"]] == [all_meme["asset_id"]]
 
