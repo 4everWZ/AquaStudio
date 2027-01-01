@@ -110,6 +110,84 @@ async def test_receipt_selects_exact_id_and_reports_hidden_without_resending():
     assert result["status"] == "not_visible" and result["receipt"]["rpid"] == "300"
 
 
+def native_nested_replies():
+    parent = reply(rpid=200, parent=100, mid=800, member={"mid": "800", "uname": "原楼观众"})
+    sent = reply(mid=900, member={"mid": "900", "uname": "Aqua"}, content={
+        "message": f"回复 @原楼观众 : {TEXT}", "members": [{"mid": 800, "uname": "原楼观众"}],
+    })
+    for item in (parent, sent):
+        item.update({f"{key}_str": str(item[key]) for key in ("rpid", "oid", "root", "parent")})
+    return [parent, sent]
+
+
+@pytest.mark.parametrize("case", [
+    "visible", "hidden", "unknown_rpid", "different_rpid", "missing_parent", "wrong_parent_resource",
+    "wrong_parent_uid", "wrong_parent_name", "duplicate_parent", "duplicate_receipt", "wrong_receipt_uid",
+    "wrong_receipt_parent", "modified_body", "noncanonical_address", "wrong_implicit_member", "wrong_member_name",
+    "extra_member", "missing_member", "explicit_mention", "not_name_checked", "root_reply",
+])
+async def test_known_native_nested_reply_address_requires_exact_binding_and_sole_implicit_member(case):
+    parent, sent = native_nested_replies()
+    records = [parent, sent]
+    target = TARGET | {"resource_type": "video", "verify_mention_names": True, "mentions": []}
+    receipt = {"rpid": "300"}
+    if case == "hidden":
+        sent["invisible"] = True
+    elif case == "unknown_rpid":
+        receipt = None
+    elif case == "different_rpid":
+        receipt = {"rpid": "301"}
+    elif case == "missing_parent":
+        records = [sent]
+    elif case == "wrong_parent_resource":
+        parent.update(oid=124, oid_str="124")
+    elif case == "wrong_parent_uid":
+        parent["mid"] = 801
+    elif case == "wrong_parent_name":
+        parent["member"]["uname"] = "另一个观众"
+    elif case == "duplicate_parent":
+        records.insert(0, copy.deepcopy(parent))
+    elif case == "duplicate_receipt":
+        records.append(copy.deepcopy(sent))
+    elif case == "wrong_receipt_uid":
+        sent["mid"] = 901
+    elif case == "wrong_receipt_parent":
+        sent["parent"] = 201  # string ID still says original, inconsistent raw data
+    elif case == "modified_body":
+        sent["content"]["message"] += "额外内容"
+    elif case == "noncanonical_address":
+        sent["content"]["message"] = f"回复 @原楼观众：{TEXT}"
+    elif case == "wrong_implicit_member":
+        sent["content"]["members"][0]["mid"] = 801
+    elif case == "wrong_member_name":
+        sent["content"]["members"][0]["uname"] = "同UID的别名"
+    elif case == "extra_member":
+        sent["content"]["members"].append({"mid": 801, "uname": "其他观众"})
+    elif case == "missing_member":
+        sent["content"]["members"] = []
+    elif case == "explicit_mention":
+        target["mentions"] = [{"uid": "800", "name": "原楼观众"}]
+    elif case == "not_name_checked":
+        target["verify_mention_names"] = False
+    elif case == "root_reply":
+        target["parent"] = target["root"]
+        sent.update(parent=100, parent_str="100")
+    calls = []
+    async def handle(request):
+        calls.append(request)
+        assert request.method == "GET" and request.url.path == "/x/v2/reply/reply"
+        return httpx.Response(200, json={"code": 0, "data": {"replies": records}})
+    async with adapter_for(handle) as adapter:
+        result = await adapter.reconcile_publication(target, author_uid="900", text=TEXT, started_at=100, receipt=receipt)
+    assert len(calls) == 1
+    if case in {"visible", "hidden"}:
+        assert result["status"] == ("visible" if case == "visible" else "not_visible")
+        assert result["receipt"] == {"platform": "bilibili", "rpid": "300", "oid": "123", "type": 1,
+                                     "root": "100", "parent": "200"}
+    else:
+        assert result["status"] in {"check_failed", "not_found"} and "receipt" not in result
+
+
 @pytest.mark.parametrize("kind", [11, 17])
 async def test_top_level_dynamic_comment_uses_actual_type_and_zero_parent(kind):
     target = {"oid": "123", "type": kind, "root": "0", "parent": "0"}

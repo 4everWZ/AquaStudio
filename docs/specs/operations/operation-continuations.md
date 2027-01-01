@@ -39,6 +39,6 @@ OperationsPolicy.max_recoveries默认8，可配置0..64，0关闭平台明确拒
 管理端通过 `GET /api/v1/operations/recovery-policy` 读取恢复策略，修改时使用同一路径的 `PUT`。`POST /api/v1/operations/continuations/{channel}/{local_id}/resume` 由原服务重新核验目标、来源与角色。
 
 - 生成检查点可经原任务队列按只读预览继续。指定视频预览保留原视频、来源和模式，不能由自主选题替换。达到单轮预算时保留已经完成的结果与进度。
-- 发送结果未知时，只核对原账号、目标、正文、必要附件与真实回执。唯一正向命中才追加 `resolution` 并完成本地记录。`not_found`、`ambiguous`、`unsupported` 或核对失败都保留未知。已保存正向结果后本地记账失败，可再次核对并幂等完成记账，公开可见性独立保留。
+- 发送结果未知时，只核对原账号、目标、正文、必要附件与真实回执。视频嵌套回复在已有平台 rpid、实际父评与账号严格匹配时，可识别 B 站附加的精确回复地址和唯一对应隐式成员；原批准正文必须逐字一致，隐式路由不当作用户显式提及。没有已知 rpid 或实际父评时不使用此规则。唯一正向命中才追加 `resolution` 并完成本地记录。`not_found`、`ambiguous`、`unsupported` 或核对失败都保留未知。已保存正向结果后本地记账失败，可再次核对并幂等完成记账，公开可见性独立保留。
 
 [带图主评核对与恢复实测](../../../evaluations/results/20261221-receipt-recovery.md)覆盖未命中、原目标保护、自动收件和指定预览。成功命中、并发核对与迟到结果另见[隔离回放](../../../tests/operations/test_picture_receipts.py)。

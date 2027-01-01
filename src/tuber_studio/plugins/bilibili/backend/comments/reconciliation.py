@@ -143,6 +143,53 @@ async def _picture_comment_records(read, params, cutoff, coverage):
     return None
 
 
+def _native_nested_reply_address(records, row, *, expected, oid, root, parent, author, text):
+    """Recognize only the target address inserted by Bilibili for a known reply.
+
+    This is not an authored mention or loose body normalization. Both comments
+    must occur in the same read with their actual IDs, resource and account.
+    """
+    def exact_id(item, field, value):
+        return _raw_id(item, field) == value and _id(item.get(field)) == value
+
+    def selected(identity):
+        found = []
+        for item in records:
+            try:
+                if _raw_id(item, "rpid") == identity:
+                    found.append(item)
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
+        return found
+
+    try:
+        parent_rows = selected(parent)
+        if len(parent_rows) != 1 or len(selected(expected)) != 1:
+            return False
+        original = parent_rows[0]
+        target_uid = _id(original["member"]["mid"])
+        target_name = original["member"]["uname"]
+        if (target_uid == author or not isinstance(target_name, str) or not target_name
+                or target_name != target_name.strip() or any(c in target_name for c in "\r\n\x00")
+                or original.get("invisible") in (True, 1, "1")):
+            return False
+        for item, identifier, uid in ((row, expected, author), (original, parent, target_uid)):
+            if (not exact_id(item, "rpid", identifier) or not exact_id(item, "oid", oid)
+                    or not exact_id(item, "root", root) or item.get("type") != 1
+                    or type(item.get("type")) is not int or _id(item["member"]["mid"]) != uid
+                    or _id(item.get("mid")) != uid):
+                return False
+        if (not exact_id(row, "parent", parent)
+                or not exact_id(original, "parent", _raw_id(original, "parent"))
+                or row["content"]["message"] != f"回复 @{target_name} : {text}"):
+            return False
+        members = row["content"].get("members")
+        return (isinstance(members, list) and len(members) == 1
+                and _id(members[0]["mid"]) == target_uid and members[0].get("uname") == target_name)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return False
+
+
 async def reconcile_comment(read, target, *, author_uid, text, started_at, receipt=None):
     """Use raw root/parent fields, never previews or a caption alone for an uploaded picture."""
     coverage = {"scope": "first_page_only", "page": 1, "page_size": 20}
@@ -192,13 +239,22 @@ async def reconcile_comment(read, target, *, author_uid, text, started_at, recei
                     _raw_id(row, "root", zero=True) != root
                     or _raw_id(row, "parent", zero=True) != parent
                     or _id(row["member"]["mid"]) != author
-                    or row["content"]["message"] != text
                     or (not expected and _timestamp(row.get("ctime")) < cutoff)
                     or ("oid" in row and _id(row["oid"]) != oid)
                     or ("type" in row and (type(row["type"]) is not int or row["type"] != kind))
                 ):
                     continue
                 members = row["content"].get("members") or []
+                if row["content"]["message"] != text:
+                    if not (expected and kind == 1 and target.get("resource_type", "video") == "video"
+                            and root != "0" and root != parent and not picture and not expected_uids
+                            and target.get("verify_mention_names")
+                            and _native_nested_reply_address(records, row, expected=expected, oid=oid, root=root,
+                                                            parent=parent, author=author, text=text)):
+                        continue
+                    # The verified native address is routing metadata, not an
+                    # explicit mention that the caller requested to publish.
+                    members = []
                 if picture:
                     pictures = row["content"].get("pictures")
                     if (
