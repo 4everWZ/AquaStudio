@@ -9,6 +9,8 @@
     pnpm --dir frontend run build
     uv run python -m tuber_studio --port 8020
 
+发布 Python wheel 时先构建当前工作台，再执行 `uv run --locked python tools/ci/check_wheel.py` 核对所有已安装插件的清单、后端入口和实际静态资源。检查使用临时构建目录。制作保留的安装包另执行 `uv build --wheel`。删除或添加插件后必须重新构建前端，避免沿用上次的专用组件。
+
 工作台和 Vitest 直接编译 `remotion-studio/src` 的共享镜头组件，但使用 `frontend` 锁定的 React 和 Remotion，与预览播放器共用同一上下文。前端构建与测试无需安装 `remotion-studio/node_modules`；独立渲染器仍使用自己的 npm 锁文件。
 
 `pnpm --dir frontend run build` 将前端多入口产物构建到 `src/tuber_studio/web_dist/`（`.gitignore` 排除，不入库）。工作台默认在 `http://127.0.0.1:8020`（或经 `TUBER_WEB_PREFIX=/dafeiyu` 配置子路径挂载 `<base href="/dafeiyu/">`）。配置读取业务目录的 `studio.json`，新装以 `config/studio.example.json` 为模板。运行中的正式实例通过 `/api/v1/system/settings/*` 保存更改。

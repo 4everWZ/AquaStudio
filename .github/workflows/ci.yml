@@ -102,6 +102,8 @@ jobs:
           uv run --locked python tools/ci/export_openapi.py --check
           pnpm --dir frontend run check:openapi
           pnpm --dir frontend run build
+      - name: Verify bundled plugins and built UI in the wheel
+        run: uv run --locked python tools/ci/check_wheel.py
       - name: Image decoder and Chinese fonts for rendering contracts
         timeout-minutes: 6
         run: |
