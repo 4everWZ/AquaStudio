@@ -60,6 +60,7 @@ export interface ChatTurn {
   message_id?: string | null;
   assistant_message_id?: string | null;
   execution?: { execution_id: string; status: "queued" | "running" | "dispatching" | "completed" | "failed" | "cancelled"; retryable?: boolean };
+  topic?: { id: string; depth: number; revision: string };
   reply_anchor?: { message_id: string; text?: string; unavailable?: boolean };
   submission?: Omit<ChatSubmissionPayload, "message">;
   message?: string;

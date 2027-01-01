@@ -153,6 +153,10 @@ def register_agent_routes(
     async def get_turn(request_id: UUID):
         return operator_chat.visible_turn(operator_chat.current_turn(str(request_id), read_only=True))
 
+    @app.get(prefix + "/chat/turns/{request_id}/topic", dependencies=deps, responses=ERROR_RESPONSES, tags=["agent"])
+    async def topic_path(request_id: UUID):
+        return operator_chat.topic_path(str(request_id))
+
     @app.get(prefix + "/chat/turns/{request_id}/picture", dependencies=deps, tags=["agent"], response_class=Response,
              responses={200: {"content": {"image/png": {}}}, **ERROR_RESPONSES})
     async def private_picture(request_id: UUID):

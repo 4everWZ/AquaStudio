@@ -298,7 +298,7 @@ class ChatTransport:
             if not result.get("organized_memory"):
                 result["private_owner"] = ctx.private_owner
         self.executions.complete(database, result, request_id, char, message)
-        if (not call_origin and (result.get("assistant_context") or result.get("assistant_read_scope"))
+        if (not call_origin and not result.get("topic") and (result.get("assistant_context") or result.get("assistant_read_scope"))
                 and history_preference(ctx.runtime)["history_enabled"]):
             ctx.runtime.context.mark_transcript_dirty(database, ctx.scope(char), char)
 
@@ -478,8 +478,8 @@ class ChatTransport:
                     for ref in (audit or {}).get("organized_memory", [])
                     if "source_key" in ref
                 }
-                if routing_active:
-                    pinned_ids = self.executions.history_sources(request_id) if admitted and not data.reply_to_message_id else None
+                if routing_active and not data.reply_to_message_id:
+                    pinned_ids = self.executions.history_sources(request_id) if admitted else None
                     captured_history = ctx.assistant_history(
                         char, account, full_turns=uses_model_card, recalled_sources=recalled_sources,
                         include_source_ids=True, source_ids=set(pinned_ids) if pinned_ids is not None else None,
@@ -487,7 +487,7 @@ class ChatTransport:
                     actual_ids = [item["_source_id"] for item in captured_history if "_source_id" in item]
                     if pinned_ids is not None and actual_ids != pinned_ids:
                         raise HTTPException(409, "原执行引用的私聊历史已变化，请重新提出消息")
-                    if admitted and not data.reply_to_message_id:
+                    if admitted:
                         self.executions.history_sources(request_id, actual_ids)
                     history = captured_history if uses_model_card else [
                         {k: v for k, v in item.items() if not k.startswith("_")} for item in captured_history
@@ -498,7 +498,7 @@ class ChatTransport:
 
             anchor = self.executions.current_anchor(request_id, pending.conversation) if admitted else None
             if anchor:
-                history = anchor["messages"]
+                history = anchor["history"]
                 task_context = {"reply_anchor": {"message_id": anchor["message_id"], "role": anchor["role"]}}
                 if objects := ctx.conversation_objects(char, account, turn_id=anchor["request_id"]):
                     task_context["objects"] = objects
@@ -514,7 +514,9 @@ class ChatTransport:
                 if card_policy and card_policy != history_preference(runtime):
                     raise HTTPException(409, "历史引用设置已变化，请重新发送")
                 if anchor:
-                    self.executions.current_anchor(request_id, pending.conversation)
+                    if (history_use != history_preference(runtime)
+                            or anchor != self.executions.current_anchor(request_id, pending.conversation)):
+                        raise HTTPException(409, "引用内容或授权已经变化，请重新选择引用。")
                 elif history_use and (
                     history_use != history_preference(runtime)
                     or captured_history != ctx.assistant_history(
@@ -545,6 +547,14 @@ class ChatTransport:
             ctx.check_scope(char, account)
             if data.call_scope and data.call_scope != object_scope(runtime):
                 raise HTTPException(409, "通话授权已变化，请重新开始通话")
+
+            if (not anchor and admitted and routing_active and intent.action == "chat" and not intent.reference
+                    and intent._history_quote is not None and history):
+                validate_history()
+                anchor = self.executions.select_topic(request_id, pending.conversation, captured_history, intent._history_quote)
+                # A new topic or ambiguous quote has no implicit transcript. Only
+                # an authorized, unique match can narrow this read-only reply.
+                history = anchor["history"] if anchor else []
 
             recorded = False
 
@@ -581,7 +591,7 @@ class ChatTransport:
                             history_policy = history_preference(runtime)
                             world = runtime.world_state.owner_context(char, account, cues=data.message, contact_request_id=request_id)
                             relationship = world.relationship
-                            if history_policy["history_enabled"]:
+                            if history_policy["history_enabled"] and not anchor:
                                 relation = {"tier": relationship.tier}
                                 if relationship.affect_projection and relationship.affect_projection.tone_hint:
                                     relation["tone_hint"] = relationship.affect_projection.tone_hint
@@ -609,10 +619,13 @@ class ChatTransport:
                                     event,
                                     account_facts=operating_account_facts(runtime.account.status()),
                                     memories=world.saved,
+                                    history=history if anchor else (),
                                     memory_notes=memory_notes,
                                     tier=relationship.tier,
                                     affect_projection=relationship.affect_projection,
                                 )
+                                if anchor:
+                                    validate_history()
                                 reply_obj = await chat_model_provider(runtime).generate(messages, char, event["event_id"], source_text=data.message)
                             if history_policy != history_preference(runtime):
                                 raise HTTPException(409, "私聊历史设置已变化，请重新生成")
@@ -625,11 +638,12 @@ class ChatTransport:
                         except (ValueError, TimeoutError, httpx.HTTPError) as error:
                             raise HTTPException(503, "暂时无法生成回复，请重试。") from error
                         ctx.check_scope(char, account)
-                        runtime.context.record(
-                            scope, char, event,
-                            None if "memory_preference_revision" in offline_audit else reply_obj.spoken_text,
-                            "operator_chat", memory_kind="operator_private",
-                        )
+                        if not anchor:
+                            runtime.context.record(
+                                scope, char, event,
+                                None if "memory_preference_revision" in offline_audit else reply_obj.spoken_text,
+                                "operator_chat", memory_kind="operator_private",
+                            )
                     result = {"reply_text": reply_obj.spoken_text, "emotion": reply_obj.emotion, "card": None, "private": True}
                     if "memory_preference_revision" in offline_audit:
                         result["organized_memory"] = {
@@ -673,6 +687,7 @@ class ChatTransport:
                             notes=notes,
                             audit=chat_audit,
                             history=history,
+                            topic=anchor and anchor["topic"],
                             emit=emit,
                             clock_fields=intent._clock_fields,
                             discussed=discussed,
@@ -778,7 +793,7 @@ class ChatTransport:
                         result["assistant_read_scope"] = permission[0]
 
             ctx.check_scope(char, account, account_may_resolve=True)
-            if used_front_dialogue:
+            if used_front_dialogue and not anchor:
                 event = {"event_id": "operator:" + request_id, "text": data.message, "sender_name": owner_address_label(char), "is_operator": True}
                 runtime.context.record(
                     ctx.scope(char), char, event, None if audit else result["reply_text"],
@@ -884,7 +899,7 @@ class ChatTransport:
                 except TimeoutError:
                     yield ": keepalive\n\n"
                     continue
-                if name == "done" and value.get("memory_dependent") and not data.temporary:
+                if name == "done" and (value.get("memory_dependent") or value.get("topic")) and not data.temporary:
                     try:
                         value = self.ctx.visible_turn(self.ctx.current_turn(request_id, read_only=True))
                     except HTTPException:

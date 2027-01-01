@@ -152,6 +152,9 @@ class OperatorChat:
     def visible_turn(self, row):
         return self.context.visible_turn(row)
 
+    def topic_path(self, request_id):
+        return self.transport.executions.topic_path(request_id)
+
     def history(self, limit, before):
         return self.transport.history(limit, before)
 

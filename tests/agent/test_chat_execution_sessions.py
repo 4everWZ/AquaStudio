@@ -288,3 +288,148 @@ async def test_failed_execution_refresh_returns_exact_authorized_user_submission
     assert attempts[0] == attempts[1]
     if kind == "anchor":
         assert restored["reply_anchor"] == refreshed["reply_anchor"]
+
+
+async def test_topic_paths_resume_after_idle_and_rebuild_without_siblings(studio, monkeypatch):
+    rt, client = studio
+    rt.browsing.discovery.remember_account("100")
+    seen = {}
+
+    async def route(ctx, char, account, request_id, data, *args, **kwargs):
+        seen[data.message] = kwargs["history"]
+        result = ChatIntent(action="chat")
+        result._identity_reply = True
+        result._reply_markdown = data.message + " replied"
+        return result
+
+    monkeypatch.setattr(turn_router, "route_chat_turn", route)
+    a = await turn(client, "根对话")
+    b = await turn(client, "剪辑方案", reply_to_message_id=a["assistant_message_id"])
+    sibling = await turn(client, "独立脚本", reply_to_message_id=a["assistant_message_id"])
+    await turn(client, "其他安排")
+    # Simulate cold messages from the previous day.
+    rt.store.execute("UPDATE operator_chat_turns SET created_at = created_at - 86400")
+    c = await turn(client, "第二镜头", reply_to_message_id=b["assistant_message_id"], stream=True)
+    assert c["topic"]["id"] == a["request_id"] and c["topic"]["depth"] == 2
+    assert [item["content"] for item in seen["第二镜头"]] == ["根对话", "根对话 replied", "剪辑方案", "剪辑方案 replied"]
+    path = f"{CHAT}/turns/{c['request_id']}/topic"
+    messages = (await client.get(path)).raise_for_status().json()["messages"]
+    assert [item["text"] for item in messages] == [item["content"] for item in seen["第二镜头"]] + ["第二镜头", "第二镜头 replied"]
+    assert "独立脚本" not in str(messages)
+    # Selecting a user's own text should not include the old answer or its ancestors.
+    await turn(client, "只引用一句", reply_to_message_id=b["message_id"])
+    assert seen["只引用一句"] == [{"role": "user", "content": "剪辑方案"}]
+    row = rt.store.one("SELECT result FROM operator_chat_turns WHERE request_id=?", (c["request_id"],))
+    assert "剪辑方案" not in row["result"]
+    # Do not serve a projection assembled from a different edition of otherwise visible messages.
+    sql = "UPDATE operator_chat_turns SET result=? WHERE request_id=?"
+    stale = json.loads(row["result"])
+    stale["topic"]["revision"] = "outdated"
+    rt.store.execute(sql, (json.dumps(stale), c["request_id"]))
+    assert (await client.get(path)).status_code == 409
+    rt.store.execute(sql, (row["result"], c["request_id"]))
+    rt.browsing.discovery.remember_account("200")
+    assert (await client.get(path)).status_code == 404
+    rt.browsing.discovery.remember_account("100")
+    old = rt.daily_memory.history_turn_available
+    monkeypatch.setattr(rt.daily_memory, "history_turn_available",
+                        lambda scope, key, owner: key != "turn:" + b["request_id"] and old(scope, key, owner))
+    assert (await client.get(path)).status_code == 409
+    blocked = (await client.get(f"{CHAT}/turns/{c['request_id']}")).json()
+    assert blocked["reply_anchor"]["unavailable"] and not blocked.get("topic")
+    assert "第二镜头 replied" not in str(blocked)
+    assert (await client.get(f"{CHAT}/turns/{sibling['request_id']}/topic")).is_success
+    await client.delete(CHAT)
+    assert (await client.get(path)).status_code == 404
+
+
+async def test_topic_route_only_uses_unique_authorized_dialogue_quote(studio, monkeypatch):
+    from tuber_studio.agent.chat.router.intent_mapper import _route_from_tool_call, route_to_chat_intent
+
+    rt, client = studio
+    wires = {}
+    routes = {}
+    quotes = {"接着说": "剪辑根话题", "新话题": "", "不明确": "根话题"}
+    async def route(ctx, char, account, request_id, data, task_context, **kwargs):
+        routes[data.message] = kwargs["history"]
+        args = {"history_quote": quotes.get(data.message, "")}
+        return await route_to_chat_intent(ctx, _route_from_tool_call("chat", args), data, char, task_context)
+
+    async def generate(messages, **kwargs):
+        wires[messages[-1]["content"]] = messages
+        return "受控答复"
+
+    monkeypatch.setattr(turn_router, "route_chat_turn", route)
+    monkeypatch.setattr(rt.chat_llm, "generate_text_stream", generate, raising=False)
+    first = await turn(client, "剪辑根话题")
+    await turn(client, "分支私有句", reply_to_message_id=first["assistant_message_id"])
+    await turn(client, "演出根话题")
+    result = await turn(client, "接着说")
+    assert "reply_anchor" not in result and result["topic"]["id"] == first["request_id"]
+    assert "分支私有句" not in str(routes["接着说"])
+    assert "剪辑根话题" in str(wires["接着说"]) and "演出根话题" not in str(wires["接着说"])
+    for message in ("不明确", "新话题"):
+        result = await turn(client, message)
+        assert "topic" not in result
+        assert "根话题" not in str(wires[message])
+
+
+async def test_topic_reopens_from_sqlite_and_rechecks_ancestors_before_delivery(settings, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    import httpx
+
+    from tuber_studio.app import create_app
+
+    @asynccontextmanager
+    async def open_studio():
+        app = create_app(settings)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+                headers={"Authorization": f"Bearer {settings.admin_token}"},
+            ) as client,
+        ):
+            yield app.state.runtime, client
+
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def route(ctx, char, account, request_id, data, *args, **kwargs):
+        if data.message == "pending":
+            entered.set()
+            await release.wait()
+        result = ChatIntent(action="chat")
+        result._identity_reply = True
+        result._reply_markdown = data.message + " answered"
+        return result
+
+    monkeypatch.setattr(turn_router, "route_chat_turn", route)
+    async with open_studio() as (_, first):
+        root = await turn(first, "a")
+        child = await turn(first, "b", reply_to_message_id=root["assistant_message_id"])
+        path = f"{CHAT}/turns/{child['request_id']}/topic"
+        before = (await first.get(path)).raise_for_status().json()
+
+    async with open_studio() as (rt, second):
+        assert (await second.get(path)).raise_for_status().json() == before
+        leaf = await turn(second, "c", reply_to_message_id=child["assistant_message_id"])
+        assert leaf["topic"]["id"] == root["request_id"]
+        identity = str(uuid4())
+        request = asyncio.create_task(second.post(CHAT, json={
+            "request_id": identity, "message": "pending", "reply_to_message_id": leaf["assistant_message_id"],
+        }))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            allowed = rt.daily_memory.history_turn_available
+            monkeypatch.setattr(rt.daily_memory, "history_turn_available", lambda scope, key, owner: (
+                key != "turn:" + root["request_id"] and allowed(scope, key, owner)
+            ))
+        finally:
+            release.set()
+        assert (await request).status_code == 409
+        assert (await second.get(path)).status_code == 409
+        assert "pending answered" not in (await second.get(CHAT)).text
+        row = rt.store.one("SELECT result FROM operator_chat_turns WHERE request_id=?", (identity,))
+        assert not row or "pending answered" not in row["result"]

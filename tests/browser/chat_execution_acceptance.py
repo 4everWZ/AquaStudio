@@ -95,6 +95,22 @@ def test_real_chat_accepts_new_message_and_recovers_each_execution(settings, mon
                     {"role": "user", "content": "A"},
                     {"role": "assistant", "content": "原始两项：鲸鱼、海豹"},
                 ]
+                row("展开第二项").get_by_role("button", name="查看话题").click()
+                topic = page.get_by_role("dialog", name="话题脉络")
+                expect(topic.get_by_text("展开第二项 answered", exact=True)).to_be_visible()
+                expect(topic.get_by_text("B answered", exact=True)).to_have_count(0)
+                topic.get_by_role("button", name="返回主线").click()
+                expect(topic).to_have_count(0)
+                row("展开第二项").get_by_title("定位原消息").click()
+                expect(row("A").locator(".operator-chat-reply")).to_be_focused()
+                row("展开第二项").get_by_role("button", name="查看话题").click()
+                topic.get_by_role("button", name="从这里继续").last.click()
+                expect(page.get_by_text("回复：展开第二项 answered")).to_be_visible()
+                say("继续第二项")
+                expect(page.get_by_text("继续第二项 answered", exact=True)).to_be_visible()
+                assert [item["content"] for item in captures["继续第二项"]] == [
+                    "A", "原始两项：鲸鱼、海豹", "展开第二项", "展开第二项 answered",
+                ]
                 row("A").get_by_role("button", name="回复这条答复").click()
                 say("故障后继续")
                 expect(row("故障后继续").get_by_role("button", name="重试这条消息")).to_be_visible()

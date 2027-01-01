@@ -64,6 +64,15 @@ def record_chat_delivery(database, task, status, steps, created):
     result = {"task_delivery": delivery, "account_id": account, "owner_source": owner,
               "conversation_id": saved.get("conversation_id"),
               "character_name": saved.get("character_name"), "memory_intent": "task_delivery"}
+    if saved.get("topic") and origin["message"] and saved.get("reply_text"):
+        # Link only an existing branch. Keep the task, receipt and final text in their own domains.
+        result["topic_parent"] = {
+            "message_id": "assistant:" + origin_id,
+            "revision": content_hash([
+                {"role": "user", "content": origin["message"]},
+                {"role": "assistant", "content": saved["reply_text"]},
+            ]),
+        }
     if saved.get("call_origin"):
         result["call_origin"] = saved["call_origin"]
     inserted = database.execute(
@@ -82,6 +91,7 @@ def project_task_delivery(ctx, row, result, delivery):
         "message": "",
         "created_at": row["created_at"],
         "task_delivery": delivery,
+        **({"topic": result["topic"]} if result.get("topic") else {}),
         "character_name": result.get("character_name"),
     }
     task = ctx.runtime.tasks.current(delivery["task_id"])

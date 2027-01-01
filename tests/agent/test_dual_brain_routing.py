@@ -381,12 +381,14 @@ async def test_singular_deictic_over_multiple_same_kind_candidates_returns_clari
         assert "1." not in explicit_res["reply_text"]
 
 
-async def test_nonblocking_delegation_push_back_matches_history(settings, monkeypatch):
+@pytest.mark.parametrize("in_topic", [False, True])
+async def test_nonblocking_delegation_push_back_matches_history(settings, monkeypatch, in_topic):
     app = create_app(settings, adapter=ControlledPlatform())
     runtime = app.state.runtime
     step_started = asyncio.Event()
     release_step = asyncio.Event()
     router_actions = iter([
+        *([FunctionCall("c_topic", "chat", {})] if in_topic else []),
         FunctionCall("c_del", "delegate_task", {"goal": "查演播间", "deliverable": "状态摘要"}),
         FunctionCall("c_chat", "chat", {}),
     ])
@@ -417,7 +419,11 @@ async def test_nonblocking_delegation_push_back_matches_history(settings, monkey
     async with app.router.lifespan_context(app), httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://127.0.0.1",
     ) as client:
-        accepted = (await client.post(CHAT, json={"request_id": task_id, "message": "帮我查演播间"})).raise_for_status().json()
+        request = {"request_id": task_id, "message": "帮我查演播间"}
+        if in_topic:
+            origin = (await client.post(CHAT, json={"request_id": str(uuid4()), "message": "今天直播吗"})).raise_for_status().json()
+            request["reply_to_message_id"] = origin["assistant_message_id"]
+        accepted = (await client.post(CHAT, json=request)).raise_for_status().json()
         assert accepted["card"]["type"] == "agent_task"
         assert accepted["reply_text"] == "行，交给我去弄，有结果直接跟你说。"
         await asyncio.wait_for(step_started.wait(), 3)
@@ -446,6 +452,16 @@ async def test_nonblocking_delegation_push_back_matches_history(settings, monkey
         assert payload["reply_text"] == "演播间待命"
         history = (await client.get(CHAT)).raise_for_status().json()["turns"]
         assert [turn for turn in history if turn.get("task_delivery")] == [payload]
+        if in_topic:
+            assert payload["topic"]["id"] == origin["request_id"]
+            path = (await client.get(f"{CHAT}/turns/{payload['request_id']}/topic")).raise_for_status().json()
+            assert path["topic"] == payload["topic"]
+            assert [item["message_id"] for item in path["messages"]] == [
+                origin["message_id"], origin["assistant_message_id"], task_id,
+                accepted["assistant_message_id"], payload["assistant_message_id"],
+            ]
+        else:
+            assert "topic" not in payload
 
 
 async def test_voice_utterance_uses_unified_background_router(settings, monkeypatch):

@@ -243,6 +243,7 @@ class ChatIntent(StrictModel):
     _continue_research: bool = PrivateAttr(default=False)
     _from_router: bool = PrivateAttr(default=False)
     _reply_markdown: str = PrivateAttr(default="")
+    _history_quote: str | None = PrivateAttr(default=None)
     _identity_reply: bool = PrivateAttr(default=False)
     _clock_fields: tuple[str, ...] = PrivateAttr(default=())
     _read_original: bool = PrivateAttr(default=False)
@@ -399,6 +400,7 @@ class TurnRoute(StrictModel):
         "clarify",
     ]
     action: str = "chat"
+    history_quote: str | None = Field(default=None, max_length=160)
     creative_call: CreativeCall | None = None
     topic: str = ""
     memory_content: str = ""

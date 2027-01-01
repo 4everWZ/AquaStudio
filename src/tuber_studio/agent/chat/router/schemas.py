@@ -205,6 +205,10 @@ def route_tools(runtime, *, cards=(), objects=(), candidates=(), read_only=False
         return properties
 
     chat_props = {
+        "history_quote": {
+            "type": "string", "maxLength": 160,
+            "description": "接续此前某一话题时摘取可唯一定位的号主原话。独立新话题填空字符串。",
+        },
         "clock_fields": {
             "type": "array",
             "maxItems": 3,

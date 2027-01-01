@@ -56,8 +56,15 @@ def _read_anchor(ctx, message_id, conversation):
         messages.append({"role": "user", "content": row["message"]})
     if assistant and visible.get("reply_text"):
         messages.append({"role": "assistant", "content": visible["reply_text"]})
-    return {"message_id": message_id, "request_id": identity, "role": "assistant" if assistant else "user",
-            "messages": messages, "text": visible["reply_text"] if assistant else row["message"]}, saved.get("reply_anchor") if assistant else None
+    return {
+        "message_id": message_id, "request_id": identity, "role": "assistant" if assistant else "user",
+        "messages": messages, "text": visible["reply_text"] if assistant else row["message"],
+        "source_topic": saved.get("topic") if assistant else None,
+    }, parent_binding(saved) if assistant else None
+
+
+def parent_binding(saved):
+    return saved.get("reply_anchor") or saved.get("topic_parent")
 
 
 def anchor_binding(anchor):
@@ -73,22 +80,45 @@ def reply_anchor(ctx, message_id, conversation):
     selected, parent = _read_anchor(ctx, message_id, conversation)
     # A reply can itself depend on an older reply. A withdrawn ancestor invalidates the derived
     # text, not the user's own input. Never expose the old execution transcript while checking.
+    path = [selected]
     visited = {selected["request_id"]}
     while parent:
         current, upstream = _read_anchor(ctx, parent["message_id"], conversation)
         if anchor_binding(current) != parent or current["request_id"] in visited:
             raise HTTPException(409, "引用内容或授权已经变化，请重新选择引用。")
         visited.add(current["request_id"])
+        path.append(current)
         parent = upstream
-    return selected
+    path.reverse()
+    if selected["source_topic"] and (len(path) == 1 or selected["source_topic"] != topic_projection(path[:-1])):
+        raise HTTPException(409, "引用路径已经变化，请重新选择引用。")
+    # An ancestry path is a read projection, never a copy of branch bodies in SQLite.
+    return selected | {
+        "history": [message for node in path for message in node["messages"]],
+        "topic": topic_projection(path),
+        "path": path,
+    }
+
+
+def topic_projection(path):
+    return {"id": path[0]["request_id"], "depth": len(path),
+            "revision": content_hash([anchor_binding(node) for node in path])}
+
+
+def checked_parent(ctx, saved, result, conversation):
+    current = reply_anchor(ctx, saved["message_id"], conversation)
+    if saved != anchor_binding(current) or result.get("topic", current["topic"]) != current["topic"]:
+        raise HTTPException(409, "引用内容或授权已经变化，请重新选择引用。")
+    return current
 
 
 def anchor_available(ctx, saved):
-    anchor = saved.get("reply_anchor")
+    anchor = parent_binding(saved)
     if not anchor:
         return True
     try:
-        return anchor == anchor_binding(reply_anchor(ctx, anchor["message_id"], ctx.conversation(ctx.runtime.character)))
+        checked_parent(ctx, anchor, saved, ctx.conversation(ctx.runtime.character))
+        return True
     except HTTPException:
         return False
 
@@ -170,6 +200,7 @@ class ChatExecutions:
                  "execution": {"status": "queued", "execution_id": request_id}, "reply_text": "", "card": None}
         if anchor:
             saved["reply_anchor"] = anchor_binding(anchor)
+            saved["topic"] = anchor["topic"]
         ctx.store.execute("INSERT INTO operator_chat_executions VALUES(?,?,?,?,?,?)",
                           (request_id, char["id"], char["version"], data.message, dump(saved), time.time()))
         return None, True
@@ -221,8 +252,9 @@ class ChatExecutions:
                     "tool_receipt", "owner_command_receipt", "picture_receipt", "clarification_request",
                 )) and (binding := workbench_life_binding(self.ctx.runtime, char, result["account_id"]))):
             result["workbench_life_reply"] = {"binding": binding, "completed_at": time.time()}
-        if anchor := record.get("reply_anchor"):
-            result["reply_anchor"] = anchor
+        for key in ("reply_anchor", "topic_parent", "topic"):
+            if key in record:
+                result[key] = record[key]
         database.execute(
             "INSERT INTO operator_chat_turns VALUES(?,?,?,?,?,?)",
             (request_id, char["id"], char["version"], message, dump(result), row["created_at"]),
@@ -246,13 +278,47 @@ class ChatExecutions:
         row = self.ctx.turn(request_id)
         if not row:
             return None
-        saved = json.loads(row["result"]).get("reply_anchor")
+        result = json.loads(row["result"])
+        saved = parent_binding(result)
         if not saved:
             return None
-        current = reply_anchor(self.ctx, saved["message_id"], conversation)
-        if saved != anchor_binding(current):
-            raise HTTPException(409, "引用内容或授权已经变化，请重新选择引用。")
-        return current
+        return checked_parent(self.ctx, saved, result, conversation)
+
+    def select_topic(self, request_id, conversation, history, quote):
+        """Resolve an optional router hint only against already authorized dialogue pairs."""
+        if not (quote := quote.strip()):
+            return None
+        candidates = [
+            item["_source_id"].removeprefix("turn:") for item in history
+            if item.get("role") == "user" and item.get("_source_id") and quote in item["content"]
+        ]
+        if len(candidates) != 1:
+            return None
+        try:
+            selected = reply_anchor(self.ctx, "assistant:" + candidates[0], conversation)
+        except HTTPException:
+            return None
+        row = self.ctx.turn(request_id)
+        if not row:
+            raise HTTPException(409, "会话已变更，请重新发送")
+        result = json.loads(row["result"])
+        result.update(topic_parent=anchor_binding(selected), topic=selected["topic"])
+        self.ctx.store.execute("UPDATE operator_chat_executions SET result=? WHERE request_id=?", (dump(result), request_id))
+        return selected
+
+    def topic_path(self, request_id):
+        ctx = self.ctx
+        conversation = ctx.conversation(ctx.runtime.character)
+        selected = reply_anchor(ctx, "assistant:" + request_id, conversation)
+        return {
+            "conversation_id": conversation,
+            "topic": topic_projection(selected["path"][:-1] or selected["path"]),
+            "messages": [
+                {"message_id": ("assistant:" if item["role"] == "assistant" else "") + node["request_id"],
+                 "text": item["content"], "role": item["role"]}
+                for node in selected["path"] for item in node["messages"]
+            ],
+        }
 
     def sessions(self, limit: int = 20) -> dict:
         ctx = self.ctx

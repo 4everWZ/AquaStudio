@@ -28,6 +28,7 @@ import {
   SHORTCUT_INPUTS, SHORTCUT_QUERIES, type ShortcutInputAction, type VideoRangeDraft,
 } from "./chatComposer";
 import { useOperatorChatStream } from "./useOperatorChatStream";
+import { ChatTopicDialog, type TopicSelection } from "./ChatTopicDialog";
 
 export function ChatPage({ routeTaskId }: { routeTaskId?: string } = {}) {
   const companion = useCompanion();
@@ -77,6 +78,7 @@ function ChatContent({ routeTaskId }: { routeTaskId?: string }) {
   const [selectedAction, setSelectedAction] = useState<ShortcutInputAction | null>(null);
   const [inputValue, setInputValue] = useState("");
   const [replyTo, setReplyTo] = useState<{ message_id: string; text: string } | null>(null);
+  const [topic, setTopic] = useState<TopicSelection>();
   const sendSequence = useRef(0);
   const composerRetry = useRef<{ requestId: string; payload: string } | null>(null);
   const [videoId, setVideoId] = useState("");
@@ -90,11 +92,19 @@ function ChatContent({ routeTaskId }: { routeTaskId?: string }) {
   useEffect(() => {
     if (priorScope.current && priorScope.current !== chat.scopeKey) {
       setReplyTo(null);
+      setTopic(undefined);
       composerRetry.current = null;
       sendSequence.current += 1;
     }
     priorScope.current = chat.scopeKey;
   }, [chat.scopeKey]);
+
+  const activeTopic = topic && chat.turns.some((turn) =>
+    turn.request_id === topic.requestId && turn.topic?.revision === topic.revision
+  ) ? topic : undefined;
+  useEffect(() => {
+    if (topic && !activeTopic) setTopic(undefined);
+  }, [topic, activeTopic]);
 
   const resizeInput = useCallback(() => {
     const input = inputRef.current;
@@ -390,6 +400,7 @@ function ChatContent({ routeTaskId }: { routeTaskId?: string }) {
     const cleared = await chat.clearChat();
     if (cleared) {
       setReplyTo(null);
+      setTopic(undefined);
       setDrawerOpen(false);
       setInputValue("");
       setVideoId("");
@@ -572,6 +583,22 @@ function ChatContent({ routeTaskId }: { routeTaskId?: string }) {
               setReplyTo({ message_id: messageId, text });
               focusComposer();
             };
+            const openTopic = (focus?: string) => {
+              if (turn.topic) setTopic({ requestId: turn.request_id, revision: turn.topic.revision, focus });
+            };
+            const jumpToQuote = () => {
+              const messageId = turn.reply_anchor?.message_id;
+              if (!messageId) return;
+              const id = messageId.replace(/^assistant:/, "");
+              const original = Array.from(timelineRef.current?.querySelectorAll<HTMLElement>("[data-request-id]") ?? [])
+                .find((item) => item.dataset.requestId === id);
+              if (!original) return openTopic(messageId);
+              const bubble = original.querySelector<HTMLElement>(messageId.startsWith("assistant:") ? ".operator-chat-reply" : ".operator-chat-user");
+              if (!bubble) return openTopic(messageId);
+              bubble.tabIndex = -1;
+              bubble.focus({ preventScroll: true });
+              bubble.scrollIntoView?.({ block: "center" });
+            };
             const suppressCard = Boolean(
               (turn.sources?.length &&
                 ["operation_events", "operation_event"].includes(turn.card?.type || "")) ||
@@ -586,7 +613,11 @@ function ChatContent({ routeTaskId }: { routeTaskId?: string }) {
               >
                 {turn.reply_anchor && !turn.assistant_only && (
                   <div className={styles.replyQuote}>
-                    {turn.reply_anchor.unavailable ? "引用已不可用" : turn.reply_anchor.text || "回复一条消息"}
+                    {turn.reply_anchor.unavailable ? "引用已不可用" : (
+                      <button className={styles.quoteLink} type="button" onClick={jumpToQuote} title="定位原消息">
+                        {turn.reply_anchor.text || "回复一条消息"}
+                      </button>
+                    )}
                   </div>
                 )}
                 {!turn.assistant_only && (
@@ -612,7 +643,10 @@ function ChatContent({ routeTaskId }: { routeTaskId?: string }) {
                 </div>
                 <div className={styles.bubbleActions}>
                   {active && status !== "dispatching" && <button type="button" onClick={() => void chat.stopGeneration(turn.request_id)}>停止生成</button>}
-                  {!active && turn.reply_text && status !== "failed" && status !== "cancelled" && (
+                  {turn.topic && !active && (status === "completed" || turn.task_delivery) && !turn.reply_anchor?.unavailable && (
+                    <button type="button" onClick={() => openTopic()}>查看话题</button>
+                  )}
+                  {!active && turn.reply_text && !turn.reply_anchor?.unavailable && status !== "failed" && status !== "cancelled" && (
                     <button type="button" onClick={() => chooseReply(true)}>回复这条答复</button>
                   )}
                   {status === "failed" && turn.execution?.retryable && turn.submission && !turn.reply_anchor?.unavailable && <button type="button" onClick={() => chat.retryTurn(turn)}>重试这条消息</button>}
@@ -900,6 +934,18 @@ function ChatContent({ routeTaskId }: { routeTaskId?: string }) {
       </form>
         </div>
 
+        {activeTopic && (
+          <ChatTopicDialog
+            selection={activeTopic}
+            character={chat.characterTitle}
+            onClose={() => setTopic(undefined)}
+            onContinue={(target) => {
+              setTopic(undefined);
+              setReplyTo(target);
+              focusComposer();
+            }}
+          />
+        )}
         <TaskActivityDrawer
           open={drawerOpen}
           section={drawerSection}

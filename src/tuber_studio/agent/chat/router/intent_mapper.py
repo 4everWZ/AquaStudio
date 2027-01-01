@@ -178,6 +178,7 @@ def _route_from_tool_call(call_name: str, args: dict) -> TurnRoute:
         return TurnRoute(
             route="chat",
             action="chat",
+            history_quote=args.get("history_quote"),
             topic=args.get("topic", ""),
             reference=args.get("reference"),
             read_original=bool(args.get("read_original")),
@@ -411,6 +412,7 @@ async def route_to_chat_intent(context: ChatContext, route: TurnRoute, data, cha
             topic=route.topic,
             reference=route.reference or route.task_id,
         )
+        intent._history_quote = route.history_quote
         intent._clock_fields = tuple(calendar_fields(memory_query(data.message, char), route.clock_fields))
         intent._read_original = route.read_original
         intent._recall_reason = route.recall_reason

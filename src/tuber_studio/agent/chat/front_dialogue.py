@@ -215,7 +215,7 @@ def dialogue_turns(history):
 
 
 async def generate_chat_reply(context: ChatContext, char, account, request_id, data, *, notes=(), audit=None,
-                              history=(), emit=None, clock_fields=(), local=None, discussed=None,
+                              history=(), topic=None, emit=None, clock_fields=(), local=None, discussed=None,
                               discussed_facts=None, validate_history=None, report=None,
                               generation_slot=None) -> tuple[ChatIntent, dict | None]:
     """Generate a thin-Omni conversational turn without tool/workflow planning schemas."""
@@ -238,7 +238,7 @@ async def generate_chat_reply(context: ChatContext, char, account, request_id, d
     local = local or operator_facts.now(context.browsing)
     service = getattr(runtime, "account", None)
     account_facts = operating_account_facts(service.status()) if service else None
-    task_summaries = ([] if data.temporary else
+    task_summaries = ([] if data.temporary or topic else
                       build_shared_task_summary(runtime, context, char, account, limit=3))
 
     clock_hint = ""
@@ -395,7 +395,7 @@ async def generate_chat_reply(context: ChatContext, char, account, request_id, d
                 wire = await runtime.context.prepare_transcript(
                     context.scope(char), char, prefix, turns, [directive_msg, current], provider=provider,
                     output_tokens=maximum, validate=check_transcript_scope, persist=False,
-                    reuse_saved=not data.temporary and not data.reply_to_message_id,
+                    reuse_saved=not data.temporary and not topic and not data.reply_to_message_id,
                 )
             else:
                 wire = [*prefix, *PersonaPromptCompiler.strip_runtime_directives(history), directive_msg, current]

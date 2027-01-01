@@ -127,7 +127,7 @@ class ChatContext:
                 raise HTTPException(409, "会话已切换，请重新读取")
 
         def authorized_turns():
-            messages = self.assistant_history(char, account, full_turns=True, include_source_ids=True)
+            messages = self.assistant_history(char, account, full_turns=True, include_source_ids=True, include_topics=True)
             return [messages[i:i + 2] for i in range(0, len(messages), 2)]
 
         return read_turn(authorized_turns, "turn:" + str(request_id), validate=validate, offset=offset, revision=revision)
@@ -212,6 +212,7 @@ class ChatContext:
             "SELECT json_extract(result,'$.card.type') AS type FROM operator_chat_turns "
             "WHERE character_id=? AND character_version=? AND json_extract(result,'$.account_id')=? "
             "AND COALESCE(json_extract(result,'$.conversation_id'),character_id)=? "
+            "AND json_type(result,'$.reply_anchor') IS NULL AND json_type(result,'$.topic_parent') IS NULL "
             "ORDER BY created_at DESC,request_id DESC LIMIT 1",
             (char["id"], char["version"], account, self.conversation(char)),
         )
@@ -238,6 +239,7 @@ class ChatContext:
 
     def assistant_history(
         self, char, account, *, discussion=False, full_turns=False, recalled_sources=(), include_source_ids=False, source_ids=None,
+        include_topics=False,
     ):
         if not history_preference(self.runtime)["history_enabled"]:
             return []
@@ -262,7 +264,9 @@ class ChatContext:
             if source in recalled_sources or (source_ids is not None and source not in source_ids):
                 continue
             saved = json.loads(row["result"])
-            if saved.get("reply_anchor"):
+            if saved.get("reply_anchor") or saved.get("topic_parent"):
+                if not include_topics:
+                    continue
                 from .executions import anchor_available
                 if not anchor_available(self, saved):
                     continue
@@ -358,6 +362,7 @@ class ChatContext:
         last = self.store.one(
             "SELECT request_id,result FROM operator_chat_turns WHERE character_id=? AND character_version=? "
             "AND json_extract(result,'$.account_id')=? AND COALESCE(json_extract(result,'$.conversation_id'),character_id)=? "
+            "AND json_type(result,'$.reply_anchor') IS NULL AND json_type(result,'$.topic_parent') IS NULL "
             "ORDER BY created_at DESC,request_id DESC LIMIT 1",
             (char["id"], char["version"], account, self.conversation(char)),
         )
@@ -439,7 +444,8 @@ class ChatContext:
             "SELECT result FROM operator_chat_turns WHERE character_id=? AND character_version=? "
             "AND json_extract(result,'$.account_id')=?"
             " AND COALESCE(json_extract(result,'$.conversation_id'),character_id)=?"
-            + (" AND request_id=?" if turn_id else " AND json_type(result,'$.task_delivery') IS NULL")
+            + (" AND request_id=?" if turn_id else " AND json_type(result,'$.task_delivery') IS NULL"
+               " AND json_type(result,'$.reply_anchor') IS NULL AND json_type(result,'$.topic_parent') IS NULL")
             + " ORDER BY created_at DESC,request_id DESC LIMIT 4",
             (char["id"], char["version"], account, self.conversation(char), *([str(turn_id)] if turn_id else [])),
         )
@@ -689,7 +695,7 @@ class ChatContext:
                 "owner_source", "execution_scope", "conversation_objects", "object_scope", "direct_context",
                 "publication_scope", "call_origin", "task_origin", "event_watch_origin", "lookup_items", "lookup_candidates",
                 "lookup_request", "lookup_chosen", "recalled_sources", "recall_scope", "recall_history",
-                "recall_audit", "owner_command_receipt", "picture_receipt", "workbench_life_reply",
+                "recall_audit", "owner_command_receipt", "picture_receipt", "workbench_life_reply", "topic_parent",
             }
         }
         card = result.get("card")
@@ -787,19 +793,20 @@ class ChatContext:
         result = json.loads(row["result"])
         if execution := result.get("execution"):
             result["execution"] = {k: v for k, v in execution.items() if k in {"status", "execution_id", "retryable"}}
-        if anchor := result.pop("reply_anchor", None):
-            if project_reply:
-                from .executions import anchor_binding, reply_anchor
-                try:
-                    current = reply_anchor(self, anchor["message_id"], self.conversation(self.runtime.character))
-                except HTTPException:
-                    current = None
-                if anchor_binding(current) == anchor:
+        explicit, implicit = result.pop("reply_anchor", None), result.pop("topic_parent", None)
+        if project_reply and (anchor := explicit or implicit):
+            from .executions import checked_parent
+            try:
+                current = checked_parent(self, anchor, result, self.conversation(self.runtime.character))
+            except HTTPException:
+                # No derived cards, sources, or cached text may bypass a withdrawn ancestor.
+                result = {key: result[key] for key in ("account_id", "private_owner", "execution") if key in result}
+                result.update(reply_anchor={"message_id": anchor["message_id"], "unavailable": True},
+                              reply_text="这条回复引用的资料已变化。", card=None)
+            else:
+                result["topic"] = current["topic"]
+                if explicit:
                     result["reply_anchor"] = {"message_id": anchor["message_id"], "text": current["text"]}
-                else:
-                    result["reply_anchor"] = {"message_id": anchor["message_id"], "unavailable": True}
-                    result["reply_text"] = "这条回复引用的资料已变化。"
-                    result["card"] = None
         if (result.get("card") or {}).get("type") in {"control_confirmation", "control_receipt"}:
             # Control state is owned by the runtime service; a transcript is only a projection.
             from .control_cards import project_control_turn
