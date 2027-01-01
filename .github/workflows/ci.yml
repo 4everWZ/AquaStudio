@@ -69,7 +69,10 @@ jobs:
   checks:
     name: Python and CPU contracts
     runs-on: ubuntu-24.04
-    # The full contract suite takes ~27–28 minutes before setup and artifact upload.
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3, 4, 5]
     timeout-minutes: 40
     steps:
       - name: Checkout
@@ -124,12 +127,13 @@ jobs:
       - name: Workbench tests
         run: |
           mkdir -p tmp/ci-results
-          uv run --locked pytest -q --junitxml=tmp/ci-results/pytest.xml
+          uv run --locked pytest -q --junitxml=tmp/ci-results/pytest.xml \
+            -p tools.ci.pytest_partition --partition ${{ matrix.partition }}/${{ strategy.job-total }}
       - name: CPU check evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cpu-checks-${{ github.sha }}
+          name: cpu-checks-${{ github.sha }}-${{ matrix.partition }}
           path: tmp/ci-results/pytest.xml
           if-no-files-found: warn
           overwrite: true

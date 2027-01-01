@@ -35,7 +35,7 @@ B 站账号在「设置 → 账号与登录」扫码并在手机上确认。工�
 
 `tools/ci/check_style.py` 分别报告 Ruff lint 和格式检查结果；可用 `uv run --locked ruff format src tests evaluations tools deploy` 修正格式。`pytest` 自动执行 `tests/architecture/` 零例外 AST 分层与边界守卫，以及 `/api/v1/*` 契约与双管线回归测试。可选点歌组件使用 `npm --prefix components/song_requests test`（`node --test test/*.test.cjs`）。
 
-GitHub Actions 工作流（`.github/workflows/ci.yml`）按 `song-component`、`frontend` 与 `checks`（含 OpenAPI 同步校验、`ruff check` 与 `pytest`）运行上述阻断检查。所有文档、脚本与验收记录必须通过 `tools/check_release_privacy.py`，禁止写入真实私网地址、主机名、个人 OS 路径、真实账号 UID 或 Docker 卷哈希。
+GitHub Actions 工作流（`.github/workflows/ci.yml`）按 `song-component`、`frontend` 与 `checks`（含 OpenAPI 同步校验、`ruff check` 与 `pytest`）运行上述阻断检查。Python 作业对完整收集结果按测试文件路径排序，轮流分给矩阵中的各组。所有组独立上传 JUnit 报告，任一失败都阻断检查。复现某一组可在原 pytest 命令后追加 `-p tools.ci.pytest_partition --partition 2/5`，分母取工作流实际组数。不指定分组时仍运行完整套件。所有文档、脚本与验收记录必须通过 `tools/check_release_privacy.py`，禁止写入真实私网地址、主机名、个人 OS 路径、真实账号 UID 或 Docker 卷哈希。
 
 ## 业务部署与服务接入
 
