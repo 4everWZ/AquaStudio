@@ -572,7 +572,7 @@ async def test_account_feedback_requires_current_scope_in_digest_and_both_promot
     import time
 
     from tuber_studio.agent.heartbeat.digest import _select_window_highlights
-    from tuber_studio.agent.observations.bilibili_sightings import BilibiliSightingsPlugin
+    from tuber_studio.agent.observations.registry import creator_sightings
     from tuber_studio.agent.skills.remotion_sources import check_observations
     from tuber_studio.operations.channels.comments.timeline import observe_thread
     from tuber_studio.operations.channels.dynamics.life_sources import life_seed
@@ -586,7 +586,7 @@ async def test_account_feedback_requires_current_scope_in_digest_and_both_promot
     observe_thread(store, {"account_id": account, "character_id": char, "round_id": "scope-probe"}, "BV1xx411c7mD",
                    [{"comment_id": "55010", "thread_id": "55010", "platform_user_id": "77001", "content": "原楼配色好看",
                      "parent_verified": True}], via="own_comment", resource_author_uid=account)
-    plugin = BilibiliSightingsPlugin(store=store, browsing_provider=runtime.browsing)
+    plugin = creator_sightings(store=store, browsing_provider=runtime.browsing)
     (item,) = [i for i in await plugin.collect(ObservationContext(character_id=char, account_id=account, now_ts=time.time()))
                if i.kind == "own_post_followup"]
     runtime.observation_ledger.record(item)

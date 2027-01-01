@@ -18,12 +18,12 @@ from ...core.observations import (
     ObservationSourcePlugin,
     OwnerExperience,
     OwnerExperienceSource,
-    is_desktop_observation,
+    collect_isolated,
 )
 from ...core.plugins import PluginMeta, PluginRegistry
+from ...infra.platforms import packages
 from ...persona.memory.observations import ObservationLedger, assert_safe_observation_text, observation_policy
 from .ai_feeds import AIFeedsPlugin
-from .bilibili_sightings import BilibiliSightingsPlugin
 from .business_calendar import BusinessCalendarPlugin
 from .desktop_perception import DesktopPerceptionPlugin
 from .fictional_life_adapter import FictionalLifePlugin
@@ -122,19 +122,8 @@ class ObservationPluginRegistry(PluginRegistry[ObservationSourcePlugin]):
         timeout_seconds: float | None = 20.0,
     ) -> list[ObservationItem]:
         """Collect observations from a single enabled plugin with timeout & exception isolation."""
-        plugin = self.get(plugin_id)
-        if plugin is None or not self.is_enabled(plugin_id):
-            return []
-        outcome = await self.arun_isolated(
-            plugin_id,
-            plugin.collect,
-            ctx,
-            timeout_seconds=timeout_seconds,
-        )
-        if not outcome.ok or not outcome.result:
-            return []
-        items = [ObservationItem.model_validate(item) for item in outcome.result]
-        return [item for item in items if not is_desktop_observation(item)]
+        outcome = await collect_isolated(self, plugin_id, ctx, timeout_seconds=timeout_seconds)
+        return outcome.result if outcome.ok else []
 
     async def collect_all(
         self,
@@ -151,24 +140,11 @@ class ObservationPluginRegistry(PluginRegistry[ObservationSourcePlugin]):
 
         for plugin in self.enabled_plugins():
             pid = plugin.meta.id
-            outcome = await self.arun_isolated(
-                pid,
-                plugin.collect,
-                ctx,
-                timeout_seconds=timeout_seconds,
-            )
+            outcome = await collect_isolated(self, pid, ctx, timeout_seconds=timeout_seconds)
             if not outcome.ok:
                 errors[pid] = outcome.error or "collection_failed"
                 continue
-            plugin_items: list[ObservationItem] = []
-            for raw in outcome.result or ():
-                try:
-                    item = raw if isinstance(raw, ObservationItem) else ObservationItem.model_validate(raw)
-                except Exception as exc:
-                    errors[pid] = f"ValidationError: {exc}"
-                    continue
-                if not is_desktop_observation(item):
-                    plugin_items.append(item)
+            plugin_items = outcome.result
             collected.extend(plugin_items)
             if ledger is not None and record and plugin_items:
                 for item in plugin_items:
@@ -212,6 +188,19 @@ def observe_capabilities(runtime: Any, *, watch_probe: bool = True) -> None:
     probe.add_done_callback(on_result)
 
 
+def creator_sightings(**kwargs):
+    from ...operations.facade import observation_own_post_followups, observation_watched_highlights
+    from ...persona.memory.account_feedback import project_account_feedback
+
+    factory = next((p.sightings for p in packages() if p.creator and p.sightings), None)
+    if not factory:
+        return None
+    return factory(
+        policy=observation_policy, watched=observation_watched_highlights,
+        followups=observation_own_post_followups, project=project_account_feedback, **kwargs,
+    )
+
+
 def register_builtin_observation_plugins(
     registry: PluginRegistry[ObservationSourcePlugin],
     *,
@@ -223,6 +212,7 @@ def register_builtin_observation_plugins(
     image_trials_provider: Callable[[], Any] | None = None,
     fetch_fn: Callable[[str], Any] | None = None,
     replace: bool = True,
+    sightings_parent: str | None = None,
 ) -> list[PluginMeta]:
     """Assemble and register the built-in observation source plugins into `registry`."""
     resolved_store = (
@@ -236,6 +226,7 @@ def register_builtin_observation_plugins(
     ):
         resolved_ledger = ObservationLedger(resolved_store)
 
+    sightings = creator_sightings(ledger=resolved_ledger, store=resolved_store, browsing_provider=browsing_provider)
     plugins: tuple[ObservationSourcePlugin, ...] = (
         SystemEvolutionPlugin(
             ledger=resolved_ledger,
@@ -249,11 +240,7 @@ def register_builtin_observation_plugins(
             store=resolved_store,
             fetch_fn=fetch_fn,
         ),
-        BilibiliSightingsPlugin(
-            ledger=resolved_ledger,
-            store=resolved_store,
-            browsing_provider=browsing_provider,
-        ),
+        *((sightings,) if sightings else ()),
         OperatorDropPlugin(
             ledger=resolved_ledger,
             store=resolved_store,
@@ -265,7 +252,11 @@ def register_builtin_observation_plugins(
         DesktopPerceptionPlugin(resolved_ledger),
         BusinessCalendarPlugin(),
     )
-    return [registry.register(plugin, replace=replace) for plugin in plugins]
+    return [
+        registry.register(plugin, replace=replace,
+                          parent=sightings_parent if plugin is sightings else None)
+        for plugin in plugins
+    ]
 
 
 __all__ = [

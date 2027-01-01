@@ -3,13 +3,14 @@
 Enforces the target backend layered DAG (docs/specs/foundation/architecture.md §一 & §五):
 - L0 ``core`` -> stdlib + third-party only
 - L1 ``infra`` -> ``core`` + ``infra`` (plus internal subdomain hygiene)
+- L1 ``plugins/<id>/backend`` -> own backend + core + shared transport, media and validation
 - L2 ``persona`` -> ``core`` + ``infra`` + ``persona``
 - L3 ``operations`` -> ``core`` + ``infra`` + ``persona`` + ``operations`` (no ``discovery <-> inbox``)
 - L3 ``live`` -> ``core`` + ``infra`` + ``persona`` + ``live``
 - L3 ``agent`` -> ``core`` + ``infra`` + ``persona`` + ``agent`` + ``operations.facade`` + ``live.facade``
 - L4 ``app`` -> never imported by L0-L3
 - Root cleanliness (only ``__init__.py`` / ``__main__.py`` plus explicit finite M2/M3 legacy pending sets)
-- Credential boundary (``bilibili-credentials.json`` confined to ``infra/platforms/bilibili/account`` or tests)
+- Credential boundary (``bilibili-credentials.json`` confined to ``plugins/bilibili/backend/account`` or tests)
 - Tarjan SCC cycle detection at module and subpackage granularity
 - Test isolation (no ``test_*.py -> test_*.py`` cross-imports inside migrated test directories)
 """
@@ -29,7 +30,7 @@ TESTS_ROOT = REPO_ROOT / "tests"
 PACKAGE_NAME = "tuber_studio"
 
 ROOT_ENTRYPOINT_FILES = frozenset({"__init__.py", "__main__.py"})
-TARGET_LAYER_PACKAGES = frozenset({"core", "infra", "persona", "operations", "live", "agent", "app"})
+TARGET_LAYER_PACKAGES = frozenset({"core", "infra", "plugins", "persona", "operations", "live", "agent", "app"})
 
 # Explicit finite set of root .py files slated for M2 (operations/) and M3 (app/) per #7.
 # No new .py file may ever be added to src/tuber_studio/ root.
@@ -114,13 +115,17 @@ PRE_M3_SUBPACKAGE_CYCLE_NODES = frozenset(
 )
 
 CREDENTIAL_FILENAME = "bilibili-credentials.json"
-ALLOWED_CREDENTIAL_MODULES = frozenset({"tuber_studio.infra.platforms.bilibili.account"})
+ALLOWED_CREDENTIAL_MODULES = frozenset({"tuber_studio.plugins.bilibili.backend.account"})
+
+RETIRED_PLATFORM_ROOTS = frozenset({"bilibili", "qq", "telegram", "weixin", "wechat"})
+PLUGIN_LAYER = f"{PACKAGE_NAME}.plugins"
 
 MIGRATED_TEST_DIRS = (
     "architecture",
     "support",
     "core",
     "infra",
+    "plugins",
     "persona",
     "operations",
     "live",
@@ -236,7 +241,13 @@ def _resolve_import_from(
             or alias.name in _APP_LEGACY_MODULES
             or alias.name in _M1_LEGACY_MODULES
         )
-        targets.append(candidate if (is_known_child or is_implicit_root_child) else full)
+        # Concrete packages may be absent in a checkout with optional plugins removed.
+        if full == PLUGIN_LAYER or (
+            full == f"{PACKAGE_NAME}.infra.platforms" and alias.name in RETIRED_PLATFORM_ROOTS
+        ):
+            targets.append(candidate)
+        else:
+            targets.append(candidate if (is_known_child or is_implicit_root_child) else full)
     return targets, False
 
 
@@ -270,6 +281,14 @@ def extract_module_imports(
                                 rel_path=rel_path,
                             )
                         )
+            elif isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant):
+                callee = node.func
+                if (isinstance(callee, ast.Name) and callee.id in {"__import__", "import_module"}) or (
+                    isinstance(callee, ast.Attribute) and callee.attr == "import_module"
+                ):
+                    target = node.args[0].value
+                    if isinstance(target, str) and target.startswith(f"{package_name}."):
+                        imports.append(ModuleImport(mod_name, target, node.lineno, False, rel_path))
             elif isinstance(node, ast.ImportFrom):
                 is_top = id(node) in top_ids
                 targets, invalid_rel = _resolve_import_from(
@@ -395,6 +414,25 @@ def check_root_cleanliness(src_pkg: Path, *, allow_m1_pending: bool | None = Non
     return violations
 
 
+def _retired_platform(module: str) -> bool:
+    prefix = f"{PACKAGE_NAME}.infra.platforms."
+    return module.startswith(prefix) and module[len(prefix):].split(".", 1)[0] in RETIRED_PLATFORM_ROOTS
+
+
+def _plugin_dependency_allowed(source: str, target: str) -> bool:
+    parts = source.split(".")
+    if len(parts) >= 4 and parts[3] == "backend":
+        owner = ".".join(parts[:4])
+        if target == owner or target.startswith(owner + "."):
+            return True
+    if _retired_platform(target) or target.startswith(f"{PACKAGE_NAME}.infra.media.image_backends."):
+        return False
+    return any(
+        target == f"{PACKAGE_NAME}.{shared}" or target.startswith(f"{PACKAGE_NAME}.{shared}.")
+        for shared in ("core", "infra.platforms", "infra.media", "infra.inference.validation")
+    )
+
+
 def check_layer_dag(
     src_pkg: Path,
     *,
@@ -413,6 +451,20 @@ def check_layer_dag(
             continue
         src_layer = _classify_layer(imp.source_module, allow_m1_pending=allow_m1_pending)
         dst_layer = _classify_layer(imp.target_module, allow_m1_pending=allow_m1_pending)
+
+        if _retired_platform(imp.target_module):
+            violations.append(f"{imp.rel_path}:{imp.lineno}: retired platform import {imp.target_module}")
+        if src_layer == "plugins":
+            if not _plugin_dependency_allowed(imp.source_module, imp.target_module):
+                violations.append(
+                    f"{imp.rel_path}:{imp.lineno}: L1 plugin cannot import {imp.target_module}"
+                )
+            continue
+        if dst_layer == "plugins" and imp.target_module != PLUGIN_LAYER:
+            violations.append(
+                f"{imp.rel_path}:{imp.lineno}: discover plugins through the host, not {imp.target_module}"
+            )
+            continue
 
         if src_layer == "entrypoint":
             if dst_layer not in {"entrypoint", "core", "app", "app_legacy"}:
@@ -521,7 +573,7 @@ def _docstring_node_ids(tree: ast.AST) -> set[int]:
 
 
 def check_credential_boundary(src_pkg: Path, *, allow_m1_pending: bool | None = None) -> list[str]:
-    """Ensure only infra/platforms/bilibili/account (or pre-M1 comments.py) references credential JSON."""
+    """Ensure only plugins/bilibili/backend/account (or pre-M1 comments.py) references credential JSON."""
     if allow_m1_pending is None:
         allow_m1_pending = not _is_m1_started(src_pkg)
 
@@ -598,7 +650,7 @@ def _subpackage_node(module: str, known_dirs: set[str], *, allow_m1_pending: boo
     parts = module.split(".")
     if layer in {"core", "app"}:
         return f"{PACKAGE_NAME}.{layer}"
-    if layer in {"infra", "persona"}:
+    if layer in {"infra", "plugins", "persona"}:
         return ".".join(parts[:3]) if len(parts) >= 3 else f"{PACKAGE_NAME}.{layer}"
     if layer in {"operations", "live", "agent"}:
         if module == f"{PACKAGE_NAME}.live.facade":
@@ -644,20 +696,23 @@ def check_cycles(
         violations.append(f"Top-level import cycle detected: {sorted(scc)}")
 
     # 2. All-import (including lazy) module cycles.
-    # Intra-bilibili lazy helper imports inside infra/platforms/bilibili are checked at top-level
-    # and cross-subpackage levels; all other migrated layers and L3 modules are checked strictly.
+    # Existing Bilibili deferred helper edges only. The former package-wide exemption
+    # does not extend to new files or new edges. Top-level imports are always checked.
+    bilibili = f"{PLUGIN_LAYER}.bilibili.backend."
+    deferred_helpers = {
+        ("browsing", "video.frames"),
+        ("browsing", "video.stream_frame"),
+        ("client", "comments.browser_comments"),
+        ("client", "comments.reconciliation"),
+        ("messaging.messages", "comments.reconciliation"),
+    }
     all_mod_graph: dict[str, set[str]] = {mod: set() for mod in known_modules}
     for imp in imports:
         if imp.target_module not in known_modules or imp.target_module == imp.source_module:
             continue
-        both_bilibili = (
-            imp.source_module.startswith(f"{PACKAGE_NAME}.infra.platforms.bilibili.")
-            and imp.target_module.startswith(f"{PACKAGE_NAME}.infra.platforms.bilibili.")
-        ) or (
-            imp.source_module.startswith(f"{PACKAGE_NAME}.platforms.")
-            and imp.target_module.startswith(f"{PACKAGE_NAME}.platforms.")
-        )
-        if not imp.top_level and both_bilibili:
+        if not imp.top_level and (
+            imp.source_module.removeprefix(bilibili), imp.target_module.removeprefix(bilibili)
+        ) in deferred_helpers:
             continue
         all_mod_graph[imp.source_module].add(imp.target_module)
 
@@ -907,13 +962,16 @@ def _build_valid_mock_repo(tmp_path: Path) -> tuple[Path, Path]:
             "src/tuber_studio/infra/inference/validation.py": "from ...core import config\n",
             "src/tuber_studio/infra/inference/providers.py": "from .validation import *\n",
             "src/tuber_studio/infra/platforms/__init__.py": "",
-            "src/tuber_studio/infra/platforms/bilibili/__init__.py": "",
-            "src/tuber_studio/infra/platforms/bilibili/account.py": (
+            "src/tuber_studio/infra/platforms/social_http.py": "",
+            "src/tuber_studio/plugins/__init__.py": "",
+            "src/tuber_studio/plugins/bilibili/backend/__init__.py": "",
+            "src/tuber_studio/plugins/qq/backend/__init__.py": "from ....infra.platforms import social_http\n",
+            "src/tuber_studio/plugins/bilibili/backend/account.py": (
                 "from ....core import config\n"
-                "from ...inference.validation import *\n"
+                "from ....infra.inference.validation import *\n"
                 'CRED_PATH = "bilibili-credentials.json"\n'
             ),
-            "src/tuber_studio/infra/platforms/bilibili/client.py": "from .account import CRED_PATH\n",
+            "src/tuber_studio/plugins/bilibili/backend/client.py": "from .account import CRED_PATH\n",
             "src/tuber_studio/infra/web_client/__init__.py": "",
             "src/tuber_studio/infra/web_client/fetch.py": "from ...core import models\n",
             "src/tuber_studio/infra/media/__init__.py": "",
@@ -923,7 +981,7 @@ def _build_valid_mock_repo(tmp_path: Path) -> tuple[Path, Path]:
             "src/tuber_studio/persona/memory/daily.py": "from ...core import config\n",
             "src/tuber_studio/persona/characters/__init__.py": "",
             "src/tuber_studio/persona/characters/presets.py": (
-                "from ...infra.platforms.bilibili import account\nfrom ..memory import daily\n"
+                "from ...infra.platforms import social_http\nfrom ..memory import daily\n"
             ),
             "src/tuber_studio/persona/context/__init__.py": "",
             "src/tuber_studio/persona/context/manager.py": "from ...infra.inference import providers\n",
@@ -1173,6 +1231,9 @@ def test_mock_root_cleanliness_rejects_new_and_unmigrated_files(tmp_path):
     [
         "core/bad_cred.py",
         "infra/platforms/bilibili/client.py",
+        "infra/platforms/bilibili/account.py",
+        "plugins/bilibili/backend/client.py",
+        "plugins/qq/backend/account.py",
         "persona/memory/bad_cred.py",
         "operations/inbox/bad_cred.py",
         "live/bad_cred.py",
@@ -1186,6 +1247,64 @@ def test_mock_credential_boundary_rejects_non_account_modules(tmp_path, rel_path
     _write_tree(src_pkg, {rel_path: 'PATH = f"{root}/bilibili-credentials.json"\n'})
     violations = check_credential_boundary(src_pkg)
     assert any(rel_path in msg and CREDENTIAL_FILENAME in msg for msg in violations)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "from ....persona import memory",
+        "from ....operations import facade",
+        "from ....agent import service",
+        "from ....live import facade",
+        "from ....app import create_app",
+        "from ....infra.inference import providers",
+        "from ....infra.web_client import fetch",
+        "from ....infra.platforms.bilibili import client",
+        "from ....infra.media.image_backends.omni_gateway import render",
+        "from ...qq.backend import login",
+        "from ... import missing_plugin",
+        "import tuber_studio.plugins.wechat.backend",
+        "def delayed():\n    from tuber_studio.plugins.telegram.backend import send",
+        'importlib.import_module("tuber_studio.plugins.qq.backend")',
+    ],
+)
+def test_l1_platform_packages_cannot_depend_on_siblings_or_business(tmp_path, statement):
+    src, _ = _build_valid_mock_repo(tmp_path)
+    _write_tree(src, {"plugins/bilibili/backend/bad.py": statement})
+    assert any("L1 plugin cannot import" in issue for issue in check_layer_dag(src))
+
+
+@pytest.mark.parametrize("layer", ["core", "infra", "persona", "operations", "agent", "live", "app"])
+@pytest.mark.parametrize("statement", [
+    "from ..plugins import qq",
+    "from tuber_studio.plugins import optional_missing",
+    "def load():\n    import tuber_studio.plugins.bilibili.backend.comments",
+    'importlib.import_module("tuber_studio.plugins.wechat.backend")',
+    "from ..infra.platforms import telegram",
+])
+def test_domain_and_host_cannot_import_specific_platforms(tmp_path, layer, statement):
+    src, _ = _build_valid_mock_repo(tmp_path)
+    _write_tree(src, {f"{layer}/bad.py": statement})
+    assert any(f"{layer}/bad.py:" in issue for issue in check_layer_dag(src))
+
+
+def test_plugin_internal_imports_and_generic_discovery_are_independent(tmp_path):
+    src, _ = _build_valid_mock_repo(tmp_path)
+    _write_tree(src, {
+        "app/plugin_wiring.py": "from .. import plugins",
+        "plugins/qq/backend/events/reader.py": (
+            "from .. import codec\nfrom .....infra.media import cache\n"
+            "from .....infra.platforms.social_http import SocialHTTP\nfrom .....core import config"
+        ),
+        "plugins/qq/backend/codec.py": "",
+    })
+    assert not check_layer_dag(src)
+    assert not check_cycles(src)
+    _write_tree(src, {
+        "plugins/bilibili/backend/comments/a.py": "def late():\n    from . import b",
+        "plugins/bilibili/backend/comments/b.py": "from . import a",
+    })
+    assert any("Module dependency cycle" in issue for issue in check_cycles(src))
 
 
 def test_mock_cycle_detection_catches_module_lazy_and_subpackage_cycles(tmp_path):

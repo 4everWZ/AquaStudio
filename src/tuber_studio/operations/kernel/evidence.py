@@ -11,13 +11,14 @@ import time
 from contextlib import asynccontextmanager
 from uuid import uuid4
 
+from tuber_studio.infra.platforms.records import CREDIT
+
 from ...core.meter import BrowsingBudgetDeferred
 from ...core.validation import linked
 from ...infra.inference.omni_asr import OmniAsrClient
 from ...infra.inference.providers import public_error
 from ...infra.inference.validation import validate_image
 from ...infra.inference.video_vision import VideoPartText
-from ...infra.platforms.bilibili.browsing import CREDIT
 from . import evidence_repository as _ev_repo
 from .context import read_round
 from .evidence_asr import collect_subtitles_or_asr, fetch_asr_subtitle_part

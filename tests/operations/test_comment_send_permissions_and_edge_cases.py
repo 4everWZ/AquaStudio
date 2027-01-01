@@ -11,18 +11,18 @@ from PIL import Image
 from tests.support.operations_helpers import BV, authorize, finished, wait_for_sends
 from tests.support.operations_helpers import browsing as browsing
 from tuber_studio.core.errors import PlatformRejected, platform_rejection
-from tuber_studio.infra.platforms.bilibili.account import (
+from tuber_studio.operations.channels.attachments import images as ops
+from tuber_studio.operations.channels.attachments.attachments import TEXT_ONLY_IMAGE
+from tuber_studio.operations.discovery.batches import run_discovery_video
+from tuber_studio.persona.assets.memes import MemeCatalog
+from tuber_studio.plugins.bilibili.backend.account import (
     PROFILE_CACHE_KEY,
     BilibiliAccount,
     account_comment_capabilities,
     record_comment_capability_restriction,
 )
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter, PlatformReadError
-from tuber_studio.infra.platforms.bilibili.client import BilibiliAdapter
-from tuber_studio.operations.channels.attachments import images as ops
-from tuber_studio.operations.channels.attachments.attachments import TEXT_ONLY_IMAGE
-from tuber_studio.operations.discovery.batches import run_discovery_video
-from tuber_studio.persona.assets.memes import MemeCatalog
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter, PlatformReadError
+from tuber_studio.plugins.bilibili.backend.client import BilibiliAdapter
 
 
 def _animated_webp_bytes():

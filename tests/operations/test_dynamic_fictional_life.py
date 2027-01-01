@@ -9,10 +9,10 @@ import pytest
 from tests.support.operations_helpers import browsing as browsing
 from tests.support.operations_helpers import service as service
 from tuber_studio.infra.inference.responses_provider import FunctionCall, ResponseTurn
-from tuber_studio.infra.platforms.bilibili.urls import comment_href
 from tuber_studio.operations.channels.comments.timeline import observe_thread
 from tuber_studio.persona.control_specs import PERSONA_FICTIONAL_LIFE_ENABLED_KEY
 from tuber_studio.persona.memory.fictional_life import FictionalLifeService, LifeSource
+from tuber_studio.plugins.bilibili.backend.urls import comment_href
 
 PAPER_WHALE_CAPTION = (
     "纸鲸的尾巴断过一次，折痕那会儿软得像薯片，我用旧包装纸裁了条细长的补在背面，胶水干得慢，只好把它立在窗缝边上晾着。"

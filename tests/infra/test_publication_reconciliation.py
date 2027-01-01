@@ -8,9 +8,9 @@ from contextlib import asynccontextmanager
 import httpx
 import pytest
 
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
-from tuber_studio.infra.platforms.bilibili.client import BilibiliAdapter
-from tuber_studio.infra.platforms.bilibili.messages import BilibiliMessagesAdapter
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
+from tuber_studio.plugins.bilibili.backend.client import BilibiliAdapter
+from tuber_studio.plugins.bilibili.backend.messaging.messages import BilibiliMessagesAdapter
 
 TEXT = "（尾巴晃晃）\n本鱼接住啦～"
 TARGET = {"oid": "123", "type": 1, "root": "100", "parent": "200"}

@@ -7,8 +7,8 @@ import httpx
 import pytest
 import pytest_asyncio
 
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter, PlatformReadError
-from tuber_studio.infra.platforms.bilibili.client import PublishUncertain
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter, PlatformReadError
+from tuber_studio.plugins.bilibili.backend.client import PublishUncertain
 
 BV = "BV1d8pU6xEZX"
 
@@ -557,7 +557,9 @@ async def test_real_reply_source_must_match_actor_and_own_original_comment(adapt
 
 
 async def test_article_invitation_reads_verified_body_and_original_floor(adapter_factory):
-    from tuber_studio.infra.platforms.bilibili.browser_comments import BilibiliBrowserCommentPublisher
+    from tuber_studio.plugins.bilibili.backend.comments.browser_comments import (
+        BilibiliBrowserCommentPublisher,
+    )
 
     source = comment(101, 7, 100, "@小鱼")
     source["content"]["members"] = [{"mid": 9, "uname": "小鱼"}]
@@ -1062,7 +1064,7 @@ async def test_pre_comment_engagement_sends_heartbeat_reads_missing_thread_and_r
     async def fake_sleep(seconds):
         sleeps.append(seconds)
 
-    monkeypatch.setattr("tuber_studio.infra.platforms.bilibili.client.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.client.asyncio.sleep", fake_sleep)
 
     def handle(request):
         seen.append((request.method, request.url.path))

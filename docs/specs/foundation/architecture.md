@@ -14,6 +14,18 @@ AquaStudio 是**领域导向的分层模块化单体（modular monolith）**，�
 
 一个平台一个物理根 `src/tuber_studio/plugins/<id>/`，`manifest.json` 声明身份和协议，`backend/` 只从公开装配入口注册能力，子功能可在包内按职责分层。保持原 domain、插件 ID 和持久键。普通可配置插件的界面由宿主根据经审查的公开 Schema 生成，没有设置或专用交互时无需前端文件。仅在扫码等确有需要时提供 `frontend/index.tsx`，由构建期发现，运行时按宿主实报状态挂载或卸载。禁止跨包私有导入、宿主业务代码按具体插件 ID 分派、前端另写权限或字段清单。平台子项停用由领域撤权与回执核对落实。完整移除验收使用隔离源码副本，不改工作区原包或业务数据库。
 
+### 插件包的发现和边界
+
+安装边界为应用随附的 Python 包。宿主只在包根查找清单，以固定模块入口调用 `backend.register()`。禁止让配置、外部请求或运行数据指定 Python 路径。系统重启时重建实例，持久偏好和失效代次由领域注册表读取。协议版本为 2。
+
+| 包类型 | 清单与返回值 | 消费者 |
+| --- | --- | --- |
+| 单功能 | `id`、`protocol_version` 和 `domain`。返回带同名 PluginMeta 的域实例。 | [独立观察插件示例](../../../tests/fixtures/schema_probe/backend/__init__.py)仅用元数据声明配置，按运行时上下文接收审核后的值。 |
+| 平台 | 不设 domain。返回 [Package 与注入参数](../../../src/tuber_studio/infra/platforms/__init__.py)声明的工厂集合。 | [装配](../../../src/tuber_studio/app/plugin_wiring.py)绑定渠道、依赖和可选能力。微信包沿用原 weixin 渠道标识。当前同一工作台只装配一个主创作账号提供方。 |
+| 视频投稿 | 平台内独立 channel，声明 video_publish 能力。 | [发布协议](../../../src/tuber_studio/core/video_publisher.py)绑定投稿目标、凭据检查、实际提交和回执核对。缺失或多选时停止外部提交，本地制片保留。 |
+
+专用账号视图从 `frontend/index.tsx` 导出 extension，包含域限定 key、account 插槽和 Component。宿主只在构建时发现这些入口，运行态按控制面有效状态挂载。普通表单支持基本标量和枚举，未支持的复合结构交给专用编辑器。工作台、Chat 与已验证渠道同用控制服务，T2 必须进入专用入口。详见[控制面](control-plane.md)及[插件开发技能](../../../.agents/skills/tuber-plugin-development/SKILL.md)。
+
 ## 验收现状
 
 后端五层单向 DAG、`/api/v1/*` 契约与 `{code, message, details}` 错误信封、独立 React 19 `frontend/` 构建及 CI/AST 架构守卫已落地。早期全量验收对应当时版本，最近改动的验证范围见[当前交接](../../handoff.md)。历史记录见[分层与双管线验收记录](../../../evaluations/results/20261122-layered-refactor-dual-pipeline-acceptance.md)。
@@ -72,7 +84,7 @@ flowchart TD
 **关键跨界约束：**
 
 - **跨域协调：** `operations` 与 `live` 严禁直接互导；需状态互知时，由 `L0 core` 定义轻量协议／接口，或由 `L4 app/lifespan.py` 在装配期注入只读探针与回调。`agent` 访问 `operations` 或 `live` 仅限经 `operations/facade.py` 与 `live/facade.py` 暴露的窄门面。
-- **凭据下沉：** B 站账号与凭据仅由 `infra/platforms/bilibili/account.py` 持有；业务层禁止直接访问凭据文件或绕过 `account.py`。
+- **凭据下沉：** B 站账号与凭据仅由 `plugins/bilibili/backend/account.py` 持有；业务层禁止直接访问凭据文件或绕过 `account.py`。
 - **单文件上限：** `L3` 与 `L4` 下的每个 `.py` 文件必须严格保持在 **1,000 行以内**；全仓 `L0`–`L4`（含 `L2`）禁止新增超过 **1,000 行**的模块（历史超限模块见 `tests/architecture/test_plugin_boundaries.py` 有界豁免清单，触及即拆）。
 
 ### 跨渠道社交状态

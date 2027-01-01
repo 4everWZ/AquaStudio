@@ -15,7 +15,7 @@ from tests.support.social_media_wire import WX_URL as _URL
 from tests.support.social_media_wire import wx_encrypt as _encrypt
 from tests.support.social_media_wire import wx_media as _media
 from tuber_studio.core.social import MAX_SOCIAL_VOICE_BYTES, Outbound, SocialVoice
-from tuber_studio.infra.platforms.weixin import WeixinILinkChannel
+from tuber_studio.plugins.wechat.backend import WeixinILinkChannel
 
 
 def _message(voice, **overrides):

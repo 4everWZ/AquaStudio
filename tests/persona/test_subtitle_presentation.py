@@ -5,7 +5,6 @@ from copy import deepcopy
 
 import pytest
 
-from tuber_studio.infra.platforms.bilibili.subtitles import clean_stutter, deduplicate_subtitles
 from tuber_studio.operations.kernel.inputs import (
     ContentDecisionInput,
     ResolvedContentDecision,
@@ -14,6 +13,7 @@ from tuber_studio.operations.kernel.inputs import (
 )
 from tuber_studio.operations.kernel.models import ContentDecision, content_decision_schema
 from tuber_studio.persona.context.subtitles import timestamp
+from tuber_studio.plugins.bilibili.backend.video.subtitles import clean_stutter, deduplicate_subtitles
 
 
 def material(texts, *, track="human-track-v1", cid="101"):

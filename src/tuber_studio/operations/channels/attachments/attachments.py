@@ -4,9 +4,10 @@ import asyncio
 import hashlib
 import json
 
+from tuber_studio.infra.platforms.records import COMMENT_ID, VIDEO_ID
+
 from ....core.models import content_hash
 from ....core.store import dump
-from ....infra.platforms.bilibili.urls import COMMENT_ID, VIDEO_ID
 from ....persona.assets.workstation_images import gateway_base
 from ...kernel.models import PENDING_IMAGE_STATES
 from .capabilities import comment_attachment_allowed, video_top_level_images

@@ -10,8 +10,8 @@ import httpx
 import pytest
 
 from tuber_studio.core.errors import PublishUncertain
-from tuber_studio.infra.platforms.bilibili.account_stats import AccountStatusService
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
+from tuber_studio.plugins.bilibili.backend.account_stats import AccountStatusService
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
 
 
 def _nav_payload(uid: int = 10001) -> dict:
@@ -494,7 +494,7 @@ async def test_account_status_service_skips_closed_or_stale_browsing_adapter_and
             async def close(self):
                 self.closed = True
 
-        monkeypatch.setattr("tuber_studio.infra.platforms.bilibili.account_stats.BrowsingAdapter", _TempAdapter)
+        monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.account_stats.BrowsingAdapter", _TempAdapter)
         svc_temp = AccountStatusService(store, acct, browsing_provider=lambda: browsing_closed)
         res_temp = await svc_temp.query("10001", force_refresh=True)
         assert res_temp["source"] == "live"

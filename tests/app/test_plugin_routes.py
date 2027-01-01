@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from uuid import uuid4
 
@@ -23,7 +24,7 @@ from tuber_studio.core.channel_plugins import (
 from tuber_studio.core.control_plane import ControlBatch, ControlOp
 from tuber_studio.core.live_plugins import PluginManifest
 from tuber_studio.core.plugins import PluginHealth, PluginMeta
-from tuber_studio.infra.platforms.bilibili.channel_plugin import (
+from tuber_studio.plugins.bilibili.backend.channel_plugin import (
     BilibiliChannelPlugin,
     BuiltinChannelPlugin,
 )
@@ -211,7 +212,7 @@ def test_runtime_plugin_hub_wiring_and_channel_profiles(client_with_runtime, set
     assert set(all_resp["domains"]) == expected_domains
     channel_ids = {item["id"] for item in all_resp["plugins"] if item["domain"] == "channel"}
     infrastructure_ids = {"platform_bilibili", "platform_qq", "platform_weixin", "platform_telegram"}
-    assert channel_ids == infrastructure_ids | set(BUILTIN_VISUAL_CHANNEL_PROFILES) | {"qq", "qq_onebot", "telegram", "weixin", "weixin_ilink"}
+    assert channel_ids == infrastructure_ids | set(BUILTIN_VISUAL_CHANNEL_PROFILES) | {"bilibili_video_publish", "qq", "qq_onebot", "telegram", "weixin", "weixin_ilink"}
     live_ids = {item["id"] for item in all_resp["plugins"] if item["domain"] == "live"}
     assert {"ambient_chat", "draw_and_guess", "turtle_soup", "roast_radio"} <= live_ids
     activity_ids = {item["id"] for item in all_resp["plugins"] if item["domain"] == "activity"}
@@ -568,10 +569,18 @@ def test_platform_toggle_retains_preferences_and_blocks_existing_work(client_wit
         for key in ("queued", "in_doubt"):
             sends.stage(db, "comments", key, scope, 0, approval="approved")
         db.execute("UPDATE operation_send_details SET blocked='reconciliation' WHERE source_id='in_doubt'")
-    client.patch(platform, json={"enabled": False, "expected_revision": before["revision"]}).raise_for_status()
+    assert client.patch(platform, json={"enabled": False, "expected_revision": before["revision"]}).status_code == 409
+    refreshed = client.get(endpoint).raise_for_status().json()
+    preview = next(s for s in refreshed["states"] if s["plugin_id"] == "platform_bilibili")
+    assert preview["pending_operations"] == ["comments/queued"]
+    client.patch(platform, json={"enabled": False, "expected_revision": refreshed["revision"]}).raise_for_status()
     assert not registry.is_enabled("bilibili_dm")
     assert registry.preferred("bilibili_dm")
     assert registry.read_visual_profile("bilibili_comment") is None
+    with pytest.raises(ValueError):
+        registry.resolve_visual_profile("bilibili_comment")
+    blocked = client.post("/api/v1/operations/account/bilibili/login")
+    assert blocked.status_code in {400, 409, 422}
     assert registry.read_visual_profile("owner_chat")
     for key in ("comments", "messages", "dynamics", "comment_likes", "video_coins", "browsing"):
         with pytest.raises(ValueError, match="插件已停用"):
@@ -606,3 +615,135 @@ def test_t2_child_protects_parent_even_if_child_off(client_with_runtime, setting
     resp = client.patch(url + "/channel/platform_qq", json={"enabled": False, "expected_revision": view["revision"]})
     assert resp.status_code == 403
     assert runtime.plugins.enabled("channel.platform_qq")
+
+
+async def test_plugin_config_chat_workbench_sse_readback_and_restart(client_with_runtime, settings):
+    from tuber_studio.agent.control.service import ControlService
+    from tuber_studio.agent.observations.registry import (
+        ObservationPluginRegistry,
+        register_builtin_observation_plugins,
+    )
+
+    client, runtime = client_with_runtime
+    _login(client, settings.admin_token)
+    controls = ControlService.for_runtime(runtime)
+    queue = asyncio.Queue()
+    controls.updates.subscribe(queue)
+    url = "/api/v1/system/plugins"
+    target = "bilibili_sightings"
+    key = {"domain": "observation", "plugin_id": target}
+    endpoint = url + "/observation/" + target
+    view = client.get(url).json()
+    plugin = next(m for m in view["plugins"] if m["id"] == target)
+    assert plugin["config_schema"]["properties"]["watched_limit"]["default"] == 8
+    before = view["revision"]
+    payload = {"config": {"watched_limit": 19}, "expected_revision": before}
+    assert client.patch(endpoint, json=payload).raise_for_status().json()["config"] == payload["config"]
+    event = queue.get_nowait()
+    controls.updates.unsubscribe(queue)
+    assert event["event"] == "control_updated" and "system" in event["payload"]["domains"]
+    audit = controls.audit.get_batch(event["payload"]["batch_id"])
+    assert audit["status"] == "applied" and audit["max_risk_tier"] == "T1"
+    assert client.patch(endpoint, json=payload).status_code == 409
+    chat = SystemControlProvider(runtime).read_value(runtime, "system.plugins")
+    state = next(s for s in chat["states"] if s["plugin_id"] == target)
+    assert state["config"] == payload["config"]
+    config = {"watched_limit": 7, "followup_limit": 23}
+    command = ControlOp(domain="system", target="system.plugin_toggle", value=key | {"config": config})
+    batch = ControlBatch(scope="persistent", ops=[command])
+    preview = controls.engine.preview_batch(runtime, batch)
+    assert preview.diffs[0].risk_tier == "T1" and preview.diffs[0].after["config"] == config
+    result = await controls.engine.commit_batch(runtime, batch, request_id=uuid4().hex)
+    assert result.status == "applied"
+    after = client.get(url + "?domain=observation").json()
+    assert next(s for s in after["states"] if s["plugin_id"] == target)["config"] == config
+    reloaded = ObservationPluginRegistry(store=runtime.store)
+    register_builtin_observation_plugins(reloaded)
+    assert reloaded.get_config(target) == config
+    invalid = client.patch(endpoint, json={"config": {"watched_limit": 51}, "enabled": False})
+    assert invalid.status_code == 400 and reloaded.is_enabled(target)
+
+
+def test_private_schema_and_config_never_projected(client_with_runtime, settings):
+    client, runtime = client_with_runtime
+    _login(client, settings.admin_token)
+    reg = runtime.plugins.get_registry("observation")
+    source = _SchemaConfigPlugin("private")
+    source.meta.config_schema["properties"]["api_key"] = {"type": "string", "default": "never-project"}
+    reg.register(source)
+    reg.set_config("private", {"api_key": "never-project"})
+    reg.record_health("private", "degraded", reason="Bearer never-project")
+    url = "/api/v1/system/plugins"
+    response = client.get(url)
+    assert "never-project" not in response.text
+    state = next(s for s in response.json()["states"] if s["plugin_id"] == "private")
+    assert state["risk_tier"] == "T2" and state["config"] == {}
+    assert "never-project" not in str(SystemControlProvider(runtime).read_value(runtime, "system.plugins"))
+    assert client.patch(url + "/observation/private", json={"enabled": True}).status_code == 403
+
+
+def test_chat_plugin_command_uses_existing_confirmation_and_reads_back_workbench(client_with_runtime, settings):
+    client, runtime = client_with_runtime
+    _login(client, settings.admin_token)
+    chat = "/api/v1/agent/chat"
+
+    def command(message):
+        rid = str(uuid4())
+        response = client.post(chat, json={"request_id": rid, "message": message}).raise_for_status().json()
+        return rid, response
+
+    assert "platform_bilibili" in command("/插件 channel")[1]["reply_text"]
+    key = "channel.platform_bilibili"
+    rid, preview = command("/插件 停用 " + key)
+    assert runtime.plugins.enabled(key)
+    assert preview["card"]["type"] == "control_confirmation"
+    diff = preview["card"]["data"]["diffs"][0]
+    assert "channel.bilibili_comment" in diff["after"]["impact"]
+    confirmation = client.post(chat + f"/turns/{rid}/control-confirm", json={"selected_op_ids": [diff["op_id"]]})
+    assert confirmation.raise_for_status().json()["card"]["type"] == "control_receipt"
+    assert not runtime.plugins.enabled(key)
+    assert "父级已停用" in command("/插件 channel.bilibili_comment")[1]["reply_text"]
+    url = "/api/v1/system/plugins"
+    revision = client.get(url).json()["revision"]
+    client.patch(url + "/channel/platform_bilibili", json={"enabled": True, "expected_revision": revision}).raise_for_status()
+    assert "生效中" in command("/插件 channel.bilibili_comment")[1]["reply_text"]
+
+
+async def test_manual_read_stops_on_disabled_or_changed_channel_grant(client_with_runtime, monkeypatch):
+    client, runtime = client_with_runtime
+    state = client.app.state
+    registry = runtime.plugins.get_registry("channel")
+    reads = []
+
+    async def fetch(*args):
+        reads.append("comments")
+        registry.set_enabled("platform_bilibili", False)
+        registry.set_enabled("platform_bilibili", True)
+        return {"items": [], "video_id": "example"}
+
+    class Messages:
+        async def sessions(self):
+            reads.append("messages")
+            registry.set_enabled("bilibili_dm", False)
+            registry.set_enabled("bilibili_dm", True)
+            return "example", []
+
+    async def adapter():
+        return Messages()
+
+    monkeypatch.setattr(state.comments.account.adapter, "fetch", fetch)
+    monkeypatch.setattr(state.messages, "_adapter", adapter)
+    monkeypatch.setattr(state.messages, "injected", True)
+    await state.messages.configure({"enabled": True})
+    registry.set_enabled("platform_bilibili", False)
+    with pytest.raises(ValueError, match="插件已停用"):
+        await state.comments.fetch("example")
+    with pytest.raises(ValueError, match="插件已停用"):
+        await state.messages.sync()
+    assert not reads
+    registry.set_enabled("platform_bilibili", True)
+    with pytest.raises(ValueError, match="授权已变化"):
+        await state.comments.fetch("example")
+    with pytest.raises(ValueError, match="授权已变化"):
+        await state.messages.sync()
+    assert reads == ["comments", "messages"]

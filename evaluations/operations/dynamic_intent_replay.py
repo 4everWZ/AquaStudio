@@ -22,15 +22,13 @@ from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from tuber_studio.agent.observations.bilibili_sightings import BilibiliSightingsPlugin
-from tuber_studio.agent.observations.registry import ObservationPluginRegistry
+from tuber_studio.agent.observations.registry import ObservationPluginRegistry, creator_sightings
 from tuber_studio.core.config import ROOT, Settings
 from tuber_studio.core.models import content_hash
 from tuber_studio.core.observations import ObservationContext
 from tuber_studio.core.plugins import PluginHub
 from tuber_studio.core.store import Store, dump
 from tuber_studio.infra.inference.responses_provider import FunctionCall, ResponseTurn
-from tuber_studio.infra.platforms.bilibili.account import BilibiliAccount
 from tuber_studio.operations.channels.comments import Comments
 from tuber_studio.operations.channels.comments.timeline import observe_thread
 from tuber_studio.operations.channels.direct_messages import DirectMessages
@@ -54,6 +52,7 @@ from tuber_studio.persona.assets.illustration_policy import migrate_illustration
 from tuber_studio.persona.characters.presets import upgrade_bundled_characters
 from tuber_studio.persona.memory.core_memory import GroundedMemory
 from tuber_studio.persona.memory.observations import ObservationLedger, save_observation_policy
+from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
 
 from .dynamic_intent_audit import (
     DEFAULT_NEAR_ELIGIBILITY_SECONDS,
@@ -323,7 +322,7 @@ async def _sc_single_video_vs_overlap(tmp_dir: Path, win: dict[str, Any], *, nea
             await env.dynamics.set_policy({"enabled": True, "auto_publish": True, "min_post_interval_seconds": 0, "max_posts_per_day": 0})
             _seed_video(env, bvid, "灯塔棱镜结构拆解", [{"start": 18, "text": v1_text}], anchor - 300)
             cid = _seed_comment(env, bvid, "71001", "50101", "海边路人", c_text, anchor - 200)
-            obs_items = await BilibiliSightingsPlugin(ledger=env.ledger, store=env.store).collect(
+            obs_items = await creator_sightings(ledger=env.ledger, store=env.store).collect(
                 ObservationContext(character_id=env.char["id"], account_id=env.account_id, now_ts=anchor - 120)
             )
             env.ledger.record_many(obs_items)
@@ -474,7 +473,7 @@ async def _sc_inspirations(tmp_dir: Path, win: dict[str, Any], *, near_s: float)
         with _virtual_clock(anchor) as clock:
             await en.dynamics.set_policy({"enabled": True, "auto_publish": False, "min_post_interval_seconds": 0, "max_posts_per_day": 0})
             _seed_video(en, bvid, "手工八音盒音梳打磨", [{"start": 45, "text": txt}], anchor - 300)
-            obs_items = await BilibiliSightingsPlugin(ledger=en.ledger, store=en.store).collect(
+            obs_items = await creator_sightings(ledger=en.ledger, store=en.store).collect(
                 ObservationContext(character_id=en.char["id"], account_id=en.account_id, now_ts=anchor - 120)
             )
             en.ledger.record_many(obs_items)
@@ -604,7 +603,7 @@ async def _sc_wait_48s_other_entry(tmp_dir: Path, win: dict[str, Any], *, near_s
             assert (await em.dynamics.evaluate(manual=True))["post_id"] is not None
 
         with _virtual_clock(anchor) as clock:
-            obs = await BilibiliSightingsPlugin(ledger=ep.ledger, store=ep.store).collect(
+            obs = await creator_sightings(ledger=ep.ledger, store=ep.store).collect(
                 ObservationContext(character_id=ep.char["id"], account_id=ep.account_id, now_ts=anchor - 60)
             )
             ep.ledger.record_many(obs)

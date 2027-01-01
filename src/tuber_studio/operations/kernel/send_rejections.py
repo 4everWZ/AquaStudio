@@ -1,6 +1,8 @@
 """Settle rejected sends and unavailable source evidence."""
 import time
 
+from tuber_studio.infra.platforms import creator
+
 from ...core.contact_restrictions import explicit_peer_rejection, record_contact_stop
 from ...core.errors import (
     PlatformReadError,
@@ -10,7 +12,6 @@ from ...core.errors import (
 )
 from ...core.store import dump
 from ...infra.inference.providers import public_error
-from ...infra.platforms.bilibili.account import record_comment_capability_restriction
 
 
 def is_unavailable_read_error(error) -> bool:
@@ -56,7 +57,7 @@ def settle_browsing_rejection(browsing, row: dict, error: PlatformRejected, *, a
             mark_intent_source_unavailable(browsing.store, identity, public_error(error), rejected=True)
             return "rejected_by_platform"
     if is_media_permission_rejection(error.code):
-        record_comment_capability_restriction(
+        creator().record_comment_capability_restriction(
             browsing.store,
             row["account_id"],
             gif_allowed=False if error.code == 49044 else None,

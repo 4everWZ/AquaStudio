@@ -11,7 +11,6 @@ from tests.support.operations_helpers import service as service
 from tuber_studio.core.errors import SendLimitReached
 from tuber_studio.core.store import dump
 from tuber_studio.infra.inference.responses_provider import FunctionCall, ResponseTurn
-from tuber_studio.infra.platforms.bilibili.urls import comment_href
 from tuber_studio.operations.channels.comments.timeline import observe_thread
 from tuber_studio.operations.channels.dynamics import publisher
 from tuber_studio.operations.channels.dynamics.dedup import (
@@ -26,6 +25,7 @@ from tuber_studio.operations.channels.dynamics.turns import (
     unbound_source_review,
 )
 from tuber_studio.operations.kernel.public_expression import reserve_expression
+from tuber_studio.plugins.bilibili.backend.urls import comment_href
 
 
 def test_closeout_projects_action_without_attributing_a_public_reply_to_its_recipient():

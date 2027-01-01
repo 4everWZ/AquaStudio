@@ -10,12 +10,12 @@ import pytest
 
 from tuber_studio.core.channel_plugins import ChannelPluginRegistry
 from tuber_studio.core.plugins import PluginHub
-from tuber_studio.infra.platforms.bilibili.channel_plugin import register_builtin_channel_plugins
-from tuber_studio.infra.platforms.bilibili.client import BilibiliAdapter
 from tuber_studio.operations.channels.attachments.images import OperationImages
 from tuber_studio.operations.channels.dynamics import Dynamics
 from tuber_studio.persona.assets.memes import MemeCatalog
 from tuber_studio.persona.memory.core_memory import GroundedMemory
+from tuber_studio.plugins.bilibili.backend.channel_plugin import register_builtin_channel_plugins
+from tuber_studio.plugins.bilibili.backend.client import BilibiliAdapter
 
 CAPTION = "海底小剧场：今天又开饭啦。\n作者：测试用户"
 

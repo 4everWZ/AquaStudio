@@ -534,8 +534,9 @@ class OperationSends:
             self.wake()
         return accepted
 
-    def withdraw_channels(self, db, channels):
-        """An old approval never re-enters dispatch after a plugin is re-enabled."""
+    @staticmethod
+    def pending_channels(db, channels):
+        """Use the same queue projection for the owner's preview and transactional revocation."""
         if not channels:
             return
         pending = db.execute("""
@@ -551,7 +552,12 @@ class OperationSends:
         for channel, identity, kind in pending:
             logical = ENGAGEMENT_CHANNELS.get(kind, "comments") if channel == "browsing" else channel
             if logical in channels:
-                db.execute("INSERT INTO operation_send_details VALUES(?,?,NULL,'review') "
+                yield logical, channel, identity
+
+    def withdraw_channels(self, db, channels):
+        """An old approval never re-enters dispatch after a plugin is re-enabled."""
+        for _, channel, identity in self.pending_channels(db, channels):
+            db.execute("INSERT INTO operation_send_details VALUES(?,?,NULL,'review') "
                            "ON CONFLICT(channel,source_id) DO UPDATE SET approval=NULL,blocked='review'",
                            (channel, identity))
 

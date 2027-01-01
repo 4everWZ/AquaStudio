@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useAppSession } from "@/shared/hooks/useAppSession";
 import { emitNotice, errorMessage } from "@/shared/lib/errors";
-import { BilibiliAccountPanel } from "./BilibiliAccountPanel";
+import { AccountExtensions } from "./AccountExtensions";
 
 export function AccountsPage() {
   const { localAccess, logout } = useAppSession();
@@ -10,7 +10,7 @@ export function AccountsPage() {
   return (
     <section data-section="accounts" className="win-page-view">
       <div className="page-heading win-heading">
-        <h1>Bilibili 账号</h1>
+        <h1>账号与登录</h1>
         <button
           id="logout"
           type="button"
@@ -28,7 +28,7 @@ export function AccountsPage() {
         </button>
       </div>
 
-      <BilibiliAccountPanel showSettings />
+      <AccountExtensions />
 
       <section className="panel" aria-label="社交渠道账号">
         <div className="panel-heading">

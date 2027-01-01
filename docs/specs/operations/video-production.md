@@ -13,7 +13,7 @@
 - **频道分流与工坊控制面（`core/editorial.py` + `L3/L4`）：** 区分 `comment`（单视频 1–3 句短评）、`dynamic`（单点心情/轻量随想/成片预告）与 `video`（多镜叙事弧与高视觉信息增益成片，如 LoRA 微调前后对比、看片盘点、开源项目架构与 UI 演示、深度科普），持有选题来源、剧本与分镜 JSON、视频渲染作业状态机、发布模式开关（人工预览审阅 vs 自动投稿）、幂等投稿意图与平台回执。
 - **推理与配音（外部 Omni 网关）：** `/llm/v1/responses`（`llm-default`）支持 Two-Stage Director（Stage A 章节大纲 -> Stage B 逐章分镜）输出结构化 Remotion JSON；`POST /v1/audio/speech` 负责生成高质量口播 WAV。
 - **独立渲染工作器（Remotion）：** 通过受控本地子进程或专用构建镜像运行 `remotion render`，由 `remotion-studio/` 声明式模板清单（`src/templates/manifest.json`）与组件注册表（`src/templates/registry.ts`）按帧驱动渲染，支持 `1920x1080`（`16:9`）与 `1080x1920`（`9:16` 竖屏）画幅。
-- **投稿执行（Web API / `biliup` CLI）：** 作为 `infra/platforms/bilibili` 下的独立受控适配器调用，按单次凭据生命周期复用工作站本地已登录 B 站凭据，仅在状态机完成终态核验后写入平台回执。
+- **投稿执行（Web API / `biliup` CLI）：** 作为 `plugins/bilibili/backend` 下的独立受控适配器调用，按单次凭据生命周期复用工作站本地已登录 B 站凭据，仅在状态机完成终态核验后写入平台回执。
 
 ## 2. 制片流程与分镜
 

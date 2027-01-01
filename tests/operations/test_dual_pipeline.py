@@ -22,11 +22,6 @@ from tests.support.operations_helpers import (
 from tuber_studio.app.routes.operations import register_browsing_routes
 from tuber_studio.core.errors import UnknownPublication
 from tuber_studio.core.store import dump
-from tuber_studio.infra.platforms.bilibili.client import (
-    BilibiliAccountExpired,
-    PlatformReadError,
-    PublishUncertain,
-)
 from tuber_studio.operations.activity import activity
 from tuber_studio.operations.inbox.comment_events import reuse_or_prepare_light_evidence
 from tuber_studio.operations.kernel.control import OperationsControl, canonical_intent
@@ -34,6 +29,11 @@ from tuber_studio.operations.kernel.repository import BrowsingRepository
 from tuber_studio.operations.kernel.sends import ReconciliationPending
 from tuber_studio.operations.pulse import heartbeat_pulse_snapshot
 from tuber_studio.operations.service import OperationsService
+from tuber_studio.plugins.bilibili.backend.client import (
+    BilibiliAccountExpired,
+    PlatformReadError,
+    PublishUncertain,
+)
 
 
 async def _setup_dual_service(browsing_service, *, discovery=True, inbox=True):

@@ -18,8 +18,8 @@ from tuber_studio.agent.tasks.tools import factory as task_tools_factory
 from tuber_studio.agent.tasks.video_scope import scoped_video_step
 from tuber_studio.app import create_app
 from tuber_studio.infra.inference.video_vision import VideoPartText, frame_reading_context
-from tuber_studio.infra.platforms.bilibili.client import PlatformReadError
 from tuber_studio.infra.web_client.fetch import WebFetchRequest
+from tuber_studio.plugins.bilibili.backend.client import PlatformReadError
 
 BV = "BV1aa1234567"
 URL = f"https://www.bilibili.com/video/{BV}/?p=2"

@@ -81,7 +81,6 @@ ALLOWED_PLUGIN_LEAF_MODULES: frozenset[str] = frozenset(
 # Never add new entries; split any grandfathered module when touched.
 GRANDFATHERED_OVERSIZED_MODULES: frozenset[str] = frozenset(
     {
-        "infra/platforms/bilibili/client.py",  # 1,161 lines (legacy L1)
         "persona/memory/fts_index.py",  # 1,490 lines (legacy L2)
         "persona/memory/unified.py",  # 1,022 lines (legacy L2)
     }
@@ -147,7 +146,7 @@ def _resolve_import_from_targets(
             targets.append(full)
             continue
         candidate = f"{full}.{alias.name}" if full else alias.name
-        if candidate in known_modules or candidate in known_dirs:
+        if full == f"{package_name}.plugins" or candidate in known_modules or candidate in known_dirs:
             targets.append(candidate)
         else:
             targets.append(full)
@@ -155,6 +154,8 @@ def _resolve_import_from_targets(
 
 
 def _forbidden_plugin_prefix(target_module: str) -> str | None:
+    if target_module.startswith(f"{PACKAGE_NAME}.plugins."):
+        return "plugins"
     for module in (
         "agent.skills.video_activity", "live.session.agenda", "operations.agenda",
         "live.replay.extensions", "live.replay.highlights", "infra.media.replay_codec",
@@ -511,6 +512,69 @@ def check_remotion_template_parity(repo_root: Path) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+def check_platform_packages(root: Path) -> list[str]:
+    """A plugin owns one removable package. No platform list is needed for discovery."""
+    problems = []
+    src = root / "src/tuber_studio"
+    if (root / "frontend/src/plugins").is_dir():
+        problems.append("frontend/src/plugins: colocate plugin views with their backend")
+    for retired in ("bilibili", "qq", "telegram", "wechat", "weixin"):
+        old = src / "infra/platforms" / retired
+        if old.is_dir() and any(old.rglob("*.py")):
+            problems.append(f"infra/platforms/{retired}: move platform code into its plugin package")
+    plugins = src / "plugins"
+    for package in sorted(plugins.glob("*")):
+        if not package.is_dir() or package.name == "__pycache__":
+            continue
+        manifest = package / "manifest.json"
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            problems.append(f"{package.name}/manifest.json: {exc}")
+            continue
+        if not isinstance(data, dict) or data.get("id") != package.name or data.get("protocol_version") != 2:
+            problems.append(f"{package.name}/manifest.json: expected matching id and protocol_version 2")
+        entry = package / "backend/__init__.py"
+        if not entry.is_file() or not any(
+            (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "register")
+            or (isinstance(node, ast.ImportFrom) and any((a.asname or a.name) == "register" for a in node.names))
+            for node in ast.parse(entry.read_text(encoding="utf-8")).body
+        ):
+            problems.append(f"{package.name}/backend/__init__.py: missing public register entry")
+        ui = package / "frontend"
+        if ui.is_dir() and not (ui / "index.tsx").is_file():
+            problems.append(f"{package.name}/frontend/index.tsx: missing extension slot entry")
+    return problems
+
+
+def test_platform_packages():
+    problems = check_platform_packages(REPO_ROOT)
+    assert not problems, "\n".join(problems)
+
+
+def test_platform_packages_share_one_optional_root(tmp_path):
+    assert not check_platform_packages(tmp_path)
+    base = "src/tuber_studio/plugins/example"
+    _write_files(tmp_path, {
+        f"{base}/manifest.json": '{"id":"example","protocol_version":2}',
+        f"{base}/backend/__init__.py": "def register(host): pass",
+    })
+    assert not check_platform_packages(tmp_path)
+    _write_files(tmp_path, {f"{base}/frontend/index.tsx": "export default () => null;"})
+    assert not check_platform_packages(tmp_path)
+    _write_files(tmp_path, {
+        "frontend/src/plugins/example/old.ts": "",
+        "src/tuber_studio/infra/platforms/weixin/residual.py": "",
+        f"{base}/manifest.json": '{"id":"other","protocol_version":2}',
+        f"{base}/backend/__init__.py": "",
+    })
+    (tmp_path / base / "frontend/index.tsx").unlink()
+    issues = check_platform_packages(tmp_path)
+    assert len(issues) == 5
+    for fragment in ("frontend/src/plugins", "weixin", "matching id", "register", "index.tsx"):
+        assert any(fragment in issue for issue in issues)
+
+
 def test_core_orchestrators_do_not_import_concrete_plugins():
     violations = check_orchestrator_plugin_imports(SRC_ROOT)
     assert not violations, "Core orchestrator plugin-import violations:\n" + "\n".join(violations)
@@ -522,7 +586,7 @@ def test_no_new_oversized_python_modules():
 
 
 def test_grandfathered_oversized_allowlist_excludes_l0_l3_l4():
-    forbidden_prefixes = ("core/", "operations/", "live/", "agent/", "app/")
+    forbidden_prefixes = ("plugins/", "core/", "operations/", "live/", "agent/", "app/")
     bad = [rel for rel in GRANDFATHERED_OVERSIZED_MODULES if rel.startswith(forbidden_prefixes)]
     assert not bad, f"GRANDFATHERED_OVERSIZED_MODULES must only contain legacy L1/L2 files: {bad}"
 
@@ -603,6 +667,9 @@ def test_mock_orchestrator_allows_registries_hubs_and_init(tmp_path):
     ("rel_path", "bad_import"),
     [
         ("agent/heartbeat/service.py", "from ..observations import ai_feeds\n"),
+        ("agent/heartbeat/service.py", "from ...plugins import optional_platform\n"),
+        ("agent/skills/remotion_video.py", "from ...plugins.bilibili.backend.video import video_upload\n"),
+        ("agent/skills/remotion_video.py", "from ...infra.platforms.bilibili.video_feedback import read\n"),
         ("agent/heartbeat/observation_hook.py", "import tuber_studio.agent.observations.ai_feeds\n"),
         ("persona/assets/harvester/kernel.py", "from .sources import bilibili\n"),
         (

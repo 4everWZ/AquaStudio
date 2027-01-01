@@ -3,8 +3,9 @@
 import asyncio
 import time
 
+from tuber_studio.infra.platforms import creator
+
 from ....infra.inference.providers import public_error
-from ....infra.platforms.bilibili.messages import BilibiliMessagesAdapter, message_time
 
 
 class DirectMessagesSyncMixin:
@@ -16,7 +17,7 @@ class DirectMessagesSyncMixin:
         if signature != self.credential_signature or self.adapter is None:
             if self.adapter:
                 await self.adapter.close()
-            self.adapter = BilibiliMessagesAdapter(credentials)
+            self.adapter = creator().messages(credentials)
             self.credential_signature = signature
         return self.adapter
 
@@ -34,6 +35,7 @@ class DirectMessagesSyncMixin:
         return result
 
     async def _sync_once(self, *, automatic=False):
+        check_channel = self.operations.channel_guard("messages")
         self._enabled()
         if automatic and not self.policy()["auto_poll"]:
             raise ValueError("自动读取私信已停止")
@@ -42,6 +44,7 @@ class DirectMessagesSyncMixin:
             adapter = await self._adapter()
 
             def require_current_account():
+                check_channel()
                 if not self.injected and (
                     self.adapter is not adapter
                     or self.account.credentials != credential
@@ -116,7 +119,7 @@ class DirectMessagesSyncMixin:
             before = next_page
             if before and (
                 (newest and before <= newest)
-                or (cutoff is not None and rows and all(0 < message_time(row) < cutoff for row in rows))
+                or (cutoff is not None and rows and all(0 < creator().message_time(row) < cutoff for row in rows))
             ):
                 before = 0
             self.store.execute(
@@ -136,6 +139,7 @@ class DirectMessagesSyncMixin:
         return count, False
 
     async def _refresh_conversation_inbox(self, draft):
+        check_channel = self.operations.channel_guard("messages")
         if self.injected or not hasattr(await self._adapter(), "history"):
             return True
         if self.runtime.character["id"] != draft["character_id"]:
@@ -143,11 +147,14 @@ class DirectMessagesSyncMixin:
         async with self.sync_lock:
             credential = dict(self.account.credentials)
             adapter = await self._adapter()
+            check_channel()
             account = str(await adapter.self_uid())
+            check_channel()
             self._require_unchanged_draft(draft)
             if account != draft["account_id"]:
                 raise ValueError("当前账号与私信会话不一致")
             def guard():
+                check_channel()
                 self._require_unchanged_draft(draft)
                 if self.adapter is not adapter or credential != self.account.credentials:
                     raise ValueError("读取期间账号已变化，未混入私密上下文")

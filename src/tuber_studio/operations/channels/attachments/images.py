@@ -10,6 +10,8 @@ from uuid import uuid4
 import httpx
 from pydantic import Field
 
+from tuber_studio.infra.platforms import creator
+
 from ....core.channel_plugins import (
     BUILTIN_VISUAL_CHANNEL_PROFILES,
     ChannelPluginRegistry,
@@ -26,7 +28,6 @@ from ....core.models import StrictModel, content_hash
 from ....core.store import dump
 from ....infra.inference.http_api import InferenceBudgetExceeded
 from ....infra.inference.responses_provider import ResponsesClient
-from ....infra.platforms.bilibili.account import account_comment_capabilities
 from ....persona.assets.gallery_search import draft_semantic_cue
 from ....persona.assets.meme_selection import (
     CurationChoice,
@@ -481,7 +482,7 @@ class OperationImages:
         gallery, generate = image_permissions(self.store)
         profile = self._channel_profile(scope.channel)
         caps = (
-            account_comment_capabilities(self.store, scope.account_id)
+            creator().account_comment_capabilities(self.store, scope.account_id)
             if scope.channel == "comment"
             else {"comment_allowed": True, "comment_image_allowed": True, "comment_gif_allowed": True}
         )
@@ -820,7 +821,7 @@ class OperationImages:
                 self._wait_for_choice(identity, "生成图片的权限已关闭，可以重新选图。")
                 return
             if scope.channel == "comment":
-                ccaps = account_comment_capabilities(self.store, scope.account_id)
+                ccaps = creator().account_comment_capabilities(self.store, scope.account_id)
                 if not ccaps["comment_allowed"] or not ccaps["comment_image_allowed"]:
                     self._wait_for_choice(identity, "当前账号的评论配图权限已变化，可以使用纯文字。")
                     return

@@ -35,7 +35,7 @@ async def configure_publication(runtime, monkeypatch, *, disconnect=False, mixed
     state = {"visible": not disconnect, "logged_in": True}
 
     async def account():
-        from tuber_studio.infra.platforms.bilibili.client import BilibiliAccountExpired
+        from tuber_studio.plugins.bilibili.backend.client import BilibiliAccountExpired
 
         if not state["logged_in"]:
             raise BilibiliAccountExpired("登录已失效")

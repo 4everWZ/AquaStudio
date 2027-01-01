@@ -11,8 +11,8 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from tuber_studio.infra.platforms.bilibili.client import BILIBILI_WEB_USER_AGENT
-from tuber_studio.infra.platforms.bilibili.video_upload import (
+from tuber_studio.plugins.bilibili.backend.client import BILIBILI_WEB_USER_AGENT
+from tuber_studio.plugins.bilibili.backend.video.video_upload import (
     upload_bilibili_video_web,
     verify_bilibili_video_publication,
 )

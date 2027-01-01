@@ -8,10 +8,11 @@ import sqlite3
 from collections.abc import Iterable
 from typing import Any
 
+from tuber_studio.infra.platforms import creator
+
 from ...core.agent_types import MemoryScope, parse_memory_scope
 from ...core.comment_lifecycle import withdrawal_keys, withdrawn_in
 from ...core.identity import operation_author_origin
-from ...infra.platforms.bilibili.urls import comment_href
 from .live_receipts import spoken_episode
 
 VALID_SOURCE_KINDS: tuple[str, ...] = (
@@ -569,7 +570,7 @@ def iter_verified_episodic_records(
                 row_acct = str(row.get("account_id") or "")
                 if withdrawn_in(withdrawals, row_acct, res, root, receipt_id):
                     continue
-                href = comment_href(res, receipt_id) if res and receipt_id.isdigit() else None
+                href = creator().comment_href(res, receipt_id) if res and receipt_id.isdigit() else None
                 records.append(
                     {
                         "entry_id": f"reply:intent:{row['id']}",
@@ -658,7 +659,7 @@ def iter_verified_episodic_records(
                             "receipt_id": receipt_id or str(row["id"]),
                             "resource": res,
                             "root_id": root,
-                            "href": comment_href(res, receipt_id) if res and receipt_id.isdigit() else None,
+                            "href": creator().comment_href(res, receipt_id) if res and receipt_id.isdigit() else None,
                         },
                         "occurred_at": ts,
                     }

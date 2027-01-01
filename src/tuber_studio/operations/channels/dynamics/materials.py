@@ -4,9 +4,10 @@ import json
 import math
 import re
 
+from tuber_studio.infra.platforms import creator
+
 from ....core.comment_lifecycle import comment_withdrawn
 from ....core.models import content_hash
-from ....infra.platforms.bilibili.urls import comment_href, inline_video_ids, video_link_id
 from ....persona.context.subtitles import timestamp
 from ....persona.memory.fts_index import iter_verified_episodic_records
 from ....persona.memory.recall import MaterialFilter, model_material
@@ -154,7 +155,7 @@ def public_reads(store, account, character, bound_ids, query=None):
         "OR 'comment:'||t.resource||':'||t.comment_id IN (SELECT value FROM json_each(?)))",
         (account, character, account, character, *comment_args, account, character, json.dumps(bound_ids), json.dumps(bound_ids)),
     ):
-        if (not row["text"] or not (href := comment_href(row["resource"], row["comment_id"]))
+        if (not row["text"] or not (href := creator().comment_href(row["resource"], row["comment_id"]))
                 or comment_withdrawn(store, account, row["resource"], row["root_id"], row["comment_id"])):
             continue
         yield row["observed_at"], {
@@ -224,7 +225,7 @@ def bound_episodes(store, character_id, account_id, ids, *, verify_dynamic):
         if kind == "published_dynamic":
             if not verify_dynamic(record["source_key"]):
                 continue
-            href = comment_href(record["resource"])
+            href = creator().comment_href(record["resource"])
             text = "这个话题曾在动态中分享过。"
         result.append({
             "id": identifier,
@@ -262,11 +263,11 @@ def recorded_source_links(outgoing, caption):
 
 def _representative_links(pairs, *, caption=""):
     """One displayed URL per video, preferring the first specific comment."""
-    inline = inline_video_ids(caption)
+    inline = creator().inline_video_ids(caption)
     inline_urls = set(_inline_urls(caption))
     selected = {}
     for source_id, url in pairs:
-        video = video_link_id(url)
+        video = creator().video_link_id(url)
         if video in inline or (not video and url in inline_urls):
             continue
         key = video or url
@@ -314,10 +315,10 @@ def public_card_sources(sources, presentation):
     visible_ids = set(visible)
     if "card_source_ids" in presentation:
         return [source for source in evidence if source["id"] in visible_ids]
-    videos = {video_link_id(url) for source in evidence if source["id"] in visible_ids
+    videos = {creator().video_link_id(url) for source in evidence if source["id"] in visible_ids
               for url in source_links(source)} - {None}
     return [source for source in evidence if source["id"] in visible_ids
-            or any(video_link_id(url) in videos for url in source_links(source))]
+            or any(creator().video_link_id(url) in videos for url in source_links(source))]
 
 
 def default_link_source_ids(sources, source_ids=None):
@@ -337,17 +338,17 @@ def source_links(source):
     if source.get("closeout_id"):
         return [item["source_url"] for item in source["references"]]
     if source.get("type") == "public_incident":
-        links = [comment_href(ref.get("bvid"), ref.get("comment_id")) for ref in source.get("public_sources", [])]
+        links = [creator().comment_href(ref.get("bvid"), ref.get("comment_id")) for ref in source.get("public_sources", [])]
         if any(links):
             return [link for link in dict.fromkeys(links) if link]
     if source.get("type") == "published_reply" and (resource := published_reply_resource(source)):
-        if link := comment_href(resource, (source.get("original_comment") or {}).get("id")):
+        if link := creator().comment_href(resource, (source.get("original_comment") or {}).get("id")):
             return [link]
     if source.get("type") == "public_observation" or str(source.get("id") or "").startswith("obs:"):
         if source.get("source_url"):
             return [source["source_url"]]
         ref = source.get("reference") or {}
-        if link := comment_href(ref.get("resource"), ref.get("comment_id")):
+        if link := creator().comment_href(ref.get("resource"), ref.get("comment_id")):
             return [link]
         return []
     return [source["source_url"]] if source.get("source_url") else []
@@ -392,3 +393,23 @@ def reflections(store, account, character, version, bound_ids):
             yield row["created_at"], {"id": row["impression_key"], "type": "own_reflection", "fictional": False,
                                       "observed_at": row["created_at"],
                                       "text": REFLECTIONS[row["impression"]]}
+
+
+_BV_RE = re.compile(r"\b(BV[0-9A-Za-z]{10})\b")
+
+
+def _source_bvid(src: dict) -> str:
+    """Extract BV id from structured source metadata or linked URLs."""
+    for candidate in (
+        src.get("bvid"),
+        (src.get("video") or {}).get("bvid"),
+        (src.get("reference") or {}).get("resource"),
+        str(src.get("id") or "").removeprefix("video:"),
+    ):
+        value = str(candidate or "").strip()
+        if re.fullmatch(r"BV[0-9A-Za-z]{10}", value):
+            return value
+    for candidate in (*source_links(src), src.get("source_url") or ""):
+        if match := _BV_RE.search(str(candidate or "")):
+            return match.group(1)
+    return ""

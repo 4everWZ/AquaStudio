@@ -8,8 +8,8 @@ import httpx
 import pytest
 
 from tests.support.operations_helpers import browsing as browsing
-from tuber_studio.infra.platforms.bilibili.account import BilibiliAccount
-from tuber_studio.infra.platforms.bilibili.client import PlatformReadError
+from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
+from tuber_studio.plugins.bilibili.backend.client import PlatformReadError
 
 
 @pytest.mark.parametrize("approved", [False, True])

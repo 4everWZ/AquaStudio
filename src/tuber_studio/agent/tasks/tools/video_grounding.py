@@ -7,8 +7,9 @@ import re
 
 import httpx
 
+from tuber_studio.infra.media.tiles import FfmpegTiles
+
 from ....core.store import dump
-from ....infra.platforms.bilibili.frames import FfmpegTiles
 from ....infra.web_client.fetch import programme_credit_text, source_url
 from ..clip_review import review_clip_window, unreviewed_preview
 from ..clip_screening import fit_review_group, observe_clip_batch

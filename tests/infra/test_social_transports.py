@@ -12,9 +12,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from tuber_studio.core.channel_plugins import ChannelPluginRegistry
 from tuber_studio.core.social import Outbound, SessionExpired, SocialActionButton, SocialImage, SocialVoice
-from tuber_studio.infra.platforms.qq import QQChannel, QQOneBotChannel, register_builtin_qq_channels, webhook
-from tuber_studio.infra.platforms.telegram import TelegramChannel, register_builtin_telegram_channels
-from tuber_studio.infra.platforms.weixin import (
+from tuber_studio.plugins.qq.backend import QQChannel, QQOneBotChannel, register_builtin_qq_channels, webhook
+from tuber_studio.plugins.telegram.backend import TelegramChannel, register_builtin_telegram_channels
+from tuber_studio.plugins.wechat.backend import (
     WeixinChannel,
     WeixinILinkChannel,
     register_builtin_weixin_channels,

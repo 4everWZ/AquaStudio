@@ -13,8 +13,8 @@ from tests.support.operations_helpers import (
     wait_for_sends,
 )
 from tests.support.operations_helpers import browsing as browsing
-from tuber_studio.infra.platforms.bilibili.client import PlatformReadError, PublishUncertain
 from tuber_studio.operations.discovery.comments import admit_comment_page
+from tuber_studio.plugins.bilibili.backend.client import PlatformReadError, PublishUncertain
 
 
 def item(rpid, uid="300", parent=None):

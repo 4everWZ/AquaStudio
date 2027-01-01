@@ -11,9 +11,9 @@ from tests.support.operations_helpers import browsing as browsing
 from tuber_studio.agent.heartbeat.bus import HeartbeatEvent
 from tuber_studio.agent.heartbeat.observation_hook import collect_and_record_observations
 from tuber_studio.core.campaigns import CampaignOffer, CampaignReceipt
-from tuber_studio.infra.platforms.bilibili.campaigns import BrowserAction, CampaignRoute
 from tuber_studio.operations.campaigns import CampaignDecision
 from tuber_studio.operations.inbox.activity_feed import messages_center_view
+from tuber_studio.plugins.bilibili.backend.dynamics.campaigns import BrowserAction, CampaignRoute
 
 
 @pytest.fixture

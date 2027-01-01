@@ -10,6 +10,9 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
+from tuber_studio.infra.platforms import creator
+from tuber_studio.infra.platforms.records import COMMENT_ID
+
 from ....core.identity import runtime_identity
 from ....core.models import content_hash
 from ....core.text import (
@@ -17,7 +20,6 @@ from ....core.text import (
     operation_output_diagnostics,
     validate_operation_text,
 )
-from ....infra.platforms.bilibili.urls import COMMENT_ID, video_link_id
 from ....persona.context.temporal import (
     format_relative_elapsed,
     format_volatile_clock,
@@ -67,6 +69,7 @@ from .editorial import (
 from .life_sources import drafting_materials, topic_catalog
 from .materials import (
     _inline_urls,
+    _source_bvid,
     default_link_source_ids,
     dynamic_model_material,
     format_watch_duration,
@@ -75,8 +78,6 @@ from .materials import (
 )
 from .mention_intent import bind_invitations, invitation_options
 from .rhythm import editorial_context
-
-_BV_RE = re.compile(r"\b(BV[0-9A-Za-z]{10})\b")
 
 DYNAMIC_TOOL_NAMES = ("search_web", "recall_history", "save_memory", "skip_reply")
 _DRAFT_DISPOSITIONS = frozenset({"post", "collect", "merge", "shelve"})
@@ -89,23 +90,6 @@ def should_use_native_dynamic_turns(service: Any) -> bool:
     if llm is not None and getattr(llm, "output", None) is not None and type(llm).__name__ == "DynamicModel":
         return False
     return should_use_native_turns(service.runtime, llm_override_attrs=("generate_json",))
-
-
-def _source_bvid(src: dict[str, Any]) -> str:
-    """Extract BV id from structured source metadata or linked URLs."""
-    for candidate in (
-        src.get("bvid"),
-        (src.get("video") or {}).get("bvid"),
-        (src.get("reference") or {}).get("resource"),
-        str(src.get("id") or "").removeprefix("video:"),
-    ):
-        value = str(candidate or "").strip()
-        if re.fullmatch(r"BV[0-9A-Za-z]{10}", value):
-            return value
-    for candidate in (*source_links(src), src.get("source_url") or ""):
-        if match := _BV_RE.search(str(candidate or "")):
-            return match.group(1)
-    return ""
 
 
 def dynamic_activity_summary(service, character_id, account_id, tz_name):
@@ -349,7 +333,7 @@ def unbound_source_review(content, sources, source_ids):
                 links.setdefault(link, set()).add(source["id"])
     for link, matching in links.items():
         # A general video link can refer to any selected material on the same video.
-        if (video := video_link_id(link)) and "#reply" not in link and video in selected_videos:
+        if (video := creator().video_link_id(link)) and "#reply" not in link and video in selected_videos:
             continue
         if selected.isdisjoint(matching):
             return "动态正文明确引用了素材链接，但未绑定该素材，保留原文待审"

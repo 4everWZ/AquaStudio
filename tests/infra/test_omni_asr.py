@@ -8,8 +8,8 @@ import httpx
 import pytest
 
 from tuber_studio.infra.inference.omni_asr import AsrUnavailable, OmniAsrClient, _asr_base_url
-from tuber_studio.infra.platforms.bilibili.frames import FfmpegTiles
-from tuber_studio.infra.platforms.bilibili.stream_frame import (
+from tuber_studio.plugins.bilibili.backend.video.frames import FfmpegTiles
+from tuber_studio.plugins.bilibili.backend.video.stream_frame import (
     RangeReader,
     StreamFrameSampler,
     extract_audio,

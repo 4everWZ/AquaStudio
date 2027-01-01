@@ -8,7 +8,7 @@ import pytest
 
 from tests.support.operations_helpers import browsing as browsing
 from tests.support.operations_helpers import dm_finished, incoming
-from tuber_studio.infra.platforms.bilibili.messages import BilibiliMessagesAdapter
+from tuber_studio.plugins.bilibili.backend.messaging.messages import BilibiliMessagesAdapter
 
 
 @pytest.mark.parametrize("status", [503, 403, 200])

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pydantic import Field, ValidationError
 
+from tuber_studio.infra.platforms.records import COMMENT_ID, UID
+
 from ....core.models import StrictModel
-from ....infra.platforms.bilibili.mentions import UID
-from ....infra.platforms.bilibili.urls import COMMENT_ID
 from ...kernel.control import resolve_operation_actor
 from ..mentions import bind_mentions, rebase_mentions, retained_mentions
 

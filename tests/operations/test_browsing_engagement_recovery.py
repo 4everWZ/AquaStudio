@@ -3,7 +3,7 @@ import pytest
 from tests.support.operations_helpers import browsing as browsing
 from tests.support.operations_helpers import finished
 from tuber_studio.core.errors import UnknownPublication
-from tuber_studio.infra.platforms.bilibili.client import PublishUncertain
+from tuber_studio.plugins.bilibili.backend.client import PublishUncertain
 
 
 @pytest.mark.parametrize("kind", ["video_like", "video_fav"])

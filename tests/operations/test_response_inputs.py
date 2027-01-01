@@ -133,7 +133,7 @@ async def test_video_main_reply_uses_video_material_without_unrelated_comment_fl
 
 
 async def test_live_response_packet_binds_current_account_before_reference_formatting(browsing):
-    from tuber_studio.infra.platforms.bilibili.account import PROFILE_CACHE_KEY, signature
+    from tuber_studio.plugins.bilibili.backend.account import PROFILE_CACHE_KEY, signature
 
     row = await prepared_row(browsing)
     browsing.store.set(PROFILE_CACHE_KEY, {
@@ -182,8 +182,8 @@ async def test_live_response_packet_binds_current_account_before_reference_forma
 )["cases"], ids=lambda case: case["case_id"])
 def test_real_public_thread_mentions_remain_third_party_in_response_input(case):
     from tuber_studio.core.models import content_hash
-    from tuber_studio.infra.platforms.bilibili.client import BilibiliAdapter
     from tuber_studio.operations.channels.comments.timeline import comment_thread_context
+    from tuber_studio.plugins.bilibili.backend.client import BilibiliAdapter
 
     raw = case["platform_response"]
     items = [BilibiliAdapter._comment(raw["root"])] + [
@@ -648,11 +648,11 @@ async def test_discrete_relationship_no_affinity_and_post_turn_observer_dispatch
     from tests.support.operations_helpers import ControlledPlatform
     from tuber_studio.core.models import OperationReply, ResponsesConfig
     from tuber_studio.infra.inference.responses_provider import ResponseTurn
-    from tuber_studio.infra.platforms.bilibili.account import BilibiliAccount
     from tuber_studio.operations.channels.comments import Comments
     from tuber_studio.operations.channels.comments.turns import generate_native_comment_reply
     from tuber_studio.operations.channels.direct_messages import DirectMessages
     from tuber_studio.operations.kernel.browsing_turns import _build_browsing_tree
+    from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
 
     class _FakeObserverProvider:
         def __init__(self):

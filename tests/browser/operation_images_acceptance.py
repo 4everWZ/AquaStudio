@@ -15,11 +15,11 @@ from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
 from tuber_studio.app import create_app
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
-from tuber_studio.infra.platforms.bilibili.messages import BilibiliMessagesAdapter
 from tuber_studio.operations.channels.attachments import attachments as operation_attachments
 from tuber_studio.operations.channels.attachments import images as operation_images
 from tuber_studio.persona.characters.references import Reference
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
+from tuber_studio.plugins.bilibili.backend.messaging.messages import BilibiliMessagesAdapter
 
 BV = "BV1d8pU6xEZX"
 ORIGINAL = "把视频里这段灯光变化也画出来吧。"

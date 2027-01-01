@@ -37,8 +37,7 @@ from tuber_studio.agent.heartbeat.observation_hook import (
 )
 from tuber_studio.agent.heartbeat.state import HeartbeatStateStore
 from tuber_studio.agent.observations.ai_feeds import AIFeedsPlugin
-from tuber_studio.agent.observations.bilibili_sightings import BilibiliSightingsPlugin
-from tuber_studio.agent.observations.registry import ObservationPluginRegistry
+from tuber_studio.agent.observations.registry import ObservationPluginRegistry, creator_sightings
 from tuber_studio.agent.observations.system_evolution import SystemEvolutionPlugin
 from tuber_studio.agent.skills.remotion_planner import normalize_cinematic_scene_defaults
 from tuber_studio.agent.skills.remotion_video import VideoScriptPlan, assert_public_video_sources
@@ -547,7 +546,7 @@ async def suite_3_own_post_followup_attribution_and_scope(tmp_dir: Path) -> dict
                 ),
             )
 
-        sightings = BilibiliSightingsPlugin(ledger=ledger, store=store)
+        sightings = creator_sightings(ledger=ledger, store=store)
         items = await sightings.collect(
             ObservationContext(character_id=char_id, account_id="900", now_ts=1765600200.0)
         )

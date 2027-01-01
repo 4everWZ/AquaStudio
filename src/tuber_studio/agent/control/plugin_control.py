@@ -12,6 +12,7 @@ from ...core.control_plane import ControlBatch, ControlOp, RiskTier
 from ...core.models import StrictModel, content_hash
 from ...core.plugins import PluginDomain, PluginRegistry
 from ...live.facade import live_facade
+from .value_schema import _validate_against_schema
 
 _URL_PATTERN = re.compile(r"https?://[^\s'\"<>]+", re.I)
 _IP_PATTERN = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b")
@@ -119,7 +120,7 @@ def _sanitized_plugins_summary(runtime: Any) -> dict[str, Any]:
 def _extract_plugin_toggle_payload(
     value: Any,
     params: dict[str, Any] | None = None,
-) -> tuple[str, str, bool, dict[str, Any]]:
+) -> tuple[str, str, bool | None, dict[str, Any]]:
     merged: dict[str, Any] = {}
     if isinstance(params, dict):
         merged.update(params)
@@ -134,7 +135,7 @@ def _extract_plugin_toggle_payload(
         raise ValueError("system.plugin_toggle 缺少有效的 domain")
     if not isinstance(raw_plugin_id, str) or not raw_plugin_id.strip():
         raise ValueError("system.plugin_toggle 缺少有效的 plugin_id")
-    if not isinstance(enabled, bool):
+    if not isinstance(enabled, bool) and not (enabled is None and isinstance(merged.get("config"), dict)):
         raise ValueError("system.plugin_toggle 缺少布尔值 enabled")
     return raw_domain.strip(), raw_plugin_id.strip(), enabled, merged
 
@@ -191,7 +192,6 @@ def apply_runtime_plugin_update(
     *,
     enabled: bool | None = None,
     config: dict[str, Any] | None = None,
-    validate_schema: Any = None,
 ) -> dict[str, Any]:
     """Validate and apply enabled/config updates for any plugin on runtime.plugins."""
     if enabled is None and config is None:
@@ -213,9 +213,7 @@ def apply_runtime_plugin_update(
     if config is not None:
         if not isinstance(config, dict):
             raise ValueError("Plugin config must be a dict")
-        schema = getattr(meta, "config_schema", None)
-        if isinstance(schema, dict) and schema and callable(validate_schema):
-            validate_schema(config, schema, title=meta.name)
+        validate_config(meta, config)
 
     if domain == "live":
         live_registry = getattr(registry, "registry", None)
@@ -239,11 +237,12 @@ def apply_runtime_plugin_update(
                 hub.set_enabled(domain, plugin_id, enabled)
             if config is not None:
                 hub.set_config(domain, plugin_id, config)
-    else:
-        if enabled is not None:
-            hub.set_enabled(domain, plugin_id, enabled)
-        if config is not None:
-            hub.set_config(domain, plugin_id, config)
+    elif enabled is not None and config is not None and isinstance(registry, PluginRegistry):
+        registry.set_enabled(plugin_id, enabled, config=config)
+    elif enabled is not None:
+        hub.set_enabled(domain, plugin_id, enabled)
+    elif config is not None:
+        hub.set_config(domain, plugin_id, config)
 
     if domain == "activity" and (agenda := getattr(runtime, "agenda", None)):
         agenda.wake()
@@ -261,18 +260,69 @@ class PluginState(StrictModel):
     domain: PluginDomain
     plugin_id: str
     preferred: bool
+    config: dict[str, Any]
     effective: bool
     blocked_by: str | None
     risk_tier: RiskTier
+    pending_operations: list[str]
     impact: list[str]
     revocations: list[str]
     settings_href: str | None
 
 
+_PRIVATE_FIELD = re.compile(
+    r"password|passwd|secret|token|cookie|credential|api.?key|private.?key|session.?id|authorization|"
+    r"access.?key|refresh.?key|client.?key|bearer|webhook|密码|令牌|密钥|凭据", re.I,
+)
+
+
+def _restricted(value):
+    if isinstance(value, dict):
+        if value.get("writeOnly") or value.get("x-sensitive") or value.get("format") == "password":
+            return True
+        if value.get("x-risk-tier") == "T2" or _payload_has_t2_flag(value):
+            return True
+        return any(_PRIVATE_FIELD.search(str(k)) or _restricted(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_restricted(v) for v in value)
+    if isinstance(value, str):
+        return bool(_SECRET_PATTERN.search(value) or _URL_PATTERN.search(value) or _PRIVATE_FIELD.search(value))
+    return False
+
+
+def public_meta(meta, risk):
+    if risk == "T2" or _restricted(meta.config_schema):
+        return meta.model_copy(update={"config_schema": {}})
+    return meta
+
+
+def public_health(entry):
+    return entry.model_copy(update={
+        "reason": _sanitize_text(entry.reason) or "",
+        "last_error": _sanitize_text(entry.last_error),
+    })
+
+
+def public_config(meta, config, risk):
+    fields = public_meta(meta, risk).config_schema.get("properties")
+    if not isinstance(fields, dict):
+        return {}
+    return {k: v for k, v in config.items() if k in fields and not _restricted(v)}
+
+
+def validate_config(meta, config):
+    schema = meta.config_schema
+    if _restricted(schema) or _restricted(config):
+        raise PermissionError("敏感配置需通过专用授权入口修改")
+    if not isinstance(config, dict) or not schema.get("properties"):
+        raise ValueError("该插件未声明可编辑配置")
+    _validate_against_schema(config, schema | {"additionalProperties": False}, title=meta.name)
+
+
 def _protected(hub, meta):
     registry = hub.get_registry(meta.domain)
     plugin = registry.get(meta.id) if isinstance(registry, PluginRegistry) else None
-    return _plugin_is_t2(meta, plugin)
+    return _plugin_is_t2(meta, plugin) or _restricted(meta.config_schema)
 
 
 def plugin_risk(hub, meta, affected=None):
@@ -293,12 +343,23 @@ def _binding(hub, meta):
     return None
 
 
-def toggle_preview(hub, meta, enabled):
-    value = {"domain": meta.domain, "plugin_id": meta.id, "enabled": enabled}
+def toggle_preview(hub, meta, enabled, config=None):
+    value = {"domain": meta.domain, "plugin_id": meta.id}
+    if enabled is not None:
+        value["enabled"] = enabled
+    if config is not None:
+        value["config"] = config
     children = hub.dependents(meta.key)
     if children:
         value["impact"] = [item.key for item in children]
-    if not enabled and (revoked := [m.key for m in (meta, *children) if _binding(hub, m)]):
+    if enabled is False:
+        channels = hub.get_registry("channel")
+        if getattr(channels, "pending_operations", None):
+            pending = channels.pending_operations()
+            refs = [ref for child in (meta, *children) if child.domain == "channel" for ref in pending.get(child.id, ())]
+            if refs:
+                value["pending_operations"] = refs
+    if enabled is False and (revoked := [m.key for m in (meta, *children) if _binding(hub, m)]):
         value["revocations"] = revoked
     return value
 
@@ -320,7 +381,9 @@ def plugin_states(hub, domain=None):
                 descendants(child.key, found)
         return list(found.values())
 
-    states, revision = [], []
+    channels = hub.get_registry("channel")
+    pending = channels.pending_operations() if getattr(channels, "pending_operations", None) else {}
+    states, revision = [], [pending]
     for m in metas:
         reg = hub.get_registry(m.domain)
         if isinstance(reg, PluginRegistry):
@@ -345,16 +408,20 @@ def plugin_states(hub, domain=None):
             reason = "当前场次未启用"
         elif "social" in m.capabilities and not (bindings[m.key] and bindings[m.key][1]):
             reason = "尚未连接或授权已失效"
+        risk = plugin_risk(hub, m, affected)
         states.append(PluginState(
             domain=m.domain, plugin_id=m.id, preferred=preferred, effective=reason is None,
-            blocked_by=reason, risk_tier=plugin_risk(hub, m, affected),
+            blocked_by=reason, risk_tier=risk, config=public_config(m, config, risk),
+            pending_operations=[ref for child in (m, *affected) if child.domain == "channel"
+                                for ref in pending.get(child.id, ())],
             impact=[child.key for child in affected],
             revocations=[child.key for child in (m, *affected) if bindings[child.key]],
             settings_href=m.settings_href or ("#social" if "social" in m.capabilities else None),
         ))
     return states, content_hash(revision)
 
-async def patch_plugin(controls, domain, plugin_id, *, enabled, config, expected_revision, validate_schema):
+
+async def patch_plugin(controls, domain, plugin_id, *, enabled, config, expected_revision):
     """Serialise workbench edits with pending Chat approvals and read the committed state."""
     runtime = controls.runtime
     hub = runtime.plugins
@@ -369,29 +436,22 @@ async def patch_plugin(controls, domain, plugin_id, *, enabled, config, expected
         state = next(s for s in states if s.plugin_id == plugin_id)
         if (expected_revision is not None or "platform" in meta.capabilities) and revision != expected_revision:
             raise PluginConflictError("插件或授权已变化，请重新读取影响范围")
-        request_id = uuid4().hex
-        if config is None:
-            batch = ControlBatch(scope="persistent", ops=[
-                ControlOp(domain="system", target="system.plugin_toggle",
-                          value={"domain": domain, "plugin_id": plugin_id, "enabled": enabled})
-            ])
-            receipt = await controls.engine.commit_batch(runtime, batch, request_id=request_id)
-            batch_id = receipt.batch_id
-        else:
-            # Do not copy raw configuration (which may contain secrets) into audit or Chat.
-            account, character, *_ = controls.authority()
-            update = apply_runtime_plugin_update(runtime, domain, plugin_id, enabled=enabled, config=config,
-                                                 validate_schema=validate_schema)
-            action = {"domain": "system", "target": "system.plugin_toggle", "kind": "action",
-                      "title": "插件配置", "reversible": False}
-            audit = controls.audit.record_batch(
-                request_id=request_id, account_id=account, character_id=character,
-                scope="persistent", max_risk_tier=state.risk_tier, status="applied",
-                ops=[action | {"value": {"domain": domain, "plugin_id": plugin_id, "enabled": enabled}}],
-                before=[action | {"value": state.preferred}],
-                after=[action | {"value": {"enabled": update["health"].enabled, "config_keys": sorted(config)}}],
-            )
-            batch_id = audit["batch_id"]
-        controls.notify(["system", domain] if domain == "live" else ["system"], batch_id=batch_id)
+        if state.risk_tier == "T2":
+            raise PermissionError("高风险配置需在专用入口修改")
+        payload = {"domain": domain, "plugin_id": plugin_id}
+        if enabled is not None:
+            payload["enabled"] = enabled
+        if config is not None:
+            validate_config(meta, config)
+            payload["config"] = config
+        batch = ControlBatch(scope="persistent", ops=[
+            ControlOp(domain="system", target="system.plugin_toggle", value=payload)
+        ])
+        receipt = await controls.engine.commit_batch(runtime, batch, request_id=uuid4().hex)
+        controls.notify(["system", domain] if domain == "live" else ["system"], batch_id=receipt.batch_id)
         health = next(h for h in registry.list_health() if h.plugin_id == plugin_id)
-        return {"meta": meta, "health": health, "config": registry.get_config(plugin_id)}
+        return {
+            "meta": public_meta(meta, state.risk_tier),
+            "health": public_health(health),
+            "config": public_config(meta, registry.get_config(plugin_id), state.risk_tier),
+        }

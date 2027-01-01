@@ -1,29 +1,26 @@
-"""Authorized one-submit Bilibili publication for verified Remotion outputs."""
+"""Authorized one-submit channel publication for verified Remotion outputs."""
 
 from __future__ import annotations
 
 import asyncio
-import json
-import os
-import tempfile
 import time
 from collections.abc import Callable
-from contextlib import asynccontextmanager, suppress
-from pathlib import Path
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import Field
 
 from ...core.models import StrictModel
 from ...core.store import dump
-from ...infra.platforms.bilibili.video_upload import (
-    VideoSubmissionRejected,
-    upload_bilibili_video_web,
-    verify_bilibili_video_publication,
-    video_receipt_ids,
+from ...core.video_publisher import (
+    PublicationError,
+    PublicationTarget,
+    VideoPublisher,
+    VideoSession,
+    VideoSubmission,
 )
 from ...operations import facade as operations
-from .remotion_assets import _parse_biliup_receipt, _scrub_secrets
 from .remotion_packaging import SUMMARY_LIMIT
 from .remotion_review import REVIEWABLE_STATUSES, VideoReviewMixin, cut_version
 
@@ -40,7 +37,58 @@ class StageVideoToolArgs(StrictModel):
     job_id: str = Field(min_length=1, max_length=80, description="已通过成片质检的视频任务 ID。")
 
 
+UNAVAILABLE = "视频投稿渠道未启用或不可用，请检查插件设置"
+
+
+@dataclass(frozen=True)
+class PublisherBinding:
+    plugin_id: str
+    publisher: VideoPublisher
+    generation: int
+    target: PublicationTarget
+
+
 class VideoPublicationMixin(VideoReviewMixin):
+    def _channels(self):
+        hub = getattr(self.runtime, "plugins", None)
+        return hub.get_registry("channel") if hub else None
+
+    def _publisher(self, *, probe_environment=False):
+        registry = self._channels()
+        if registry is None:
+            return None
+        # A job has a single destination. Never guess or fail over on a write.
+        ids = [m.id for m in registry.list_meta() if "video_publish" in m.capabilities and registry.is_enabled(m.id)]
+        if len(ids) != 1:
+            return None
+        plugin_id, = ids
+
+        def bind():
+            plugin = registry.get(plugin_id)
+            if not isinstance(plugin, VideoPublisher):
+                raise TypeError("投稿渠道协议不完整")
+            target = plugin.publication_target(
+                getattr(self.runtime, "account", None), runner=self.biliup_runner, probe_environment=probe_environment,
+            )
+            return PublisherBinding(plugin_id, plugin, registry.generation(plugin_id), PublicationTarget.model_validate(target))
+
+        return registry.run_isolated(plugin_id, bind, timeout_seconds=None, mark_success=False).result
+
+    @staticmethod
+    def _validate_receipt(binding, receipt):
+        if not isinstance(receipt, dict) or receipt.get("platform", binding.target.platform) != binding.target.platform:
+            return None
+        identifier = binding.publisher.publication_id(receipt)
+        return identifier.strip() if isinstance(identifier, str) and identifier.strip() else None
+
+    def _receipt_id(self, receipt):
+        if receipt and (binding := self._publisher()):
+            return self._channels().run_isolated(
+                binding.plugin_id, self._validate_receipt, binding, receipt, timeout_seconds=None, mark_success=False,
+            ).result
+        return None
+
+
     def _publication_host(self):
         return self._browsing_service() or getattr(self.runtime, "operations", None)
 
@@ -67,24 +115,18 @@ class VideoPublicationMixin(VideoReviewMixin):
                 "public_url": job.get("public_url"), "error": job.get("error"),
                 "publication_id": self.publication_id(job)} | extra
 
-    @staticmethod
-    def publication_id(job):
-        if job.get("status") == "published" and (ids := video_receipt_ids(job.get("receipt"))):
-            return str(ids.get("bvid") or ids["aid"])
+    def publication_id(self, job):
+        if job.get("status") == "published":
+            return self._receipt_id(job.get("receipt"))
         return None
 
     def _account_reason(self, job, character, *, automatic, scheduled):
-        account = getattr(self.runtime, "account", None)
-        if not callable(getattr(account, "account_id", None)):
-            return "平台账号核验服务未就绪"
-        credentials = account.credentials or {}
-        if not all(str(credentials.get(key) or "").strip() for key in ("sessdata", "csrf")):
-            return "缺少有效的 B 站登录 Cookie 凭证，无法执行投稿"
-        uid = str(credentials.get("uid") or "")
-        verified = str(account.display_account_id() or "")
-        if uid and verified and uid != verified:
-            return "B 站凭据内的 UID 与实际登录账号不一致"
-        known = verified or uid
+        binding = self._publisher()
+        if not binding:
+            return UNAVAILABLE
+        if binding.target.reason:
+            return binding.target.reason
+        known = binding.target.account_id
         if (known and job.get("account_id") and known != job["account_id"]) or (scheduled and not job["account_id"]):
             return "当前登录账号与视频任务绑定账号不一致"
         if job["character_id"] != character["id"] or job["character_version"] != character["version"]:
@@ -99,7 +141,10 @@ class VideoPublicationMixin(VideoReviewMixin):
         return None
 
     def _related_attempt(self, job):
-        intent = operations.canonical_intent("bilibili", "video_publish", job["content_hash"], job["character_id"])
+        binding = self._publisher()
+        if not binding:
+            return job.get("intent", ""), None
+        intent = operations.canonical_intent(binding.target.platform, "video_publish", job["content_hash"], job["character_id"])
         if not job.get("account_id"):
             return intent, None
         return intent, operations.find_write_attempt_by_intent(
@@ -165,7 +210,9 @@ class VideoPublicationMixin(VideoReviewMixin):
             return job
         status = attempt.get("resolved_status")
         receipt = attempt.get("receipt")
-        if status == "published" and video_receipt_ids(receipt):
+        if status == "published" and not self._publisher():
+            return job
+        if status == "published" and self._receipt_id(receipt):
             self._update_job(job["id"], status="published", receipt_json=dump(receipt), platform_state="submitted", error=None)
         elif status in {"published", "uncertain"} and job["status"] == "publishing":
             self._update_job(job["id"], status="publish_uncertain", platform_state="unconfirmed",
@@ -179,6 +226,9 @@ class VideoPublicationMixin(VideoReviewMixin):
         job = self.get_job(job_id)
         if job is None:
             raise ValueError("找不到指定视频任务")
+        binding = self._publisher()
+        if binding is None:
+            return self._publication_result(job, "readback", ok=False, reason=UNAVAILABLE)
         # A second job can have the exact same encode. Its only UI action is readback,
         # so it must be able to recover the original token without calling submit.
         if job["status"] in REVIEWABLE_STATUSES and self.publication_gate(job)["readback_only"] and not job.get("receipt"):
@@ -189,44 +239,32 @@ class VideoPublicationMixin(VideoReviewMixin):
                                  platform_state="unconfirmed", error="同一成片已有投稿记录，请回查原回执")
                 job = self.get_job(job_id)
         job = self._refresh_video_ledger(job)
-        if job["status"] != "published" or not video_receipt_ids(job.get("receipt")):
+        if job["status"] != "published" or not self._receipt_id(job.get("receipt")):
             return self._publication_result(job, "readback", reason=(
                 "提交结果待核对，尚无有效稿件编号" if job["status"] in {"publishing", "publish_uncertain"} else None
             ))
         if not job.get("account_id"):
             return self._publication_result(job, "readback", reason="旧回执缺少归属账号")
-        found = await verify_bilibili_video_publication(job["receipt"], job["account_id"])
+
+        async def verify():
+            result = await binding.publisher.verify_video(job["receipt"], job["account_id"])
+            if not isinstance(result, dict) or result.get("state") not in {
+                "unconfirmed", "check_failed", "mismatch", "public_visible",
+            }:
+                raise ValueError("投稿回查未返回有效状态")
+            if result.get("url") is not None and not isinstance(result["url"], str):
+                raise ValueError("投稿回查地址无效")
+            return result
+
+        checked = await self._channels().arun_isolated(binding.plugin_id, verify)
+        if not checked.ok:
+            return self._publication_result(job, "readback", ok=False, reason="投稿渠道回查失败")
+        found = checked.result
         self._update_job(job_id, platform_state=found["state"], platform_checked_at=time.time(),
                          public_url=found.get("url"))
         if evolution := getattr(self.runtime,"video_evolution",None):
             evolution.on_readback(job,found)
         return self._publication_result(self.get_job(job_id), "readback", reason=found.get("reason"))
-
-    async def _upload_via_biliup(self, *, plan, output_path, cover_path, credentials, timeout, submission_guard, digest):
-        if not callable(self.biliup_runner):
-            return await upload_bilibili_video_web(
-                title=plan.title, desc=plan.summary[:250], tid=plan.category_tid, tags=list(plan.tags[:10]),
-                output_path=output_path, cover_path=cover_path, credentials=credentials, timeout=timeout,
-                submission_guard=submission_guard, expected_output_digest=digest,
-            )
-        values = {name: credentials.get(key) for name, key in (("SESSDATA", "sessdata"), ("bili_jct", "csrf"),
-                                                                ("DedeUserID", "uid"))}
-        cookies = {"cookie_info": {"cookies": [{"name": n, "value": str(v)} for n, v in values.items() if v]}}
-        with tempfile.TemporaryDirectory(prefix="biliup-cookie-") as tmp_dir:
-            cookie_file = Path(tmp_dir) / "cookies.json"
-            cookie_file.write_text(json.dumps(cookies, ensure_ascii=False), encoding="utf-8")
-            with suppress(OSError):
-                os.chmod(cookie_file, 0o600)
-            cover_args = ["--cover", str(cover_path)] if cover_path else []
-            cmd = ["biliup", "--user-cookie", str(cookie_file), "upload", "--submit", "web", "--title", plan.title,
-                   "--desc", plan.summary[:250], "--tid", str(plan.category_tid), "--tag", ",".join(plan.tags[:10]),
-                   *cover_args, str(output_path)]
-            async with submission_guard():
-                code, stdout, stderr = await self.biliup_runner(cmd, output_path.parent, timeout)
-        if code != 0:
-            raise TimeoutError("biliup 未确认提交结果，等待核对原投稿")
-        receipt = video_receipt_ids(_parse_biliup_receipt(_scrub_secrets(stdout, credentials), _scrub_secrets(stderr, credentials)))
-        return {"platform": "bilibili", "uploader": "biliup_cli", **receipt}
 
     async def stage_or_publish_bilibili_video(
         self, arguments, *, scheduled_guard: Callable[[], None] | None = None, require_review: bool = False,
@@ -240,7 +278,7 @@ class VideoPublicationMixin(VideoReviewMixin):
                 or (args.expected_version and cut_version(job) != args.expected_version)):
             raise ValueError("当前成片与已确认版本不同，请重新查看成片")
         job = self._refresh_video_ledger(job)
-        if job["status"] == "published" and video_receipt_ids(job.get("receipt")):
+        if job["status"] == "published" and self._receipt_id(job.get("receipt")):
             return self._publication_result(job, "already_published")
         if job["status"] in {"publishing", "publish_uncertain"} or job.get("receipt"):
             return self._publication_result(job, "blocked_uncertain")
@@ -254,7 +292,7 @@ class VideoPublicationMixin(VideoReviewMixin):
         policy = self.policy()
         mode = args.publish_mode or policy.publish_mode
         if mode == "preview_review" and not args.approved and scheduled_guard is None:
-            preview_intent = operations.canonical_intent("bilibili", "video_publish", job["content_hash"], character["id"])
+            preview_intent, _ = self._related_attempt(job)
             self._update_job(job["id"], status="ready_for_review", publish_mode="preview_review", intent=preview_intent)
             return self._publication_result(self.get_job(job["id"]), "staged_for_review", title=plan.title,
                                             output_path=job["output_path"])
@@ -281,34 +319,40 @@ class VideoPublicationMixin(VideoReviewMixin):
         host = self._publication_host()
         control = operations.control_policy(host) or {}
         epoch = control.get("epoch") if automatic and scheduled_guard is None else None
-        account = getattr(self.runtime, "account", None)
-        if account is None or not callable(getattr(account, "account_id", None)):
-            raise ValueError("平台账号核验服务未就绪")
-        async with account.credential_lock:
-            credentials = dict(account.credentials)
-            if not credentials.get("sessdata") or not credentials.get("csrf"):
-                raise ValueError("缺少有效的 B 站登录 Cookie 凭证，无法执行投稿")
-            account_id = str(await account.account_id())
-            if credentials.get("uid") and str(credentials["uid"]) != account_id:
-                raise ValueError("B 站凭据内的 UID 与实际登录账号不一致")
-            if (job["account_id"] and job["account_id"] != account_id) or (scheduled_guard and not job["account_id"]):
-                raise ValueError("当前登录账号与视频任务绑定账号不一致")
-            if str(job["character_id"]) != character["id"] or job["character_version"] != character["version"]:
-                raise ValueError("当前角色与视频任务绑定版本不一致")
+        binding = self._publisher()
+        if binding is None:
+            raise ValueError(UNAVAILABLE)
+        registry = self._channels()
+
+        async def prepare():
+            session = await binding.publisher.prepare_video(self.runtime.account, runner=self.biliup_runner)
+            if not isinstance(session, VideoSession) or not session.account_id or not callable(session.submit):
+                raise ValueError("投稿账号会话无效")
+            return session
+
+        prepared = await registry.arun_isolated(binding.plugin_id, prepare, mark_success=False)
+        if not prepared.ok:
+            raise ValueError("平台账号核验失败，请检查当前登录账号")
+        session = prepared.result
+        account_id = session.account_id
+        if (job["account_id"] and job["account_id"] != account_id) or (scheduled_guard and not job["account_id"]):
+            raise ValueError("当前登录账号与视频任务绑定账号不一致")
+        if str(job["character_id"]) != character["id"] or job["character_version"] != character["version"]:
+            raise ValueError("当前角色与视频任务绑定版本不一致")
 
         if scheduled_guard is not None:
             scheduled_guard()
         output_file, cover_file = self.cut_files(job)
         await asyncio.to_thread(self.verify_cut_files, job, output_file, cover_file)
         digest = job["content_hash"]
-        intent = operations.canonical_intent("bilibili", "video_publish", digest, character["id"])
+        intent = operations.canonical_intent(binding.target.platform, "video_publish", digest, character["id"])
         version = cut_version(job)
-        binding = {"job_id": job["id"], "title": plan.title, "content_hash": digest}
+        write_binding = {"job_id": job["id"], "title": plan.title, "content_hash": digest}
         existing = operations.find_write_attempt_by_intent(host, account_id=account_id, character_id=character["id"], intent=intent)
         retry_token = None
         if existing:
             status, token, receipt = existing.get("resolved_status"), existing.get("token"), existing.get("receipt")
-            if status == "published" and video_receipt_ids(receipt):
+            if status == "published" and self._receipt_id(receipt):
                 self._update_job(job["id"], account_id=account_id, status="published", intent=intent, write_token=token,
                                  receipt_json=dump(receipt), platform_state="submitted", error=None)
                 return self._publication_result(self.get_job(job["id"]), "already_published")
@@ -334,54 +378,71 @@ class VideoPublicationMixin(VideoReviewMixin):
         async def submission_guard():
             nonlocal token
             await asyncio.to_thread(self.verify_cut_files, job, output_file, cover_file)
-            async with account.credential_lock:
-                if account.credentials != credentials or account.display_account_id() != account_id:
-                    raise ValueError("上传期间账号凭据已变化，请重新确认")
-                fresh = self.get_job(job["id"])
-                if not fresh or fresh["updated_at"] != job["updated_at"] or cut_version(fresh) != version:
-                    raise ValueError("成片或审核状态已变化，请重新核对")
-                current = self.publication_gate(fresh, scheduled=scheduled_guard is not None,
-                                                require_review=require_review, submitting=True)
-                if reason := current["auto_reason" if automatic else "reason"]:
+            current_binding = self._publisher()
+            if (token is not None or current_binding is None or current_binding.publisher is not binding.publisher
+                    or current_binding.generation != binding.generation
+                    or current_binding.target.platform != binding.target.platform):
+                raise PublicationError("投稿渠道已变化，请重新确认")
+            fresh = self.get_job(job["id"])
+            if not fresh or fresh["updated_at"] != job["updated_at"] or cut_version(fresh) != version:
+                raise ValueError("成片或审核状态已变化，请重新核对")
+            current = self.publication_gate(fresh, scheduled=scheduled_guard is not None,
+                                            require_review=require_review, submitting=True)
+            if reason := current["auto_reason" if automatic else "reason"]:
+                raise ValueError(reason)
+
+            def admit(write_token):
+                if automatic and (reason := self._auto_publish_gate_check(scheduled=scheduled_guard is not None)):
                     raise ValueError(reason)
-
-                def admit(write_token):
-                    if automatic and (reason := self._auto_publish_gate_check(scheduled=scheduled_guard is not None)):
-                        raise ValueError(reason)
-                    result = self.store.db.execute(
-                        "UPDATE remotion_video_jobs SET status='publishing',account_id=?,intent=?,write_token=?,publish_mode=?,"
-                        "platform_state=NULL,error=NULL,updated_at=? WHERE id=? AND status=? AND content_hash=? AND updated_at=?",
-                        (account_id, intent, write_token, "auto_publish" if automatic else "preview_review",
-                         time.time(), job["id"], job["status"], digest, job["updated_at"]),
-                    )
-                    if result.rowcount != 1:
-                        raise ValueError("成片或审核状态已变化，请重新核对")
-
-                token = operations.reserve_write_attempt(
-                    host, account_id=account_id, character=character, intent=intent, channel="video_publish", automatic=automatic,
-                    epoch=epoch, binding=binding, content_hash=digest, retry_rejected_token=retry_token,
-                    admission_hook=admit, scheduled_guard=scheduled_guard,
+                result = self.store.db.execute(
+                    "UPDATE remotion_video_jobs SET status='publishing',account_id=?,intent=?,write_token=?,publish_mode=?,"
+                    "platform_state=NULL,error=NULL,updated_at=? WHERE id=? AND status=? AND content_hash=? AND updated_at=?",
+                    (account_id, intent, write_token, "auto_publish" if automatic else "preview_review",
+                     time.time(), job["id"], job["status"], digest, job["updated_at"]),
                 )
-                yield
+                if result.rowcount != 1:
+                    raise ValueError("成片或审核状态已变化，请重新核对")
+
+            token = operations.reserve_write_attempt(
+                host, account_id=account_id, character=character, intent=intent, channel="video_publish", automatic=automatic,
+                epoch=epoch, binding=write_binding, content_hash=digest, retry_rejected_token=retry_token,
+                admission_hook=admit, scheduled_guard=scheduled_guard,
+            )
+            yield
+
+        submission = VideoSubmission(
+            title=plan.title, summary=plan.summary, category_tid=plan.category_tid, tags=tuple(plan.tags),
+            output_path=output_file, cover_path=cover_file, digest=digest, timeout=timeout,
+            submission_guard=submission_guard,
+        )
+        failure = None
+
+        async def submit():
+            nonlocal failure
+            try:
+                receipt = await session.submit(submission)
+                if token is None or not self._validate_receipt(binding, receipt):
+                    raise PublicationError("平台尚未返回可确认的投稿回执")
+                dump(receipt)  # Reject non-serializable adapter data before settlement.
+                return receipt
+            except PublicationError as error:
+                failure = error
+                raise
+            except Exception as error:
+                raise PublicationError("投稿渠道请求失败") from error
 
         try:
-            async with asyncio.timeout(timeout):
-                receipt = await self._upload_via_biliup(
-                    plan=plan, output_path=output_file, cover_path=cover_file, credentials=credentials,
-                    timeout=timeout, submission_guard=submission_guard, digest=digest,
-                )
-            if token is None or not video_receipt_ids(receipt):
-                raise TimeoutError("B 站尚未返回可确认的投稿回执")
+            outcome = await registry.arun_isolated(binding.plugin_id, submit, timeout_seconds=timeout)
         except asyncio.CancelledError:
             if token:
                 operations.finish_write_attempt(host, token, "uncertain", error="投稿期间取消，等待核对")
                 self._update_job(job["id"], status="publish_uncertain", platform_state="unconfirmed", error="投稿期间取消，等待核对")
             raise
-        except Exception as error:
-            message = _scrub_secrets(str(error) or "投稿请求未完成", credentials)
+        if not outcome.ok:
+            message = str(failure or "投稿请求未完成")
             if token is None:
                 status, action, state = "publish_failed", "prepare_failed", None
-            elif isinstance(error, VideoSubmissionRejected):
+            elif failure and failure.rejected:
                 operations.finish_write_attempt(host, token, "rejected", error=message)
                 status, action, state = "publish_failed", "rejected", None
             else:
@@ -391,6 +452,7 @@ class VideoPublicationMixin(VideoReviewMixin):
                                "WHERE id=? AND ((? IS NULL AND updated_at=?) OR write_token=?)",
                                (status, state, message, time.time(), job["id"], token, job["updated_at"], token))
             return self._publication_result(self.get_job(job["id"]), action, ok=False, error=message)
+        receipt = outcome.result
         operations.finish_write_attempt(host, token, "published", receipt=receipt)
         self._update_job(job["id"], status="published", receipt_json=dump(receipt), platform_state="submitted", error=None)
         return self._publication_result(self.get_job(job["id"]), "published")

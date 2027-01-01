@@ -29,6 +29,7 @@ from .plugin_control import (
     apply_runtime_plugin_update,
     plugin_risk,
     toggle_preview,
+    validate_config,
 )
 from .reasoning import control_specs as reasoning
 from .system_policies import (
@@ -601,12 +602,13 @@ _SPECS: tuple[ControlFieldSpec, ...] = (
         domain="system",
         target="system.plugin_toggle",
         title="插件启停控制",
-        description="启用或停用指定扩展域的非高风险插件（需遵循直播互斥约束）。",
+        description="启停插件或按插件公开的字段规范保存配置，遵循平台管辖和直播互斥约束。",
         value_schema={
             "type": "object",
             "properties": {
                 "domain": {"type": "string", "minLength": 1},
                 "plugin_id": {"type": "string", "minLength": 1},
+                "config": {"type": "object"},
                 "enabled": {"type": "boolean"},
             },
             "additionalProperties": False,
@@ -646,10 +648,10 @@ class SystemControlProvider:
         if target == "system.plugin_toggle" and (_payload_has_t2_flag(value) or _payload_has_t2_flag(params)):
             return "T2"
         if target == "system.plugin_toggle" and self.runtime is not None:
-            domain, plugin_id, _, _ = _extract_plugin_toggle_payload(value, params)
+            domain, plugin_id, _, payload = _extract_plugin_toggle_payload(value, params)
             hub = getattr(self.runtime, "plugins", None)
             if hub and (meta := hub.metadata(f"{domain}.{plugin_id}")):
-                if plugin_risk(hub, meta) == "T1":
+                if plugin_risk(hub, meta) == "T1" or "config" in payload:
                     return "T1"
         return spec.risk_tier
 
@@ -722,12 +724,15 @@ class SystemControlProvider:
             raise ValueError(f"未知插件: {domain}.{plugin_id}")
         if plugin_risk(hub, meta) == "T2":
             raise PermissionError(f"插件 {domain}.{plugin_id} 属于高风险 T2 配置，需在工作台手动操作")
+        config = payload.get("config")
+        if config is not None:
+            validate_config(meta, config)
         if domain == "live":
             live_registry = getattr(registry, "registry", None)
             if live_registry is not None:
-                candidate = _build_live_candidate_config(live_registry, plugin_id, enabled=enabled)
+                candidate = _build_live_candidate_config(live_registry, plugin_id, enabled=enabled, config=config)
                 _validate_live_candidate(runtime, live_registry, candidate)
-        return toggle_preview(hub, meta, enabled)
+        return toggle_preview(hub, meta, enabled, config)
 
     async def apply_op(
         self,
@@ -754,10 +759,13 @@ class SystemControlProvider:
             if _payload_has_t2_flag(payload):
                 raise PermissionError(f"「{spec.title}」标记为高风险 T2，需在工作台手动操作")
             try:
-                apply_runtime_plugin_update(runtime, domain, plugin_id, enabled=enabled)
+                update = apply_runtime_plugin_update(runtime, domain, plugin_id, enabled=enabled, config=payload.get("config"))
             except PluginNotFoundError as exc:
                 raise ValueError(str(exc)) from exc
-            return {"domain": domain, "plugin_id": plugin_id, "enabled": enabled}
+            result = {"domain": domain, "plugin_id": plugin_id, "enabled": enabled}
+            if "config" in payload:
+                result["config"] = update["config"]
+            return result
         for service_name, specs in _POLICIES.items():
             if spec in specs and not spec.read_only:
                 if scope not in spec.allowed_scopes:

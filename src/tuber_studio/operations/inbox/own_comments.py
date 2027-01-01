@@ -3,10 +3,11 @@
 import json
 import time
 
+from tuber_studio.core.errors import PlatformAccountExpired, PlatformReadError
+
 from ...core.models import content_hash
 from ...core.store import dump
 from ...infra.inference.providers import public_error
-from ...infra.platforms.bilibili.client import BilibiliAccountExpired, PlatformReadError
 from ..channels.comments.scanner import category
 
 
@@ -17,7 +18,7 @@ async def collect_own_comments(browsing, row, metrics):
     for video in await browsing._read(browsing.adapter.own_uploads, account):
         try:
             result = await browsing._read(browsing.adapter.fetch, video["bvid"], newest=True)
-        except BilibiliAccountExpired:
+        except PlatformAccountExpired:
             raise
         except (ValueError, TimeoutError) as error:
             metrics["own_upload_comment_error"] = public_error(error)
@@ -55,7 +56,7 @@ async def _refresh_dynamic_list(browsing, row, scope, saved, metrics):
             saved["check_head"] = bool(offset and saved["offset"])
         else:
             targets = await browsing._read(adapter.own_dynamics, account)
-    except BilibiliAccountExpired:
+    except PlatformAccountExpired:
         raise
     except PlatformReadError as error:
         if error.kind != "restricted" or not hasattr(adapter, "own_dynamic_target"):
@@ -123,7 +124,7 @@ async def collect_own_dynamics(browsing, row, metrics):
     saved["cutoff"] = cutoff
     try:
         await _refresh_dynamic_list(browsing, row, scope, saved, metrics)
-    except BilibiliAccountExpired:
+    except PlatformAccountExpired:
         raise
     except (ValueError, TimeoutError) as error:
         metrics["own_dynamic_error"] = public_error(error)
@@ -144,7 +145,7 @@ async def collect_own_dynamics(browsing, row, metrics):
                 continue
             try:
                 await _read_dynamic_page(browsing, row, job, cutoff)
-            except BilibiliAccountExpired:
+            except PlatformAccountExpired:
                 raise
             except (ValueError, TimeoutError) as error:
                 metrics["own_dynamic_comment_error"] = public_error(error)

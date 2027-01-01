@@ -10,6 +10,8 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
+from tuber_studio.infra.platforms import creator
+
 from ..agent.api import create_workbench_task_runtime as create_task_runtime
 from ..agent.chat.lookup.reply_operations import attach_reply_operations
 from ..agent.chat.maintenance import OwnerTranscript
@@ -25,7 +27,6 @@ from ..core.authority import acquire_business_writer
 from ..core.config import Settings
 from ..core.store import Store
 from ..infra.inference.video_vision_service import configured_video_provider
-from ..infra.platforms.bilibili.account import BilibiliAccount
 from ..operations.channels.comments import Comments
 from ..operations.channels.direct_messages import DirectMessages
 from ..operations.channels.dynamics import Dynamics
@@ -74,7 +75,7 @@ def register_all_routes(
     settings: Settings,
     runtime: Runtime,
     store: Store,
-    account: BilibiliAccount,
+    account,
     comments: Comments,
     dynamics: Dynamics,
     messages: DirectMessages,
@@ -175,7 +176,9 @@ def create_app(
 
     sessions = AuthSessions(settings, store)
     runtime = Runtime(settings, store, singing_provider=singing_provider, live_scene=live_scene)
-    account = BilibiliAccount(settings, store, adapter)
+    account = creator().account(settings, store, adapter)
+    if callable(getattr(account, "bind_availability", None)):
+        account.bind_availability(lambda: runtime.operations.channel_enabled("browsing"))
     comments = Comments(
         settings,
         store,

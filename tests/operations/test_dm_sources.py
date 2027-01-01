@@ -11,7 +11,7 @@ from tests.support.fake_bilibili import DMDelivery
 from tests.support.operations_helpers import messages as messages
 from tuber_studio.app import create_app
 from tuber_studio.core.inbound import InboundKind
-from tuber_studio.infra.platforms.bilibili.messages import (
+from tuber_studio.plugins.bilibili.backend.messaging.messages import (
     BilibiliMessagesAdapter,
     dm_history_kind,
     parse_dm_history_row,

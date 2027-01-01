@@ -1,8 +1,9 @@
 """The public wire projection shared by delegated comment preflight, send and readback."""
 
+from tuber_studio.infra.platforms.records import COMMENT_ID
+
 from ....core.channel_plugins import VIDEO_COMMENT_CHANNEL
 from ....core.errors import PlatformRejected, PublishUncertain
-from ....infra.platforms.bilibili.urls import COMMENT_ID
 
 
 def _registry(browsing):

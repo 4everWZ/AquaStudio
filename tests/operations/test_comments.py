@@ -8,9 +8,9 @@ from tuber_studio.app import create_app
 from tuber_studio.app.runtime import Runtime
 from tuber_studio.core.models import Reply
 from tuber_studio.core.store import Store
-from tuber_studio.infra.platforms.bilibili.account import BilibiliAccount
-from tuber_studio.infra.platforms.bilibili.client import PublishUncertain
 from tuber_studio.operations.channels.comments import Comments
+from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
+from tuber_studio.plugins.bilibili.backend.client import PublishUncertain
 
 
 class Platform:

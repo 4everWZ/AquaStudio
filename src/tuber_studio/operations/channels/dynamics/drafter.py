@@ -7,12 +7,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import uuid4
 
+from tuber_studio.infra.platforms import creator
+
 from ....core.identity import identity_messages, runtime_identity
 from ....core.meter import budgeted_json
 from ....core.models import content_hash
 from ....core.text import detect_reasoning_leak, operation_output_diagnostics
 from ....core.time import safe_zone
-from ....infra.platforms.bilibili.dynamics import read_dynamic_caption, validate_text
 from ....persona.memory.observations import ObservationLedger
 from ...kernel.closeout_material import closeout_dynamic_sources, public_period_brief
 from ...kernel.feedback import FeedbackPublication
@@ -412,7 +413,7 @@ class DynamicsDrafterMixin:
         if not post:
             raise ValueError("找不到当前账号和角色从工作台发布的这条动态")
         row = self._post(post["id"])
-        original = await read_dynamic_caption(adapter, identifier, account)
+        original = await creator().read_dynamic_caption(adapter, identifier, account)
         if not self._valid_sources(row):
             raise ValueError("原动态的公开来源已变化")
         if should_use_native_dynamic_turns(self):
@@ -494,7 +495,7 @@ class DynamicsDrafterMixin:
                 raise ValueError("这条动态没有关联的原评论卡片")
         identifier = str(row["receipt"]["dynamic_id"])
         req_id = request_id or str(uuid4())
-        original = await read_dynamic_caption(adapter, identifier, account)
+        original = await creator().read_dynamic_caption(adapter, identifier, account)
         link_ids = None
         if include_source_links is True:
             existing_links = (row.get("presentation") or {}).get("link_source_ids")
@@ -529,7 +530,7 @@ class DynamicsDrafterMixin:
             raise ValueError("请先切换到原动态所属账号")
         if not self._valid_sources(row):
             raise ValueError("原动态的公开来源已变化，请重新评估起草")
-        content = validate_text(text if text is not None else row["content"])
+        content = creator().validate_text(text if text is not None else row["content"])
         if leak := detect_reasoning_leak(content):
             raise ValueError(leak)
         link_ids = default_link_source_ids(row["sources"]) if include_source_links else []
@@ -758,7 +759,7 @@ class DynamicsDrafterMixin:
 
     def _apply_revision(self, post_id, prepared, text):
         prepared.guard()
-        text = validate_text(text)
+        text = creator().validate_text(text)
         row = self._post(post_id)
         presentation = row.get("presentation")
         if presentation is not None:

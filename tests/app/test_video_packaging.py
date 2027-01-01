@@ -9,7 +9,7 @@ from tests.support.video_production import ready
 from tuber_studio.agent.skills.remotion_packaging import build_brief
 from tuber_studio.agent.skills.remotion_video import execute_remotion_tool
 from tuber_studio.app import create_app
-from tuber_studio.infra.platforms.bilibili.public_activity_catalog import (
+from tuber_studio.plugins.bilibili.backend.dynamics.public_activity_catalog import (
     CATALOG_API,
     read_public_activity_catalog,
 )
@@ -117,7 +117,7 @@ def test_source_links_and_protocol_tags():
 
 
 def test_reviewed_campaign_rules_use_measured_cut_and_expire():
-    from tuber_studio.infra.platforms.bilibili.public_activity_catalog import assess_rules
+    from tuber_studio.plugins.bilibili.backend.dynamics.public_activity_catalog import assess_rules
     instant = datetime(2026, 12, 23, tzinfo=UTC)
     both = ["AI Agent", "开源项目"]
     stats = {"passed": True, "probed_duration_seconds": 61, "width": 1920, "height": 1080}

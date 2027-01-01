@@ -7,10 +7,11 @@ from uuid import UUID
 
 import httpx
 
+from tuber_studio.core.errors import PlatformReadError
+from tuber_studio.infra.platforms import creator
+
 from ...infra.inference.http_api import InferenceBudgetExceeded, InferenceQueueBusy
 from ...infra.media.creative_space import SpaceInsufficient, budget
-from ...infra.platforms.bilibili.browsing import BrowsingAdapter
-from ...infra.platforms.bilibili.client import PlatformReadError
 from .public_sources import video_read_restriction
 
 
@@ -60,7 +61,7 @@ async def save_clip(adapter, metadata, part, start, end, request, granted, runti
 async def read_public_part(request, selection, vision, granted, runtime_dir=None, *, archive=None, owner=None):
     if selection.part is None:
         return {"error": "匿名视频取材需要指定分 P。"}
-    adapter = archive or BrowsingAdapter()
+    adapter = archive or creator().reader()
     if archive is None:
         adapter.read_video_tags = False
     try:

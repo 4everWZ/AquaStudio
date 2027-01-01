@@ -10,7 +10,7 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from .models import StrictModel
-from .plugins import PluginHealth, PluginMeta
+from .plugins import IsolationResult, PluginHealth, PluginMeta, PluginRegistry
 
 ObservationKind = Literal[
     "system_evolution",
@@ -165,3 +165,26 @@ class ObservationSourcePlugin(Protocol):
 
     async def collect(self, ctx: ObservationContext) -> list[ObservationItem]: ...
     def health(self) -> PluginHealth: ...
+
+
+async def collect_isolated(
+    registry: PluginRegistry[ObservationSourcePlugin], plugin_id: str, ctx: ObservationContext,
+    *, timeout_seconds: float | None,
+) -> IsolationResult:
+    """Guard method lookup, invocation and parsing through one execution boundary."""
+    plugin = registry.get(plugin_id)
+    if not plugin or not registry.is_enabled(plugin_id):
+        return IsolationResult(False, error="disabled")
+    config = registry.get_config(plugin_id) | ctx.config
+
+    async def invoke():
+        result = await plugin.collect(ctx.model_copy(deep=True, update={"config": config}))
+        if not isinstance(result, list):
+            raise ValueError("观察源须返回条目列表")
+        items = [ObservationItem.model_validate(item) for item in result]
+        return [item for item in items if not is_desktop_observation(item)]
+
+    result = await registry.arun_isolated(plugin_id, invoke, timeout_seconds=timeout_seconds)
+    if registry.get(plugin_id) is not plugin or not registry.is_enabled(plugin_id):
+        return IsolationResult(False, error="source_changed")
+    return result

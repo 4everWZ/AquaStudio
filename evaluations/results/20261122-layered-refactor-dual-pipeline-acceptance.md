@@ -9,7 +9,7 @@
 | 里程碑 | 基线提交 / 标签 | 核心交付与验证落点 |
 | --- | --- | --- |
 | **M0** | `7ad556a` (`milestone/m0-batch1` / `main`) | Batch 1 双脑路由与隔离回放基线固定，确立 [架构与双管线蓝图](../../docs/design/layered-architecture-refactor.md)。 |
-| **M1** | `86fde41` → `3e04f77` (`milestone/m1-l0-l2`) | 完成 `L0 core/`、`L1 infra/`、`L2 persona/` 下沉；B 站凭据剥离至 `infra/platforms/bilibili/account.py`；抽离 `tests/support/` 消除测试互导并建立 `tests/architecture/` AST 守卫。 |
+| **M1** | `86fde41` → `3e04f77` (`milestone/m1-l0-l2`) | 完成 `L0 core/`、`L1 infra/`、`L2 persona/` 下沉；B 站凭据剥离至 `plugins/bilibili/backend/account.py`；抽离 `tests/support/` 消除测试互导并建立 `tests/architecture/` AST 守卫。 |
 | **M2** | `c485aa3` → `d53a096` (`milestone/m2-operations-dual-pipeline`) | 完成 12 处超千行热点拆解、`operations/kernel/` 五大共享原语（含 `claims.py` `operation_claims` 原子认领与楼级租约、`direct_quota_reserve`）、`discovery/` 与 `inbox/` 双管线解耦及无损增量迁移。 |
 | **M3** | `b7d1e3a` → `f263138` (`milestone/m3-live-agent-api-v1`) | 完成 `L4 app/` 模块化装配、198 条 `/api/v1/*` 契约收敛与统一 `{code, message, details}` 错误信封、OpenAPI 导出链及 `#55` 文本（9B `/llm/v1/*`）与语音（Omni `/v1/realtime`）分工。 |
 | **M4** | `8b95673` → `d996266` (`milestone/m4-react-frontend`) | 完成 `frontend/`（React 19 + TypeScript + TanStack Query + Vite + Vitest/RTL）4 个 HTML 入口与全量 20 页构建至 `src/tuber_studio/web_dist/`，清除遗留 `src/tuber_studio/web/`。 |
@@ -24,7 +24,7 @@
 - **AST 分层与边界守卫（`uv run --locked pytest tests/architecture/ -v`）：** **91 passed (16.05s)**。
   - `LEGACY_ROOT_PENDING_M2 = frozenset()`（0 项）与 `LEGACY_ROOT_PENDING_M3 = frozenset()`（0 项）：`src/tuber_studio/` 根下仅保留 `__init__.py`、`__main__.py`、`prompts/` 及构建目录 `web_dist/`。
   - `LEGACY_CROSS_ALLOWLIST = frozenset()`（0 项）与 `LEGACY_L3_MODULE_CYCLE_ALLOWLIST = frozenset()`（0 项）：严格执行 `L0 core → L1 infra → L2 persona → L3 {operations, live, agent} → L4 app` 单向 DAG、`operations ↔ live` 零互导、`agent` 仅访问 `facade`、`operations/discovery ↔ operations/inbox` 零直连、无模块/子包循环依赖、测试跨文件零互导、FastAPI 路由仅限于 `app/`。
-  - `ALLOWED_CREDENTIAL_MODULES = {"tuber_studio.infra.platforms.bilibili.account"}`：凭据边界 0 越界。
+  - `ALLOWED_CREDENTIAL_MODULES = {"tuber_studio.plugins.bilibili.backend.account"}`：凭据边界 0 越界。
   - `test_ci.py` 与 `test_ci_style.py` 通过：`.github/workflows/ci.yml` 仅使用 SHA 钉死动作、`contents: read` 只读权限，无阻断缺失或 `continue-on-error`。
 - **Ruff 静态检查（`uv run --locked ruff check src tests evaluations tools deploy`）：** `All checks passed!`。
 - **OpenAPI 契约双向同步：**

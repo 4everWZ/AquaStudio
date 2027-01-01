@@ -5,6 +5,8 @@ from __future__ import annotations
 from fastapi import HTTPException
 
 from ...core.skill_plugins import OwnerTurn, execute_command, matching_commands
+from ..control.service import ControlService
+from .control_cards import _confirmation_card_data
 
 
 def _registry(ctx):
@@ -60,6 +62,15 @@ async def owner_command(ctx, data, request_id, char, account, pending, model, *,
     original_picture = (skill.meta.id == "create_image" and "original_picture" in skill.meta.capabilities
                         and (response.get("card") or {}).get("type") == "original_picture" and response.get("picture_receipt"))
     response["card"] = response.get("card") if revision_receipt or original_picture else None
+    proposal = response.pop("control_proposal", None)
+    if proposal is not None and "control_proposal" in skill.meta.capabilities:
+        verify()
+        preview = await ControlService.for_runtime(ctx.runtime).stage(request_id, proposal)
+        verify()
+        response["binding"] = ctx.control_binding(char)
+        response["card"] = {
+            "type": "control_confirmation", "data": _confirmation_card_data(preview, request_id=request_id)
+        }
     if not original_picture:
         response.pop("picture_receipt", None)
     response |= {"owner_source": ctx.private_owner, "publication_scope": binding, "assistant_context": False}

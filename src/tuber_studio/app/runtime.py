@@ -9,6 +9,8 @@ from contextlib import asynccontextmanager
 
 import psutil
 
+from tuber_studio.infra.platforms import creator
+
 from ..agent.agenda.service import AgendaService
 from ..agent.goals import AlwaysOnGoalRunner
 from ..agent.goals.execution import GoalExecutionService, GoalTaskControls
@@ -28,8 +30,6 @@ from ..infra.inference.lifecycle import ScheduledTextLease
 from ..infra.inference.providers import VoiceService, public_error
 from ..infra.inference.video_vision_service import restore_admission
 from ..infra.media.cache import MediaCache
-from ..infra.platforms.bilibili.account_stats import AccountStatusService
-from ..infra.platforms.bilibili.social_graph import SocialGraphStore
 from ..live.facade import HANDOFF_PLATFORM, LiveScene, LiveSession, create_live_facade
 from ..operations.channels.attachments.images import OperationImages
 from ..operations.facade import browsing_visual_provider, business_timezone
@@ -93,8 +93,8 @@ class Runtime:
             store, self.operations, parent_repository=self.browsing_repository
         )
         self.relationships = Relationships(store)
-        self.social_graph = SocialGraphStore(store)
-        self.account_stats = AccountStatusService(
+        self.social_graph = creator().graph(store)
+        self.account_stats = creator().account_stats(
             store,
             lambda: getattr(self, "account", None),
             browsing_provider=lambda: getattr(self, "browsing", None),
@@ -334,7 +334,7 @@ class Runtime:
         return protected
 
     def identity_snapshot(self, character=None, account_id=None):
-        from ..infra.platforms.bilibili.account import cached_account_actor
+        from tuber_studio.infra.platforms import creator
 
         account = getattr(self, "account", None) or getattr(
             getattr(self, "browsing", None), "bilibili_account", None
@@ -343,7 +343,7 @@ class Runtime:
         if account_id is None and account is not None:
             account_id = account.display_account_id() or None
         return identity_snapshot(
-            cached_account_actor(self.store, credentials, account_id), character or self.character
+            creator().cached_account_actor(self.store, credentials, account_id), character or self.character
         )
 
     def identity_messages(self, messages, character=None, account_id=None):
@@ -354,9 +354,9 @@ class Runtime:
         account = getattr(self, "account", None)
         if account is None or not hasattr(getattr(account, "adapter", None), "account_profile"):
             return self.identity_snapshot(character, account_id)
-        from ..infra.platforms.bilibili.account import signature
+        from tuber_studio.infra.platforms import creator
 
-        credential = signature(account.credentials)
+        credential = creator().signature(account.credentials)
         pending = getattr(self, "_identity_refresh", None)
         if pending is None or pending[0] != credential or pending[1].done():
             refresh = getattr(account, "refresh_for_send", account.refresh)
@@ -364,7 +364,7 @@ class Runtime:
             self._identity_refresh = pending
         observed = await asyncio.shield(pending[1])
         if (
-            signature(account.credentials) != credential
+            creator().signature(account.credentials) != credential
             or observed.get("state") != "logged_in"
             or observed.get("error")
             or not observed.get("profile")

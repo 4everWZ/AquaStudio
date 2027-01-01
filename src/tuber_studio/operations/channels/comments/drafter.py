@@ -4,10 +4,11 @@ import asyncio
 import json
 import time
 
+from tuber_studio.infra.platforms import creator
+
 from ....core.contact_restrictions import contact_restriction
 from ....core.identity import runtime_identity
 from ....core.store import dump
-from ....infra.platforms.bilibili.account import cached_account_actor
 from ....persona.memory.relationship_world import interaction_view
 from ...kernel.comment_evidence import (
     comment_video_context,
@@ -55,7 +56,7 @@ class CommentsDrafterMixin:
         source = row | {"mentions": json.loads(row.get("mentions") or "[]")}
         target = {"root": row["thread_id"] or row["comment_id"], "parent": row["comment_id"],
                   "recipient": row["platform_user_id"]}
-        actor = cached_account_actor(self.store, self.account.credentials, account_id) | {
+        actor = creator().cached_account_actor(self.store, self.account.credentials, account_id) | {
             "character_id": character["id"], "character_name": character["name"],
         }
         scope = {"account_id": account_id, "character_id": character["id"]}

@@ -24,11 +24,12 @@ import httpx
 from PIL import Image, ImageOps
 from pydantic import Field
 
+from tuber_studio.infra.platforms import creator
+
 from ....core.meme_plugins import MemeStyle, TagMode
 from ....core.models import Emotion, StrictModel
 from ....core.turns import operation_ticket
 from ....core.validation import linked
-from ....infra.platforms.bilibili.account import space_uid
 from ....infra.web_client.fetch import MAX_URL, public_https_address, public_ip
 from ..meme_dhash import compute_dhash
 from ..meme_policy import admission, has_license
@@ -815,7 +816,7 @@ def validate_subscription_create(data: dict, default_sync_hours: int) -> dict[st
         if target_kind not in {"space_dynamic", "article", "readlist"}:
             raise ValueError("B站订阅类型须为 space_dynamic、article 或 readlist")
         if target_kind == "space_dynamic" or (target_kind == "article" and not CV_RE.fullmatch(raw_url)):
-            space_uid(raw_url)
+            creator().space_uid(raw_url)
         elif target_kind == "readlist" and not RL_RE.fullmatch(raw_url):
             raise ValueError("文集链接须为 rl{id} 或 bilibili.com/read/readlist/rl{id}")
     tag_mode=data.get("tag_mode") or "vlm_overwrite"

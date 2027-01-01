@@ -10,7 +10,7 @@ from tests.support.agenda_browser import run_browser_studio
 from tests.support.fake_bilibili import ControlledPlatform
 from tuber_studio.core.campaigns import CampaignOffer, CampaignReceipt
 from tuber_studio.core.store import dump
-from tuber_studio.infra.platforms.bilibili.campaigns import BrowserAction
+from tuber_studio.plugins.bilibili.backend.dynamics.campaigns import BrowserAction
 
 
 def check_inbox(origin, token):

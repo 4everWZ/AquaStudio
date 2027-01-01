@@ -12,8 +12,8 @@ from tuber_studio.app import create_app
 from tuber_studio.core.activity import ActivityContext
 from tuber_studio.core.plugins import PluginMeta
 from tuber_studio.core.store import dump
-from tuber_studio.infra.platforms.bilibili import video_feedback
-from tuber_studio.infra.platforms.bilibili.video_upload import verify_bilibili_video_publication
+from tuber_studio.plugins.bilibili.backend.video import video_feedback
+from tuber_studio.plugins.bilibili.backend.video.video_upload import verify_bilibili_video_publication
 
 ROOT = "/api/v1/operations/videos"
 
@@ -150,7 +150,7 @@ def test_feedback_rejects_wrong_author_deduplicates_and_informs_next_pitch(studi
     assert len(client.post(url).json()["feedback"]) == 1
     row["stat"]["view"] = 44
     monkeypatch.setattr(
-        "tuber_studio.agent.skills.remotion_publication.verify_bilibili_video_publication", read
+        "tuber_studio.plugins.bilibili.backend.video.video_publisher.verify_bilibili_video_publication", read
     )
     assert client.post(ROOT + "/" + job["id"] + "/publish/recheck").is_success
     assert len(client.get(ROOT + "/" + job["id"] + "/evolution").json()["feedback"]) == 2
@@ -219,12 +219,12 @@ def test_verified_inbox_feedback_keeps_public_work_lineage_across_card_revisions
     assert "feedback_binding" not in item
     import time
 
-    from tuber_studio.agent.observations.bilibili_sightings import BilibiliSightingsPlugin
+    from tuber_studio.agent.observations.registry import creator_sightings
     from tuber_studio.core.observations import ObservationContext
 
     # The same three historical account reactions and the workshop-linked cut
     # reach the observation surface with different provenance, never an invented creator.
-    sightings = BilibiliSightingsPlugin(store=rt.store, browsing_provider=rt.browsing)
+    sightings = creator_sightings(store=rt.store, browsing_provider=rt.browsing)
     observations = asyncio.run(sightings.collect(ObservationContext(
         character_id=scope["character_id"], account_id=scope["account_id"], now_ts=time.time(),
     )))

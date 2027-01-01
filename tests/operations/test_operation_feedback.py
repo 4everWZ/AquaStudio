@@ -10,10 +10,10 @@ import pytest
 from tuber_studio.core.errors import PlatformRejected
 from tuber_studio.core.meter import GenerationMeter
 from tuber_studio.infra.inference.api_providers import APIProvider
-from tuber_studio.infra.platforms.bilibili.account import BilibiliAccount
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
 from tuber_studio.operations.channels.comments import Comments
 from tuber_studio.operations.kernel.models import BrowsingPolicy
+from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
 
 BV = "BV1d8pU6xEZX"
 
@@ -554,10 +554,10 @@ async def test_other_channels_revise_real_business_rejection_under_same_intent(
 ):
     from PIL import ImageFont
 
-    from tuber_studio.infra.platforms.bilibili.messages import BilibiliMessagesAdapter
     from tuber_studio.operations.channels.direct_messages import DirectMessages
     from tuber_studio.operations.channels.dynamics import Dynamics
     from tuber_studio.operations.channels.dynamics import comment_card as dynamic_comment_card
+    from tuber_studio.plugins.bilibili.backend.messaging.messages import BilibiliMessagesAdapter
 
     comments, comment_draft, _, requests = await prepared_service(settings, store, runtime)
     writes = []

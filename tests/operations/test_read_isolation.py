@@ -8,8 +8,8 @@ import pytest
 
 from tests.support.operations_helpers import browsing as browsing
 from tuber_studio.core.errors import PlatformReadError, SendLimitReached
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
 from tuber_studio.operations.inbox.comment_events import run_interactions
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
 
 
 def event(identity, timestamp):

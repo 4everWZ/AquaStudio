@@ -30,8 +30,8 @@ from tuber_studio.agent.skills import (
 )
 from tuber_studio.app import create_app
 from tuber_studio.core.store import dump
-from tuber_studio.infra.platforms.bilibili.video_upload import VideoSubmissionRejected
 from tuber_studio.operations.facade import canonical_intent, select_video_candidates
+from tuber_studio.plugins.bilibili.backend.video.video_upload import VideoSubmissionRejected
 
 
 def _make_wav_bytes(duration_seconds: float, sample_rate: int = 16000) -> bytes:
@@ -803,7 +803,7 @@ def test_remotion_stage_publish_uses_web_api_without_biliup_cli(settings, tmp_pa
                 assert skill.get_job(g["job_id"])["status"] == "publishing"
             return {"platform": "bilibili", "uploader": "web_api", "bvid": "BV1Native990", "aid": 321}
 
-        monkeypatch.setattr("tuber_studio.agent.skills.remotion_publication.upload_bilibili_video_web", fake_web_upload)
+        monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.video.video_publisher.upload_bilibili_video_web", fake_web_upload)
 
         pub = await stage_or_publish_bilibili_video(skill, {"job_id": g["job_id"], "approved": True})
         assert pub["ok"] is True
@@ -856,7 +856,7 @@ def test_remotion_retry_rejected_video_publish_uses_revision_ticket(settings, tm
                     raise VideoSubmissionRejected("B 站创作中心明确拒绝投稿")
                 return {"platform": "bilibili", "uploader": "web_api", "bvid": "BV1retriedOk", "aid": 999}
 
-        monkeypatch.setattr("tuber_studio.agent.skills.remotion_publication.upload_bilibili_video_web", flaky_upload)
+        monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.video.video_publisher.upload_bilibili_video_web", flaky_upload)
 
         failed = await stage_or_publish_bilibili_video(skill, {"job_id": g["job_id"], "approved": True})
         assert failed["ok"] is False and failed["status"] == "publish_failed"
@@ -941,8 +941,8 @@ async def test_remotion_scheduled_grant_checks_window_and_recovers_receipt(setti
         data.append(skill.get_job(planned["job_id"]))
     published, expired = data
     expired_title = expired["title"]
-    monkeypatch.setattr("tuber_studio.agent.skills.remotion_publication.upload_bilibili_video_web", fake_upload)
-    monkeypatch.setattr("tuber_studio.agent.skills.remotion_publication.verify_bilibili_video_publication", fake_readback)
+    monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.video.video_publisher.upload_bilibili_video_web", fake_upload)
+    monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.video.video_publisher.verify_bilibili_video_publication", fake_readback)
 
     args = {"job_id": published["id"], "publish_mode": "auto_publish"}
     gated = await skill.stage_or_publish_bilibili_video(args)

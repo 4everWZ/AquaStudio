@@ -10,8 +10,6 @@ import pytest
 from tuber_studio.core.errors import SendLimitReached
 from tuber_studio.core.retention import RetentionManager
 from tuber_studio.core.store import Store
-from tuber_studio.infra.platforms.bilibili.account import BilibiliAccount
-from tuber_studio.infra.platforms.bilibili.client import PlatformReadError
 from tuber_studio.operations.channels.comments import Comments
 from tuber_studio.operations.channels.direct_messages import DirectMessages
 from tuber_studio.operations.channels.dynamics import Dynamics
@@ -27,6 +25,8 @@ from tuber_studio.operations.kernel.models import BrowsingPolicy
 from tuber_studio.operations.kernel.read_gate import PlatformReadGate
 from tuber_studio.operations.kernel.repository import BrowsingRepository
 from tuber_studio.operations.kernel.sends import OperationSends
+from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
+from tuber_studio.plugins.bilibili.backend.client import PlatformReadError
 
 
 def _intent(character_id: str, suffix: str) -> str:

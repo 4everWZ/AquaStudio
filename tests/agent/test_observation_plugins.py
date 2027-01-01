@@ -15,9 +15,9 @@ from tuber_studio.agent.observations import (
     register_builtin_observation_plugins,
 )
 from tuber_studio.agent.observations.ai_feeds import AIFeedsPlugin
-from tuber_studio.agent.observations.bilibili_sightings import BilibiliSightingsPlugin
 from tuber_studio.agent.observations.fictional_life_adapter import FictionalLifePlugin
 from tuber_studio.agent.observations.operator_drop import OperatorDropPlugin, ingest_drop
+from tuber_studio.agent.observations.registry import creator_sightings
 from tuber_studio.agent.observations.system_evolution import SystemEvolutionPlugin
 from tuber_studio.core.observations import ObservationContext
 from tuber_studio.core.plugins import PluginHealth, PluginMeta
@@ -402,7 +402,7 @@ async def test_bilibili_sightings_watched_and_receipt_backed_own_post_followup(s
             ("1001", "whale", "dynamic:9988776655", "55001", "55001", "own_dynamic", "r1", 1700000650.0),
         )
 
-    plugin = BilibiliSightingsPlugin(store=store, browsing_provider=SimpleNamespace(store=store))
+    plugin = creator_sightings(store=store, browsing_provider=SimpleNamespace(store=store))
     items = await plugin.collect(
         ObservationContext(character_id="whale", account_id="1001", now_ts=1700000700.0)
     )
@@ -525,7 +525,7 @@ async def test_account_feedback_does_not_invent_creation_origin_or_cross_account
                 "INSERT INTO dynamic_posts(id,character_id,content,status,receipt,published_at,account_id) VALUES(?,?,?,?,?,?,?)",
                 (post_id, char, "公开发布", "published", json.dumps({"dynamic_id": dynamic_id}), 1700000400., owner),
             )
-    plugin = BilibiliSightingsPlugin(store=store, browsing_provider=SimpleNamespace(store=store))
+    plugin = creator_sightings(store=store, browsing_provider=SimpleNamespace(store=store))
     items = await plugin.collect(ObservationContext(character_id=char, account_id=account, now_ts=1700000700.))
     feedback = {i.evidence["comment_id"]: i for i in items if i.kind == "own_post_followup"}
     assert set(feedback) == {"55010", "55012", "55013"}
@@ -571,7 +571,7 @@ async def test_account_feedback_native_inbox_event_and_conflicting_timeline(brow
                          [{"created_at": 1700000600, "platform_user_id": "77001", "comment_id": cid,
                            "display_name": "观众", "thread_id": cid, "content": "这个颜色很好看。"}], character_id=char)
     assert store.one("SELECT COUNT(*) n FROM browsing_events WHERE account_id=? AND kind='own_comment'", (account,))["n"] == 1
-    plugin = BilibiliSightingsPlugin(store=store, browsing_provider=runtime.browsing)
+    plugin = creator_sightings(store=store, browsing_provider=runtime.browsing)
     items = await plugin.collect(ObservationContext(character_id=char, account_id=account, now_ts=1700000700.))
     (item,) = [i for i in items if i.kind == "own_post_followup"]
     assert item.evidence["publication_origin"] == "account_publication"
@@ -587,3 +587,36 @@ async def test_account_feedback_native_inbox_event_and_conflicting_timeline(brow
                 if i.kind == "own_post_followup"]
     (source,) = public_observation_sources(store, character_id=char, account_id=account)
     assert not life_seed(source)
+
+
+async def test_observation_consumer_isolates_missing_and_invalid_methods_and_reloads_replacement(store):
+    from types import SimpleNamespace
+
+    registry = ObservationPluginRegistry(store=store)
+    observations = []
+
+    async def invalid(ctx):
+        return {"not": "a list"}
+
+    async def healthy(ctx):
+        observations.append(ctx.config["limit"])
+        return []
+
+    for key, method in (("missing", None), ("invalid", invalid), ("ready", healthy)):
+        source = SimpleNamespace(meta=PluginMeta(id=key, domain="observation", name=key))
+        if method:
+            source.collect = method
+        registry.register(source)
+        registry.set_config(key, {"limit": 5})
+    ctx = ObservationContext()
+    result = await registry.collect_all(ctx)
+    assert set(result["errors"]) == {"missing", "invalid"}
+    assert observations == [5]
+    assert {h.plugin_id for h in registry.list_health() if h.status == "degraded"} == {"missing", "invalid"}
+    registry.register(SimpleNamespace(meta=registry.get_meta("missing"), collect=healthy), replace=True)
+    await registry.collect_plugin("missing", ctx)
+    assert observations == [5, 5]
+    assert registry.list_health()[0].status == "ready"
+    registry.set_enabled("missing", False)
+    await registry.collect_plugin("missing", ctx)
+    assert observations == [5, 5]

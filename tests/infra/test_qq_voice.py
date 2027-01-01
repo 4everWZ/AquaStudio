@@ -14,7 +14,7 @@ from tests.support.social_media_wire import QQ_SESSION as _SESSION
 from tests.support.social_media_wire import QQ_STAMP as _STAMP
 from tests.support.social_media_wire import qq_dispatch as _dispatch
 from tuber_studio.core.social import MAX_SOCIAL_VOICE_BYTES, Outbound, SocialVoice
-from tuber_studio.infra.platforms.qq import QQChannel, webhook
+from tuber_studio.plugins.qq.backend import QQChannel, webhook
 
 _WAV_URL = "https://qqbot.ugcimg.cn/uservoice/example.wav"
 

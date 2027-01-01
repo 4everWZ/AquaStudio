@@ -14,9 +14,9 @@ from tuber_studio.agent.chat.lookup.dynamic_publication import (
     register_dynamic_publication,
 )
 from tuber_studio.agent.tasks.runtime import TaskRuntime
-from tuber_studio.infra.platforms.bilibili.client import PublishUncertain
 from tuber_studio.operations.channels.dynamics import comment_card as dynamic_comment_card
 from tuber_studio.operations.channels.dynamics import publisher as dynamics
+from tuber_studio.plugins.bilibili.backend.client import PublishUncertain
 
 
 @pytest.fixture

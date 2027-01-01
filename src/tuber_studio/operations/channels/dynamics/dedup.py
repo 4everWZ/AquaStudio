@@ -7,8 +7,9 @@ import time
 from datetime import datetime, timedelta
 from typing import Any
 
+from tuber_studio.infra.platforms.records import COMMENT_ID, VIDEO_ID
+
 from ....core.time import safe_zone
-from ....infra.platforms.bilibili.urls import COMMENT_ID, VIDEO_ID
 from .materials import published_reply_resource
 from .normalization import _content_hash
 

@@ -1,19 +1,19 @@
 """Public-source collection, recall-assisted evaluation, and autonomous dynamic loop."""
 
 import asyncio
-import hashlib
 import json
 import time
 from contextlib import AsyncExitStack
 from datetime import datetime
 from uuid import uuid4
 
+from tuber_studio.infra.platforms import creator
+from tuber_studio.infra.platforms.records import COMMENT_ID, VIDEO_ID
+
 from ....core.errors import SendLimitReached
 from ....core.identity import runtime_identity
 from ....core.models import content_hash
 from ....core.text import MAX_OPERATION_TEXT_BYTES, operation_output_diagnostics
-from ....infra.platforms.bilibili.dynamics import validate_text
-from ....infra.platforms.bilibili.urls import COMMENT_ID, VIDEO_ID, comment_href
 from ....persona.assets.meme_selection import select_meme, usage_scope
 from ....persona.context.delivery import memory_source_allowed
 from ....persona.control_specs import fictional_life_enabled
@@ -51,6 +51,7 @@ from .repository import (
     _content_hash,
     _has_legacy_chat_lineage,
     _json,
+    memory_fingerprint,
 )
 from .turns import (
     DYNAMIC_DRAFT_TOOL,
@@ -89,28 +90,6 @@ class DynamicsEvaluatorMixin:
         account = runtime_identity(self.runtime, char).get("account_uid") or ""
         return [row for row in rows if memory_source_allowed(self.store, row, account_id=account)]
 
-    @staticmethod
-    def _memory_fingerprint(row):
-        return hashlib.sha256(
-            _json(
-                {
-                    k: row[k]
-                    for k in (
-                        "id",
-                        "scope",
-                        "character_id",
-                        "character_version",
-                        "event_id",
-                        "role",
-                        "kind",
-                        "fictional",
-                        "text",
-                        "created_at",
-                    )
-                }
-            ).encode()
-        ).hexdigest()
-
     def list_memories(self, limit=100):
         result = []
         for row in self._memory_rows()[: self._limit(limit, 200)]:
@@ -134,7 +113,7 @@ class DynamicsEvaluatorMixin:
                 }
                 | {
                     "fictional": False,
-                    "public": bool(mark and mark["fingerprint"] == self._memory_fingerprint(row)),
+                    "public": bool(mark and mark["fingerprint"] == memory_fingerprint(row)),
                 }
             )
         return result
@@ -148,7 +127,7 @@ class DynamicsEvaluatorMixin:
         if public_bool:
             self.store.execute(
                 "INSERT OR REPLACE INTO dynamic_memory_public VALUES(?,?,?)",
-                (memory_id, self._memory_fingerprint(row), time.time()),
+                (memory_id, memory_fingerprint(row), time.time()),
             )
         else:
             self.store.execute("DELETE FROM dynamic_memory_public WHERE memory_id=?", (memory_id,))
@@ -306,7 +285,7 @@ class DynamicsEvaluatorMixin:
                         continue
                     result.append({
                         "id": f"reply:browsing:{row['id']}", "type": "published_reply", "text": row["text"],
-                        "fictional": False, "source_url": comment_href(resource),
+                        "fictional": False, "source_url": creator().comment_href(resource),
                         "original_comment": {"id": target["parent"], "text": source_text},
                         "original_author": {"uid": target.get("recipient"), "name": target.get("recipient_name")},
                         "reply_account_uid": account_id,
@@ -319,7 +298,7 @@ class DynamicsEvaluatorMixin:
             mark = self.store.one(
                 "SELECT fingerprint FROM dynamic_memory_public WHERE memory_id=?", (row["id"],)
             )
-            if mark and mark["fingerprint"] == self._memory_fingerprint(row):
+            if mark and mark["fingerprint"] == memory_fingerprint(row):
                 result.append(
                     {
                         "id": f"memory:{row['id']}",
@@ -469,7 +448,7 @@ class DynamicsEvaluatorMixin:
         if type(seconds) is not int or not 1 <= seconds <= MAX_SAFE_INTEGER:
             raise ValueError("模型下次评估间隔无效")
         if data["action"] == "post":
-            data["content"] = validate_text(data["content"])
+            data["content"] = creator().validate_text(data["content"])
         elif data["content"] != "" or links or mentions or data.get("invitations") or points or data.get("card_source_ids") or illustration not in (None, "none"):
             raise ValueError("等待决定不得包含待发布正文")
         elif data["action"] in {"collect", "merge", "shelve"} and not ids:

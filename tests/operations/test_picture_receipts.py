@@ -10,10 +10,10 @@ from tests.support.operations_helpers import browsing as browsing
 from tests.support.operations_helpers import finished
 from tuber_studio.core.channel_plugins import VIDEO_COMMENT_CHANNEL
 from tuber_studio.core.errors import PublishUncertain, UnknownPublication
-from tuber_studio.infra.platforms.bilibili.account import PROFILE_CACHE_KEY
-from tuber_studio.infra.platforms.bilibili.reconciliation import reconcile_comment
 from tuber_studio.operations.discovery.publication.publisher import DiscoveryPublisher
 from tuber_studio.persona.assets.memes import MemeCatalog
+from tuber_studio.plugins.bilibili.backend.account import PROFILE_CACHE_KEY
+from tuber_studio.plugins.bilibili.backend.comments.reconciliation import reconcile_comment
 
 PICTURE = {"img_src": "https://i0.hdslb.com/bfs/new_dyn/sample.gif", "img_width": 24, "img_height": 16, "img_size": 1}
 

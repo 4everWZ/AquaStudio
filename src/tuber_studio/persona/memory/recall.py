@@ -10,11 +10,12 @@ from zoneinfo import ZoneInfo
 
 from pydantic import Field, StringConstraints, ValidationError, model_validator
 
+from tuber_studio.infra.platforms import creator
+
 from ...core.agent_types import MemoryScope, parse_memory_scope
 from ...core.models import StrictModel, tool_function
 from ...core.store import dump
 from ...core.time import day_bounds
-from ...infra.platforms.bilibili.urls import comment_href
 from .daily.models import contains_memory_credential
 from .daily.organizer_bridge import DailyMemoryOrganizerBridge
 from .daily.visibility import active_incident_refs, row_withdrawn
@@ -122,7 +123,7 @@ def source_href(source):
         if not resource and (bvid := re.search(r"/video/(BV[0-9A-Za-z]{10})", href or "")):
             resource = bvid[1]
         if resource:
-            return comment_href(resource, source["receipt_id"])
+            return creator().comment_href(resource, source["receipt_id"])
     return href
 
 

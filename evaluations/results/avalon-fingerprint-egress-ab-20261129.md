@@ -27,12 +27,12 @@
 
 ## 2. Code Fixes Shipped (`6a3fc492` on `main`)
 
-1. **`src/tuber_studio/infra/platforms/bilibili/browser_comments.py`:**
+1. **`src/tuber_studio/plugins/bilibili/backend/comments/browser_comments.py`:**
    - Removed forced `"user_agent": BILIBILI_WEB_USER_AGENT` override from `launch_persistent_context` so Debian Linux Chromium uses its consistent native UA and platform traits.
    - Made `timezone_id` optional (configured only when `TUBER_BILIBILI_BROWSER_TIMEZONE` or explicit `timezone_id` is provided; no longer hardcodes `"Asia/Taipei"` on overseas egress).
    - Syncs `DedeUserID__ckMd5` in `_sync_cookies()` when present in stored credentials without fabricating missing fields.
    - Added optional comment-only `proxy` (`BILIBILI_COMMENT_PROXY`).
-2. **`src/tuber_studio/infra/platforms/bilibili/client.py`, `browsing.py`, `deploy/omni/app-compose.yml`:**
+2. **`src/tuber_studio/plugins/bilibili/backend/client.py`, `browsing.py`, `deploy/omni/app-compose.yml`:**
    - Added optional `BILIBILI_COMMENT_PROXY` isolated strictly to comment publish (`POST /x/v2/reply/add` + session cookie bootstrap / Playwright comment context), leaving video reading, frame sampling, inference, and WebUI direct.
 
 ---

@@ -53,10 +53,6 @@ from tuber_studio.core.meter import GenerationMeter, reserve_generation, settle_
 from tuber_studio.core.models import OperationReply
 from tuber_studio.core.turns import operation_lane
 from tuber_studio.infra.inference.api_providers import APIProvider
-from tuber_studio.infra.platforms.bilibili.account import BilibiliAccount
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
-from tuber_studio.infra.platforms.bilibili.client import PlatformReadError
-from tuber_studio.infra.platforms.bilibili.messages import BilibiliMessagesAdapter
 from tuber_studio.operations.channels.comments import Comments
 from tuber_studio.operations.channels.comments.timeline import observe_thread
 from tuber_studio.operations.channels.direct_messages import DirectMessages
@@ -65,6 +61,10 @@ from tuber_studio.operations.kernel.evidence import BrowsingEvidence
 from tuber_studio.operations.kernel.models import BrowsingPolicy
 from tuber_studio.operations.service import BrowsingService
 from tuber_studio.persona.assets.memes import MemeCatalog
+from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
+from tuber_studio.plugins.bilibili.backend.client import PlatformReadError
+from tuber_studio.plugins.bilibili.backend.messaging.messages import BilibiliMessagesAdapter
 
 finished = browsing_finished
 finished_message = dm_finished

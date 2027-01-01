@@ -9,8 +9,8 @@ import pytest
 from tuber_studio.agent.chat.lookup.reply_operations import SelectedReply
 from tuber_studio.app import create_app
 from tuber_studio.core.store import dump
-from tuber_studio.infra.platforms.bilibili.client import PublishUncertain
 from tuber_studio.operations.kernel.control import OperationsControl
+from tuber_studio.plugins.bilibili.backend.client import PublishUncertain
 
 
 class Transport:

@@ -5,8 +5,8 @@ import zlib
 import httpx
 import pytest
 
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter, PlatformReadError
-from tuber_studio.infra.platforms.bilibili.frames import (
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter, PlatformReadError
+from tuber_studio.plugins.bilibili.backend.video.frames import (
     FfmpegTiles,
     FrameSampler,
     public_storyboard_url,

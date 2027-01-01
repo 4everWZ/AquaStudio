@@ -21,8 +21,6 @@ from tuber_studio.core.identity import (
 )
 from tuber_studio.core.models import BilibiliOwner, Character, Event
 from tuber_studio.infra.inference.responses_provider import ResponsesClient
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter, PlatformReadError
-from tuber_studio.infra.platforms.bilibili.social_graph import SocialGraphStore
 from tuber_studio.operations.channels.direct_messages.turns import generate_native_dm_reply
 from tuber_studio.operations.control_specs import OperationsControlProvider
 from tuber_studio.operations.inbox import comment_events
@@ -42,6 +40,8 @@ from tuber_studio.persona.context.tree import (
     classify_floor_speaker as _classify_floor_speaker,
 )
 from tuber_studio.persona.memory.relationships import is_familiar
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter, PlatformReadError
+from tuber_studio.plugins.bilibili.backend.social_graph import SocialGraphStore
 
 browsing = browsing_fixture
 

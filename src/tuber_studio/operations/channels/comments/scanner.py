@@ -9,8 +9,9 @@ import time
 from collections import deque
 from uuid import uuid4
 
+from tuber_studio.infra.platforms import creator
+
 from ....infra.inference.providers import public_error
-from ....infra.platforms.bilibili.comment_materials import without_article_links
 from ...kernel.feedback import generation_view
 
 CATEGORIES = {"question", "suggestion", "interaction", "spam", "general"}
@@ -52,7 +53,7 @@ def low_context_skip_reason(
 
 
 def category(text, attachments=()):
-    message = without_article_links(text, attachments)
+    message = creator().without_article_links(text, attachments)
     if re.search(r"加[微vV]|兼职|代刷|代充|https?://", message) or (not attachments and len(set(text.strip())) <= 1):
         return "spam"
     if re.search(r"建议|希望|应该|改进|投诉|问题是", text):
@@ -203,8 +204,11 @@ class CommentsScannerMixin:
     async def fetch(self, video, max_pages=1):
         if not isinstance(max_pages, int) or not 1 <= max_pages <= 5:
             raise ValueError("每次读取1到5页")
+        check_channel = self.operations.channel_guard("comments")
         async with self.fetch_lock:
+            check_channel()
             data = await self.account.adapter.fetch(video, max_pages)
+            check_channel()
         if not data["items"]:
             return {"imported": 0, "duplicates": 0, "video_id": data["video_id"], "detail": "未读到评论"}
         return self.import_items(data["video_id"], data["items"], platform_fetch=True) | {"title": data.get("title")}

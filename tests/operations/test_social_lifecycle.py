@@ -19,8 +19,6 @@ from tuber_studio.core.comment_lifecycle import remember_withdrawal
 from tuber_studio.core.contact_restrictions import contact_restriction
 from tuber_studio.core.errors import NativeCommentWithdrawn
 from tuber_studio.core.store import StoreConnection
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
-from tuber_studio.infra.platforms.telegram import TelegramChannel
 from tuber_studio.operations.channels.comments.timeline import (
     assert_no_current_reply,
     comment_thread,
@@ -32,6 +30,8 @@ from tuber_studio.operations.channels.comments.timeline import (
 from tuber_studio.persona.context.tools import RecentAnecdotesTool
 from tuber_studio.persona.memory.fts_index import EpisodicFtsIndex
 from tuber_studio.persona.memory.recall import recall_history
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
+from tuber_studio.plugins.telegram.backend import TelegramChannel
 
 BV = "BV1d8pU6xEZX"
 TARGET = {"resource_type": "video", "type": 1, "bvid": BV, "oid": "42",

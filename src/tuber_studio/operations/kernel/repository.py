@@ -5,6 +5,8 @@ import json
 import time
 from uuid import uuid4
 
+from tuber_studio.infra.platforms import creator
+
 from ...core.meter import (
     BrowsingBudgetDeferred,
     GenerationBudgetExceeded,
@@ -12,7 +14,6 @@ from ...core.meter import (
     settle_counters,
 )
 from ...core.store import dump
-from ...infra.platforms.bilibili.account import PROFILE_CACHE_KEY, signature
 from .quotas import BrowsingQuotas, day_window, publication_time
 from .watch_history import bind_watch_history, evidence_material
 
@@ -67,9 +68,11 @@ def resolve_history_scope(store, bilibili_account, character):
     """Resolve current `(account_id, character_id, character_version)` without blocking network calls."""
     account = bilibili_account.display_account_id() if bilibili_account else ""
     if not account and bilibili_account is not None:
-        credential_signature = signature(bilibili_account.credentials)
+        credential_signature = creator().signature(bilibili_account.credentials)
         cached = store.get("browsing_discovery_account", {}) or {}
-        profile = store.get(PROFILE_CACHE_KEY, {}) or {}
+        profile = store.get(creator().profile_cache_key, {}) or {}
+        if not credential_signature:
+            return account, character["id"], character["version"]
         if cached.get("credential_signature") == credential_signature:
             account = cached["account_id"]
         elif profile.get("credential_signature") == credential_signature:
@@ -83,7 +86,7 @@ def remember_discovery_account(store, bilibili_account, account_id):
         "browsing_discovery_account",
         {
             "account_id": account_id,
-            "credential_signature": signature(bilibili_account.credentials),
+            "credential_signature": creator().signature(bilibili_account.credentials),
         },
     )
 
@@ -92,7 +95,7 @@ async def restore_history_scope(store, bilibili_account, character, checked_sign
     """Verify an account once for older histories saved before account binding was persisted."""
     account, character_id, version = resolve_history_scope(store, bilibili_account, character)
     credential = bilibili_account.credentials
-    key = signature(credential)
+    key = creator().signature(credential)
     if account or not credential.get("sessdata") or checked_signature == key:
         return checked_signature
     if not store.one(

@@ -18,9 +18,9 @@ from tuber_studio.operations.kernel.repository import BrowsingRepository
 from tuber_studio.persona.assets.meme_harvester import (
     MAX_QUEUE_ROWS,
     MemeHarvester,
-    passes_comment_coarse_filter,
 )
 from tuber_studio.persona.assets.memes import MemeCatalog
+from tuber_studio.plugins.bilibili.backend.comments.bilibili_comments import passes_comment_coarse_filter
 
 
 def _make_png(width=128, height=128, color=(20, 120, 220), *, draw_box=False, pattern: int = 0) -> bytes:

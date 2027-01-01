@@ -6,14 +6,14 @@ import time
 
 import httpx
 
-from ....core.models import content_hash
-from ....infra.platforms.bilibili.comment_materials import (
+from tuber_studio.infra.platforms import creator
+from tuber_studio.infra.platforms.records import (
     MAX_ATTACHMENTS,
     MAX_COMMENT_MATERIAL_SECONDS,
     CommentMaterialError,
-    comment_image_url,
-    sample_comment_image,
 )
+
+from ....core.models import content_hash
 
 
 async def prepare_comment_materials(browsing, target, source_row, *, row=None, harvest=True):
@@ -34,7 +34,7 @@ async def prepare_comment_materials(browsing, target, source_row, *, row=None, h
         if not isinstance(descriptor, dict):
             continue
         kind = descriptor.get("kind")
-        identity = descriptor.get("article_id") if kind == "article" else comment_image_url(descriptor.get("url"))
+        identity = descriptor.get("article_id") if kind == "article" else creator().comment_image_url(descriptor.get("url"))
         if (kind == "article" and not re.fullmatch(r"[1-9][0-9]{0,19}", str(identity))) or (
             kind == "image" and identity is None
         ) or kind not in {"article", "image"}:
@@ -55,7 +55,7 @@ async def prepare_comment_materials(browsing, target, source_row, *, row=None, h
                     data = await browsing._read(adapter.read_comment_image, identity)
                     downloaded_images[identity] = data
                     frames, coverage = await asyncio.to_thread(
-                        sample_comment_image, data, max_frames=capability["max_frames"],
+                        creator().sample_comment_image, data, max_frames=capability["max_frames"],
                         max_pixels=capability["max_pixels"], max_bytes=capability["max_bytes"],
                     )
                     captions = await provider.analyze_comment_images(task, frames, deadline=deadline)

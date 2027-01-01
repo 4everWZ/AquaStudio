@@ -118,5 +118,7 @@ async def test_failed_remote_trial_has_no_completed_output_or_private_error(stud
     assert fact["kind"] == "trial" and fact["source_id"] == f"image_job:{job}"
     assert "失败" in fact["fact"] and "private-" not in str(fact)
     assert not runtime.store.all("SELECT * FROM operation_image_artifacts")
-    health, = runtime.plugins.get_registry("image_backend").list_health()
+    health_by_id = {item.plugin_id: item for item in runtime.plugins.get_registry("image_backend").list_health()}
+    assert health_by_id["local_canvas"].status == "ready"
+    health = health_by_id["omni_gateway"]
     assert health.status == "degraded" and "private-" not in health.last_error

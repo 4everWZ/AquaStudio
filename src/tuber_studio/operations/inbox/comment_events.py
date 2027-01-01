@@ -5,12 +5,13 @@ import json
 import time
 from contextlib import ExitStack
 
+from tuber_studio.core.errors import PlatformAccountExpired
+
 from ...core.activity import ActivityYield
 from ...core.errors import PlatformReadError, SendLimitReached
 from ...core.store import dump
 from ...core.turns import model_request_guard, operation_lane, operation_ready_at
 from ...infra.inference.providers import public_error
-from ...infra.platforms.bilibili.client import BilibiliAccountExpired
 from ..channels.comments.interaction import dislike_permitted
 from ..channels.comments.materials import model_comment_materials, prepare_comment_materials
 from ..channels.comments.scanner import category, low_context_skip_reason
@@ -39,85 +40,9 @@ from ..kernel.models import ResponseDecision
 from ..kernel.quotas import DailyReplyLimitReached, day_window
 from ..kernel.read_gate import PIPELINE_READ
 from ..kernel.repository import eligible_event_heads, event_scope
+from .claims import _acquire_inbox_claims, _claims_manager, _release_inbox_claims
 from .opt_out import apply_direct_comment_opt_out
 from .own_comments import collect_own_comments, collect_own_dynamics, enqueue_own_comments
-
-
-def _claims_manager(browsing):
-    ops = getattr(browsing, "operations", None)
-    return getattr(ops, "claims", None) if ops is not None else None
-
-
-def _resource_ids_for_event(event, thread=None) -> tuple[str, list[str]]:
-    target = (thread or {}).get("target") or {}
-    resource_type = str(
-        (thread or {}).get("resource_type")
-        or target.get("resource_type")
-        or event.get("resource_type")
-        or ("video" if (event.get("bvid") or target.get("bvid")) else "dynamic")
-    )
-    candidates = [
-        event.get("bvid"),
-        event.get("oid"),
-        target.get("bvid"),
-        target.get("oid"),
-    ]
-    ids = list(dict.fromkeys(str(v) for v in candidates if v not in (None, "")))
-    return resource_type, ids
-
-
-def _acquire_inbox_claims(browsing, row, event, *, thread=None):
-    """Acquire atomic Inbox floor leases + comment claims (preempting any uncommitted Discovery lease)."""
-    claims = _claims_manager(browsing)
-    if claims is None:
-        return []
-    account_id = str(row["account_id"])
-    character_id = str(row["character_id"])
-    target = (thread or {}).get("target") or {}
-    source = (thread or {}).get("source") or {}
-    comment_id = str(source.get("comment_id") or event.get("comment_id") or target.get("parent") or "")
-    root_id = str(target.get("root") or event.get("root") or comment_id)
-    if root_id == "0":
-        root_id = comment_id
-    if not comment_id or not root_id:
-        return []
-    resource_type, resource_ids = _resource_ids_for_event(event, thread)
-    handles = []
-    for rid in resource_ids:
-        floor = claims.acquire_floor_lease(
-            account_id=account_id,
-            character_id=character_id,
-            resource_type=resource_type,
-            resource_id=rid,
-            root_id=root_id,
-            owner_pipeline="inbox",
-            ttl_seconds=240.0,
-        )
-        if floor["acquired"]:
-            handles.append((claims, floor["claim_key"], floor["lease_token"]))
-        comment = claims.claim_comment(
-            account_id=account_id,
-            character_id=character_id,
-            resource_type=resource_type,
-            resource_id=rid,
-            root_id=root_id,
-            target_comment_id=comment_id,
-            owner_pipeline="inbox",
-            ttl_seconds=180.0,
-        )
-        if comment["acquired"]:
-            handles.append((claims, comment["claim_key"], comment["lease_token"]))
-        elif floor["acquired"] and comment.get("reason") != "inbox_floor_active":
-            _release_inbox_claims(handles)
-            return False
-    return handles
-
-
-def _release_inbox_claims(handles) -> None:
-    if not handles or handles is False:
-        return
-    for claims, claim_key, lease_token in reversed(handles):
-        claims.release(claim_key, lease_token=lease_token)
 
 
 def _has_inflight_evidence(browsing, bvid: str) -> bool:
@@ -180,7 +105,7 @@ async def run_interactions(browsing, row, metrics):
         if hasattr(browsing.adapter, "own_uploads") and public_enabled:
             try:
                 await browsing._collect_own_comments(row, metrics)
-            except BilibiliAccountExpired:
+            except PlatformAccountExpired:
                 raise
             except (ValueError, TimeoutError) as error:
                 metrics["own_upload_error"] = public_error(error)
@@ -188,14 +113,14 @@ async def run_interactions(browsing, row, metrics):
         if hasattr(browsing.adapter, "own_dynamics") and public_enabled:
             try:
                 await collect_own_dynamics(browsing, row, metrics)
-            except BilibiliAccountExpired:
+            except PlatformAccountExpired:
                 raise
             except (ValueError, TimeoutError) as error:
                 metrics["own_dynamic_error"] = public_error(error)
                 metrics["failures"] += 1
         try:
             await browsing.sync_notifications(row)
-        except BilibiliAccountExpired:
+        except PlatformAccountExpired:
             raise
         except (ValueError, TimeoutError) as error:
             metrics["notification_error"] = public_error(error)

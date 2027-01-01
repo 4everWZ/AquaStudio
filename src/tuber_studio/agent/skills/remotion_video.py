@@ -1,4 +1,4 @@
-"""Remotion Code-as-Video production skill, strict schemas, TTS alignment, QC, and Bilibili staging."""
+"""Remotion Code-as-Video production skill, strict schemas, TTS alignment, QC, and channel staging."""
 
 from __future__ import annotations
 
@@ -217,7 +217,7 @@ def assert_public_video_sources(
 
 
 class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMixin, VideoProjectMixin, OriginalMediaMixin):
-    """Orchestrates the 6-stage Remotion Code-as-Video production & Bilibili publishing pipeline."""
+    """Orchestrates the 6-stage Remotion Code-as-Video production & channel publishing pipeline."""
 
     _render_semaphore: asyncio.Semaphore | None = None
 
@@ -306,18 +306,16 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
             with suppress(Exception):
                 voice = settings.voice(self._current_character().get("voice_profile") or "whale_reference")
                 tts_ref_ok = voice.get("provider") == "omni_reference" and settings.voice_reference_path(voice).is_file()
-        account = getattr(self.runtime, "account", None)
-        creds = dict(getattr(account, "credentials", None) or {})
-        web_creds_ok, cli_ok = bool(str(creds.get("sessdata") or "").strip() and str(creds.get("csrf") or "").strip()), bool(shutil.which("biliup"))
+        binding = self._publisher(probe_environment=True)
         return {
             "node": {"ready": bool(shutil.which("node"))}, "npx": {"ready": bool(shutil.which("npx"))},
             "ffmpeg": {"ready": bool(shutil.which("ffmpeg"))}, "ffprobe": {"ready": bool(shutil.which("ffprobe"))},
             "remotion_studio": {"ready": self._shared_studio_installed(), "dir_exists": self.studio_dir.is_dir(), "label": self.studio_dir.name},
             "browser": {"ready": bool(browser_path), "kind": browser_kind},
-            "biliup": {"ready": web_creds_ok and callable(getattr(account, "account_id", None)),
-                       "mode": ("biliup_cli" if callable(self.biliup_runner) else "web_api") if web_creds_ok else "missing",
-                       "web_credentials": web_creds_ok, "cli_installed": cli_ok,
-                       "account_verified": bool(getattr(account, "display_account_id", lambda: "")())},
+            "biliup": binding.target.environment if binding else {
+                "ready": False, "mode": "missing", "web_credentials": False, "cli_installed": False,
+                "account_verified": False,
+            },
             "audio_packs": self._video_hub().audio_pack_choices(),
             "omni_llm": {"ready": bool(op_llm is not None and callable(getattr(op_llm, "generate_json", None)) and omni_cfg.get("base_url"))},
             "omni_tts": {"ready": bool(voices is not None and tts_ref_ok and omni_cfg.get("base_url"))},
@@ -376,7 +374,10 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
         candidates = _ops.select_video_candidates(self._browsing_service(), store=self.store, limit=12, query=None)
         if candidate_bvids:
             by_bv = {item["bvid"]: item for item in candidates}
-            candidates = [by_bv.get(bv) or {"bvid": bv, "title": f"视频 {bv}", "url": f"https://www.bilibili.com/video/{bv}", "summary": topic, "source_kind": "watched_video", "scope": "public"} for bv in candidate_bvids]
+            candidates = [by_bv.get(bv) or {"bvid": bv, "title": f"视频 {bv}", "summary": topic, "source_kind": "watched_video", "scope": "public"} for bv in candidate_bvids]
+        if candidates and (binding := self._publisher()) and binding.target.source_prefix:
+            candidates = [item if item.get("url") else dict(item, url=binding.target.source_prefix + item["bvid"])
+                          for item in candidates]
         scope = (self._account_id(), character_id, self._current_character().get("version"))
         return candidates, list((projection or automatic_public_memory(self.runtime, scope, "video", limit=10, cues=topic)).items)
 
@@ -773,7 +774,8 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
 
     async def prepare_video_metadata(self, args: PackagingToolArgs):
         job, plan, version = self._packaging_job(args.job_id)
-        brief = build_brief(plan, audience=args.audience, version=version)
+        binding = self._publisher()
+        brief = build_brief(plan, audience=args.audience, version=version, target=binding.target if binding else None)
         if args.discover_activities:
             service = getattr(self.runtime, "campaigns", None)
             read = getattr(service, "public_video_activity_catalog", None)

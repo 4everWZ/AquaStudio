@@ -14,8 +14,6 @@ from tuber_studio.agent.chat.dispatcher.registry import CapabilityDispatcher
 from tuber_studio.agent.chat.models import ChatIntent
 from tuber_studio.app.factory import create_app
 from tuber_studio.core.errors import PublishUncertain
-from tuber_studio.infra.platforms.bilibili.account_stats import AccountStatusService
-from tuber_studio.infra.platforms.bilibili.social_graph import SocialGraphStore
 from tuber_studio.operations.control_specs import OperationsControlProvider
 from tuber_studio.operations.inbox.activity_feed import (
     ActivityFeedCollector,
@@ -32,6 +30,8 @@ from tuber_studio.operations.kernel.follow_drafts import (
 from tuber_studio.operations.kernel.models import BrowsingPolicy
 from tuber_studio.operations.kernel.quotas import BrowsingQuotas
 from tuber_studio.operations.kernel.tools import OperationToolSession
+from tuber_studio.plugins.bilibili.backend.account_stats import AccountStatusService
+from tuber_studio.plugins.bilibili.backend.social_graph import SocialGraphStore
 
 
 def _prepare_owner(store):

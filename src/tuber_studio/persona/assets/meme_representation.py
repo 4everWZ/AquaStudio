@@ -11,7 +11,7 @@ from PIL import Image
 
 from ...core.channel_plugins import VisualChannelProfile
 from ...core.models import MAX_MEME_BYTES
-from ...infra.image_representation import static_webp_dimensions
+from ...infra.media.image_representation import static_webp_dimensions
 from .meme_attribution import attribution_allowed, delivery_credit
 from .meme_inspection import MAX_PIXELS
 

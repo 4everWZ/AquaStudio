@@ -11992,7 +11992,7 @@ export interface components {
             audience: "creators" | "developers" | "general";
             /**
              * Declaration Url
-             * @default https://www.bilibili.com/opus/1208869908996161576
+             * @default
              */
             declaration_url: string;
             /** Excluded */
@@ -12238,6 +12238,10 @@ export interface components {
             health: components["schemas"]["PluginHealth"][];
             /** Plugins */
             plugins: components["schemas"]["PluginMeta"][];
+            /** Revision */
+            revision: string;
+            /** States */
+            states: components["schemas"]["PluginState"][];
         };
         /**
          * PluginMeta
@@ -12275,8 +12279,18 @@ export interface components {
              * @enum {string}
              */
             origin: "builtin" | "local_dir" | "entry_point";
+            /** Parent */
+            parent?: string | null;
+            /**
+             * Protocol Version
+             * @default 2
+             * @constant
+             */
+            protocol_version: 2;
             /** Requires */
             requires?: string[];
+            /** Settings Href */
+            settings_href?: string | null;
             /**
              * Version
              * @default 1.0.0
@@ -12294,6 +12308,41 @@ export interface components {
             } | null;
             /** Enabled */
             enabled?: boolean | null;
+            /** Expected Revision */
+            expected_revision?: string | null;
+        };
+        /** PluginState */
+        PluginState: {
+            /** Blocked By */
+            blocked_by: string | null;
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /**
+             * Domain
+             * @enum {string}
+             */
+            domain: "channel" | "observation" | "meme_source" | "image_backend" | "video_template" | "video_media_slot" | "video_audio_pack" | "video_topic" | "article_publisher" | "video_feedback" | "video_experiment" | "skill" | "activity" | "replay_media" | "highlight_selector" | "history_storage" | "backup_store" | "resource" | "live";
+            /** Effective */
+            effective: boolean;
+            /** Impact */
+            impact: string[];
+            /** Pending Operations */
+            pending_operations: string[];
+            /** Plugin Id */
+            plugin_id: string;
+            /** Preferred */
+            preferred: boolean;
+            /** Revocations */
+            revocations: string[];
+            /**
+             * Risk Tier
+             * @enum {string}
+             */
+            risk_tier: "T0" | "T1" | "T2";
+            /** Settings Href */
+            settings_href: string | null;
         };
         /**
          * PluginUpdateResponse

@@ -37,7 +37,7 @@ async def test_manual_draft_dedup_is_bound_to_account_and_oc(browsing, route, dr
 
 async def test_uncertain_main_reply_keeps_same_video_new_threads_available_without_video_failures(browsing, monkeypatch):
     from tests.support.operations_helpers import authorize, finished
-    from tuber_studio.infra.platforms.bilibili.client import PublishUncertain
+    from tuber_studio.plugins.bilibili.backend.client import PublishUncertain
 
     await browsing.configure({
         "sources": ["specified"], "watch_videos": [BV], "workers": 1,

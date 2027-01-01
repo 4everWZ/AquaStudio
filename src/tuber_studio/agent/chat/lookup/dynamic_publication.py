@@ -10,10 +10,12 @@ from uuid import UUID, uuid5
 
 from pydantic import Field, PositiveInt
 
+from tuber_studio.core.errors import PlatformAccountExpired
+from tuber_studio.infra.platforms.records import _positive_id
+
 from ....core.errors import PlatformRejected, SendLimitReached
 from ....core.identity import runtime_identity
 from ....core.models import StrictModel, content_hash
-from ....infra.platforms.bilibili.client import BilibiliAccountExpired, _positive_id
 from ....operations.facade import (
     control_policy,
     dynamic_character,
@@ -324,7 +326,7 @@ def register_dynamic_publication(tasks, dynamics):
         if next_item:
             try:
                 account = await dynamics.account.account_id() if dynamics.policy()["credentials_configured"] else None
-            except BilibiliAccountExpired:
+            except PlatformAccountExpired:
                 account = None
             except ValueError:
                 return ToolWait(checkpoint | {"items": items, "safe_to_pause": not reconciliation_pending(items),

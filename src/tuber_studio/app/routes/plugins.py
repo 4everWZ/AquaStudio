@@ -7,13 +7,14 @@ from typing import Any
 from fastapi import Depends, HTTPException, Query
 from pydantic import Field
 
-from ...agent.control.engine import _validate_against_schema
 from ...agent.control.plugin_control import (
     PluginConflictError,
     PluginNotFoundError,
     PluginState,
     patch_plugin,
     plugin_states,
+    public_health,
+    public_meta,
 )
 from ...agent.control.service import ControlService
 from ...core.channel_plugins import ChannelPluginRegistry, VisualChannelProfile
@@ -81,10 +82,11 @@ def register_plugin_routes(app, runtime, auth) -> None:
                 raise HTTPException(404, f"未知插件域: {domain}")
             target_domain = domain
         states, revision = plugin_states(hub, target_domain)
+        risk = {(s.domain, s.plugin_id): s.risk_tier for s in states}
         return PluginListResponse(
             states=states, revision=revision,
-            plugins=hub.list_all_meta(target_domain),
-            health=hub.list_all_health(target_domain),
+            plugins=[public_meta(m, risk[m.domain, m.id]) for m in hub.list_all_meta(target_domain)],
+            health=[public_health(h) for h in hub.list_all_health(target_domain)],
             domains=hub.domains(),
         )
 
@@ -105,7 +107,6 @@ def register_plugin_routes(app, runtime, auth) -> None:
                 enabled=body.enabled,
                 expected_revision=body.expected_revision,
                 config=body.config,
-                validate_schema=_validate_against_schema,
             )
         except PluginNotFoundError as exc:
             raise HTTPException(404, str(exc)) from None

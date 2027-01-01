@@ -9,8 +9,9 @@ import time
 from collections.abc import Callable
 from typing import Any, Literal
 
+from tuber_studio.infra.platforms import creator
+
 from ...core.identity import resolve_actor_identity
-from ...infra.platforms.bilibili.account import PROFILE_CACHE_KEY
 from ..channels.direct_messages.summary import inbound_counts, user_messages
 from ..kernel.event_archive import EVENT_SCOPE
 from ..kernel.follow_drafts import (
@@ -250,7 +251,7 @@ def _resolve_account_id(browsing: Any) -> str:
             return uid
     store = getattr(browsing, "store", None)
     if store is not None and hasattr(store, "get"):
-        cached_profile = store.get(PROFILE_CACHE_KEY, {})
+        cached_profile = store.get(creator().profile_cache_key, {})
         if isinstance(cached_profile, dict):
             profile = cached_profile.get("profile")
             if isinstance(profile, dict) and profile.get("uid"):

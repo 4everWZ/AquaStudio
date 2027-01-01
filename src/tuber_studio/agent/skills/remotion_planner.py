@@ -271,7 +271,7 @@ def _resolve_sources_for_plan(
         if bv := str(item.get("bvid") or "").strip():
             sources.append({
                 "source_id": f"video:{bv}", "kind": "watched_video", "scope": "public",
-                "title": str(item.get("title") or bv)[:160], "url": item.get("url") or f"https://www.bilibili.com/video/{bv}",
+                "title": str(item.get("title") or bv)[:160], "url": item.get("url") or "",
                 "bvid": bv, "excerpt": str(item.get("summary") or "")[:300],
             })
     if brief_text.strip():

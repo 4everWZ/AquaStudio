@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import sqlite3
 
+from tuber_studio.infra.platforms import creator
+from tuber_studio.infra.platforms.records import COMMENT_ID, VIDEO_ID
+
 from ...core.comment_lifecycle import comment_withdrawn
 from ...core.models import content_hash
-from ...infra.platforms.bilibili.urls import COMMENT_ID, VIDEO_ID, comment_href
 
 
 def _rows(store, sql, args):
@@ -109,7 +111,7 @@ def verify_account_feedback(store, account_id, character_id, evidence):
     studio = receipt or (not dynamic and bool(workshop_video_title(store, account_id, character_id, resource)))
     return {"account_feedback_verified": True, "publication_origin": "workshop_recorded" if studio else "account_publication",
             "author_uid": str(match["author_uid"]), "author_name": str(match.get("author_name") or "观众"),
-            "root_id": str(match.get("root_id") or cid), "source_url": comment_href(resource, cid)}
+            "root_id": str(match.get("root_id") or cid), "source_url": creator().comment_href(resource, cid)}
 
 
 def project_account_feedback(store, row):
@@ -124,7 +126,7 @@ def project_account_feedback(store, row):
     name = str(evidence.get("author_name") or "观众")[:64]
     excerpt = str(evidence.get("verbatim_excerpt") or "（图片/表情评论）")[:220]
     # Build the fact from evidence, not first-person creative claims in stored prose.
-    source_url = comment_href(resource, evidence.get("comment_id")) if resource and COMMENT_ID.fullmatch(str(evidence.get("comment_id") or "")) else None
+    source_url = creator().comment_href(resource, evidence.get("comment_id")) if resource and COMMENT_ID.fullmatch(str(evidence.get("comment_id") or "")) else None
     if not source_url or not isinstance(evidence.get("verbatim_excerpt"), str):
         fact = "历史观众反馈记录，未能核实具体原楼。"
         evidence.pop("source_url", None)

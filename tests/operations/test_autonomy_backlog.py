@@ -14,7 +14,6 @@ from tests.support.operations_helpers import (
 )
 from tests.support.operations_helpers import browsing as browsing
 from tuber_studio.core.errors import PublishUncertain
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
 from tuber_studio.operations.channels.comments.workbench import (
     prepare_queue_selection,
     review_queue_selection,
@@ -22,6 +21,7 @@ from tuber_studio.operations.channels.comments.workbench import (
 from tuber_studio.operations.discovery.comments import admit_comment_page, resume_comment_page
 from tuber_studio.operations.kernel.models import ResponseDecision
 from tuber_studio.operations.kernel.telemetry import inventory
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
 
 
 async def approved_replies(browsing, count, monkeypatch):

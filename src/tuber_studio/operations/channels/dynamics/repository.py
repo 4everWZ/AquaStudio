@@ -573,3 +573,25 @@ class DynamicsRepositoryMixin:
             self.policy()["memory_summary_max_tokens"],
             self._summary_model(),
         )
+
+
+def memory_fingerprint(row):
+    return hashlib.sha256(
+        _json(
+            {
+                k: row[k]
+                for k in (
+                    "id",
+                    "scope",
+                    "character_id",
+                    "character_version",
+                    "event_id",
+                    "role",
+                    "kind",
+                    "fictional",
+                    "text",
+                    "created_at",
+                )
+            }
+        ).encode()
+    ).hexdigest()

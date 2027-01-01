@@ -21,7 +21,6 @@ from tuber_studio.live.games.game_livestream import GameLivestreamService
 from tuber_studio.operations.channels.comments.timeline import comment_thread_context
 from tuber_studio.operations.kernel.inputs import RESPONSE_ACTOR_INSTRUCTION, bind_response_actors
 from tuber_studio.persona.assets.gallery_search import shortlist
-from tuber_studio.persona.assets.meme_harvester import passes_comment_coarse_filter
 from tuber_studio.persona.context.message_builder import build_messages
 from tuber_studio.persona.context.tools import (
     DrawAndGuessContextTool,
@@ -47,6 +46,7 @@ from tuber_studio.persona.self_model import (
     build_self_model_system_message,
     render_self_model_prompt,
 )
+from tuber_studio.plugins.bilibili.backend.comments.bilibili_comments import passes_comment_coarse_filter
 
 BANNED_LEGACY_STRINGS = (
     "大肥鱼",

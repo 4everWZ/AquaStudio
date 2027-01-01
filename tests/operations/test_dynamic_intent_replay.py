@@ -25,7 +25,7 @@ from evaluations.operations.dynamic_intent_replay import (
     run_dynamic_intent_replay,
 )
 from tests.support.operations_helpers import browsing as browsing
-from tuber_studio.agent.observations.bilibili_sightings import BilibiliSightingsPlugin
+from tuber_studio.agent.observations.registry import creator_sightings
 from tuber_studio.core.observations import ObservationContext, ObservationItem
 from tuber_studio.core.store import dump
 from tuber_studio.infra.inference.responses_provider import FunctionCall, ResponseTurn
@@ -200,7 +200,7 @@ async def test_watched_video_and_public_observation_merge_without_cutting_commen
         via="test",
     )
     ledger = ObservationLedger(dynamics.store)
-    obs_watch = await BilibiliSightingsPlugin(ledger=ledger, store=dynamics.store).collect(
+    obs_watch = await creator_sightings(ledger=ledger, store=dynamics.store).collect(
         ObservationContext(character_id=char["id"], account_id=account, now_ts=t0 + 30)
     )
     # Also seed: (a) own_post_followup on the SAME BV, and (b) standalone watched_video_highlight on another BV without watched_video twin.
@@ -415,7 +415,7 @@ async def test_closeout_wait_preserves_continuation_and_entry_point_and_readonly
 
     # Operator topic + observation promote
     ledger = ObservationLedger(dynamics.store)
-    obs = await BilibiliSightingsPlugin(ledger=ledger, store=dynamics.store).collect(
+    obs = await creator_sightings(ledger=ledger, store=dynamics.store).collect(
         ObservationContext(character_id=char["id"], account_id=account, now_ts=now - 100)
     )
     ledger.record_many(obs)

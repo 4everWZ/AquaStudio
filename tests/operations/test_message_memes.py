@@ -8,14 +8,14 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from tuber_studio.infra.platforms.bilibili.account import BilibiliAccount
-from tuber_studio.infra.platforms.bilibili.client import PublishUncertain
-from tuber_studio.infra.platforms.bilibili.messages import BilibiliMessagesAdapter
 from tuber_studio.operations.channels.attachments.usage import message_scope
 from tuber_studio.operations.channels.comments import Comments
 from tuber_studio.operations.channels.direct_messages import DirectMessages
 from tuber_studio.persona.assets.meme_policy import CurationCommand, MemeGrant
 from tuber_studio.persona.assets.memes import MemeCatalog
+from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
+from tuber_studio.plugins.bilibili.backend.client import PublishUncertain
+from tuber_studio.plugins.bilibili.backend.messaging.messages import BilibiliMessagesAdapter
 
 
 @pytest.fixture

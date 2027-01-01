@@ -4,8 +4,9 @@ import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from ...infra.platforms.bilibili.browsing import BrowsingAdapter
-from ...infra.platforms.bilibili.client import PlatformReadError
+from tuber_studio.core.errors import PlatformReadError
+from tuber_studio.infra.platforms import creator
+
 from ...infra.web_client.fetch import MAX_EXCERPT, source_url
 
 
@@ -57,7 +58,7 @@ async def fetch_task_source(value, fetch_page):
     pages = url.params.get_list("p") or ["1"]
     if len(pages) != 1 or not re.fullmatch(r"[1-9]\d{0,3}", pages[0]):
         raise ValueError("投稿页的分 P 编号无效")
-    adapter = BrowsingAdapter()
+    adapter = creator().reader()
     adapter.read_video_tags = False
     try:
         metadata = await adapter.video_metadata(video[1])

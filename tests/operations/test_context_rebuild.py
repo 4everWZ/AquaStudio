@@ -7,8 +7,8 @@ import httpx
 import pytest
 
 from tuber_studio.infra.inference.api_providers import APIProvider
-from tuber_studio.infra.platforms.bilibili.account import BilibiliAccount
 from tuber_studio.operations.channels.comments import Comments
+from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
 
 
 class LocalOnly:

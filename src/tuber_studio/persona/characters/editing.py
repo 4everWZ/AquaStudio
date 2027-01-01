@@ -4,8 +4,9 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 
+from tuber_studio.infra.platforms import creator
+
 from ...core.store import CharacterConflict, character_card, validate_character_edit
-from ...infra.platforms.bilibili.account import space_uid
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ class CharacterEditor:
         account = owner.get("uid") if isinstance(owner, dict) else owner
         if not isinstance(account, str) or len(account) > 2048:
             raise ValueError("请输入 B 站 UID 或个人空间链接")
-        uid = space_uid(account)
+        uid = creator().space_uid(account)
         if owner == previous:
             return previous
         if isinstance(previous, dict) and uid == previous.get("uid"):

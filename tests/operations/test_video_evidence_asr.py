@@ -7,10 +7,10 @@ import time
 import pytest_asyncio
 
 from tuber_studio.infra.inference.omni_asr import AsrUnavailable
-from tuber_studio.infra.platforms.bilibili.browsing import PlatformReadError
 from tuber_studio.operations.kernel.evidence import BrowsingEvidence
 from tuber_studio.operations.kernel.inputs import ContentDecisionInput, bind_content_decision
 from tuber_studio.operations.kernel.models import BrowsingPolicy, ContentDecision
+from tuber_studio.plugins.bilibili.backend.browsing import PlatformReadError
 
 BV = "BV1d8pU6xEZX"
 PNG = base64.b64decode(

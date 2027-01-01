@@ -19,9 +19,9 @@ from typing import Any
 
 from tuber_studio.core.models import content_hash
 from tuber_studio.core.store import Store
-from tuber_studio.infra.platforms.bilibili.urls import COMMENT_ID, VIDEO_ID
 from tuber_studio.operations.channels.dynamics import DEFAULT_POLICY
 from tuber_studio.operations.channels.dynamics.materials import published_reply_resource, source_links
+from tuber_studio.plugins.bilibili.backend.urls import COMMENT_ID, VIDEO_ID
 
 _BV_RE = re.compile(r"\b(BV[0-9A-Za-z]{10})\b")
 

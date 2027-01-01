@@ -13,8 +13,6 @@ from ...core.models import StrictModel
 Audience = Literal["creators", "developers", "general"]
 # These limits are the intersection supported by the Studio web and CLI upload adapters.
 SUMMARY_LIMIT = 250
-CATALOG = "https://www.bilibili.com/blackboard/activity-list.html"
-DECLARATION = "https://www.bilibili.com/opus/1208869908996161576"
 
 
 class PackagingOptions(StrictModel):
@@ -54,7 +52,7 @@ class PackagingBrief(StrictModel):
     excluded: list[str]
     activities: ActivityDiscovery
     notes: list[str]
-    declaration_url: str = DECLARATION
+    declaration_url: str = ""
 
 
 # Short terms without independent evidence in the cut should not consume a tag slot.
@@ -117,7 +115,7 @@ def _chapter_picks(detailed, entries, audience):
     return picks
 
 
-def build_brief(plan, *, audience: Audience, version: str, activities=None) -> PackagingBrief:
+def build_brief(plan, *, audience: Audience, version: str, activities=None, target=None) -> PackagingBrief:
     scenes = plan["scenes"]
     body = []
     for scene in scenes:
@@ -216,5 +214,8 @@ def build_brief(plan, *, audience: Audience, version: str, activities=None) -> P
     if not ordered:
         notes.append("未识别出有分镜依据的标签。请先补充主题标签和对应片段。")
     return PackagingBrief(version=version, audience=audience, options=options, tags=ordered,
-                          excluded=excluded, activities=activities or ActivityDiscovery(status="not_requested", directory=CATALOG),
+                          excluded=excluded, declaration_url=target.declaration_url if target else "",
+                          activities=activities or ActivityDiscovery(
+                              status="not_requested", directory=target.catalog_url if target else "",
+                          ),
                           notes=notes)

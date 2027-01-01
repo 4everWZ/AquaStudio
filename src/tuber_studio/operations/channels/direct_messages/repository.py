@@ -5,14 +5,10 @@ import json
 import re
 import time
 
+from tuber_studio.infra.platforms import creator
+
 from ....core.inbound import InboundKind
 from ....core.store import dump
-from ....infra.platforms.bilibili.messages import (
-    dm_history_kind,
-    message_sequence,
-    message_time,
-    parse_dm_history_row,
-)
 from ....persona.memory.daily.models import MemoryChanged
 from ...kernel.delivery_faults import install_faults, latest_fault
 from ...kernel.feedback import continuation_view, generation_view, private_generation_views
@@ -228,14 +224,14 @@ class DirectMessagesRepositoryMixin:
                 "AND source_kind IN ('user','unknown')",
                 (session_kind, own_uid, uid),
             )
-        for row in sorted(rows, key=lambda row: (message_sequence(row.get("msg_seqno")), message_time(row))):
+        for row in sorted(rows, key=lambda row: (creator().message_sequence(row.get("msg_seqno")), creator().message_time(row))):
             sender = str(row.get("sender_uid", ""))
             receiver = str(row.get("receiver_id", ""))
             if (sender, receiver) not in ((uid, own_uid), (own_uid, uid)):
                 continue
-            kind = session_kind or dm_history_kind(row, uid, own_uid)
+            kind = session_kind or creator().dm_history_kind(row, uid, own_uid)
             msg_key = str(row.get("msg_key", ""))
-            ts = message_time(row)
+            ts = creator().message_time(row)
             if not ts and kind in (InboundKind.USER, InboundKind.SELF):
                 kind = InboundKind.UNKNOWN
             if sender == uid and kind != InboundKind.USER:
@@ -253,10 +249,10 @@ class DirectMessagesRepositoryMixin:
                     "AND platform_user_id=? AND message_id=? AND origin='operator'", (own_uid, uid, msg_key),
                 )
                 continue
-            parsed = parse_dm_history_row(row, for_display=True)
+            parsed = creator().parse_dm_history_row(row, for_display=True)
             if parsed is None or kind == InboundKind.GROUP:
                 continue
-            sequence = message_sequence(row.get("msg_seqno"))
+            sequence = creator().message_sequence(row.get("msg_seqno"))
             if not re.fullmatch(r"[1-9][0-9]{0,19}", msg_key):
                 if kind not in (InboundKind.USER, InboundKind.SELF):
                     continue

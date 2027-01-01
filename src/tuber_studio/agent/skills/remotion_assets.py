@@ -695,20 +695,6 @@ def stage_remotion_scaffold(studio_dir: Path, project_dir: Path) -> None:
         (destination / filename).write_text(content, encoding="utf-8")
 
 
-def _parse_biliup_receipt(stdout: str, stderr: str) -> dict[str, Any]:
-    combined = f"{stdout}\n{stderr}"
-    bv, av = re.search(r"\b(BV[0-9A-Za-z]{10})\b", combined), re.search(r"\b(?:aid|av)[=: ]+([1-9][0-9]{0,19})\b", combined, re.IGNORECASE)
-    return {k: v for k, v in (("bvid", bv.group(1) if bv else None), ("aid", av.group(1) if av else None)) if v}
-
-
-def _scrub_secrets(text: str, credentials: dict[str, Any]) -> str:
-    cleaned = str(text or "")
-    for key in ("sessdata", "csrf", "bili_jct", "refresh_token"):
-        if len(val := str(credentials.get(key) or "").strip()) >= 4:
-            cleaned = cleaned.replace(val, "[REDACTED]")
-    return cleaned[:400]
-
-
 def safe_child_path(root: Path, child: str) -> Path:
     resolved_root = root.resolve()
     target = (resolved_root / child).resolve()

@@ -24,7 +24,6 @@ from tuber_studio.app.routes.persona import register_persona_routes
 from tuber_studio.core.channel_plugins import ChannelPluginRegistry, VisualChannelProfile
 from tuber_studio.core.image_plugins import ImageCapabilities
 from tuber_studio.core.plugins import PluginHealth, PluginHub, PluginMeta, PluginRegistry
-from tuber_studio.infra.platforms.bilibili.client import BilibiliAdapter
 from tuber_studio.operations.channels.attachments.images import OperationImages
 from tuber_studio.operations.channels.dynamics import Dynamics
 from tuber_studio.operations.channels.dynamics.comment_card import render_comment_card
@@ -33,6 +32,7 @@ from tuber_studio.persona.assets.visual_director import VisualDirector
 from tuber_studio.persona.characters.embodiment import EmbodimentService, OutfitUpdateRequest
 from tuber_studio.persona.characters.references import DEFAULTS
 from tuber_studio.persona.memory.observations import ObservationItem, ObservationLedger
+from tuber_studio.plugins.bilibili.backend.client import BilibiliAdapter
 
 
 def _png_bytes(size: tuple[int, int] = (512, 512), color: str = "deepskyblue") -> bytes:

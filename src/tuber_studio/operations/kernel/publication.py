@@ -5,6 +5,8 @@ import json
 import math
 import time
 
+from tuber_studio.core.errors import PublishUncertain
+
 from ...core.contact_restrictions import require_contact_allowed
 from ...core.errors import PlatformRejected, UnknownPublication
 from ...core.identity import runtime_identity
@@ -12,7 +14,6 @@ from ...core.models import content_hash
 from ...core.store import dump
 from ...core.text import comment_body_issue, validate_comment_body, validate_operation_text
 from ...infra.inference.providers import public_error
-from ...infra.platforms.bilibili.client import PublishUncertain
 from ...persona.interaction import Interaction
 from . import send_rejections
 from . import sends as _sends

@@ -6,9 +6,9 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+from tuber_studio.infra.platforms import creator
+
 from ....core.observations import is_desktop_observation
-from ....infra.platforms.bilibili.dynamics import validate_text
-from ....infra.platforms.bilibili.urls import comment_href
 from ....persona.memory.account_feedback import current_feedback_scope
 from ....persona.memory.observations import ObservationLedger, SaliencyGate, observation_policy
 from ....persona.memory.recall import resolve_timezone
@@ -46,9 +46,9 @@ def _observation_source_url(evidence: dict[str, Any]) -> str | None:
     comment_id = str(evidence.get("comment_id") or "").strip()
     dynamic_id = str(evidence.get("dynamic_id") or "").strip()
     if dynamic_id:
-        return comment_href(f"dynamic:{dynamic_id}", comment_id or None)
+        return creator().comment_href(f"dynamic:{dynamic_id}", comment_id or None)
     if bvid:
-        return comment_href(bvid, comment_id or None) or f"https://www.bilibili.com/video/{bvid}"
+        return creator().comment_href(bvid, comment_id or None) or f"https://www.bilibili.com/video/{bvid}"
     return None
 
 
@@ -283,7 +283,7 @@ def promote_observation_to_dynamic_draft(
             "post": post,
         }
 
-    content = validate_text(str(item["plain_fact"]))
+    content = creator().validate_text(str(item["plain_fact"]))
     links = [source_id] if source.get("source_url") else []
     decision_data = {
         "action": "post",

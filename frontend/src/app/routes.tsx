@@ -38,7 +38,7 @@ const slots: Record<PageId, ReturnType<typeof workspace>> = {
   videos: operations, issues: operations,
   live, "live-scene": live, "live-interaction": live, "live-music": live, "live-settings": live,
   characters: persona, voices: persona, assets: persona, personalization,
-  settings, accounts: settings, overview: settings,
+  settings, plugins: settings, accounts: settings, overview: settings,
 };
 
 function currentSlot(route: ParsedRoute) {

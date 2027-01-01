@@ -1,7 +1,8 @@
 """One source projection for inbox processing, draft recovery and the workbench."""
 
+from tuber_studio.infra.platforms import creator
+
 from ....core.inbound import InboundKind
-from ....infra.platforms.bilibili.messages import historical_dm_kind
 
 
 def install_sources(store):
@@ -14,7 +15,7 @@ def install_sources(store):
             for row in db.execute(
                 "SELECT id,metadata,platform_user_id,account_id FROM dm_inbox WHERE platform='bilibili'"
             ):
-                kind = historical_dm_kind(row["metadata"], row["platform_user_id"], row["account_id"])
+                kind = creator().historical_dm_kind(row["metadata"], row["platform_user_id"], row["account_id"])
                 if kind != InboundKind.UNKNOWN:
                     db.execute("UPDATE dm_inbox SET source_kind=? WHERE id=?", (kind, row["id"]))
     db.executescript("""

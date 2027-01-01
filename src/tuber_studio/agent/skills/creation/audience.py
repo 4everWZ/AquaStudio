@@ -1,9 +1,11 @@
 """Project verified account-comment observations into scoped creative evidence."""
 
+from tuber_studio.infra.platforms import creator
+from tuber_studio.infra.platforms.records import VIDEO_ID
+
 from ....core.comment_lifecycle import comment_withdrawn
 from ....core.models import content_hash
 from ....core.video_creation import Topic
-from ....infra.platforms.bilibili.urls import VIDEO_ID, public_discussion_url
 from ....persona.memory.account_feedback import workshop_video_title
 
 
@@ -54,7 +56,7 @@ def _work_title(store, scope, bvid):
 def _topic(store, scope, row):
     bvid, comment_id = row["resource"], row["comment_id"]
     text = " ".join((row["text"] or "").split())
-    link = public_discussion_url(bvid=bvid, comment_id=comment_id)
+    link = creator().public_discussion_url(bvid=bvid, comment_id=comment_id)
     if not text or not VIDEO_ID.fullmatch(bvid) or not link or "#reply" not in link:
         return None
     title = _work_title(store, scope, bvid)

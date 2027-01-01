@@ -4,13 +4,15 @@ import asyncio
 import json
 import time
 
+from tuber_studio.core.errors import PublishUncertain
+from tuber_studio.infra.platforms import creator
+from tuber_studio.infra.platforms.records import MessagePreparationCancelled
+
 from ....core.contact_restrictions import require_contact_allowed
 from ....core.errors import PlatformRejected, SendLimitReached, UnknownPublication
 from ....core.identity import owner_uids, runtime_identity
 from ....core.models import content_hash
 from ....core.text import validate_operation_text
-from ....infra.platforms.bilibili.client import PublishUncertain
-from ....infra.platforms.bilibili.messages import BilibiliMessagesAdapter, MessagePreparationCancelled
 from ....persona.interaction import Interaction
 from ...kernel.continuations import GenerationFeedback
 from ...kernel.control import canonical_intent
@@ -673,7 +675,7 @@ class DirectMessages(
             if composite:
                 ref = image_decision(self.runtime, "messages", row, row_ref(row))
                 image = checked_image(self.memes, ref, character, runtime=self.runtime, scope=image_scope("messages", row))
-                if not isinstance(adapter, BilibiliMessagesAdapter):
+                if not isinstance(adapter, creator().messages):
                     raise ValueError("当前平台未提供图文私信接口")
             elif row.get("message_kind") == "image":
                 if not self.memes or not row.get("meme_id"):
@@ -810,7 +812,7 @@ class DirectMessages(
 
                 if image:
                     options = {}
-                    if isinstance(adapter, BilibiliMessagesAdapter):
+                    if isinstance(adapter, creator().messages):
                         options["on_uploaded"] = lambda pic: record_upload(self.store, "messages", identity, ref, pic)
                         if row["account_id"]:
                             options["expected_sender"] = account_id

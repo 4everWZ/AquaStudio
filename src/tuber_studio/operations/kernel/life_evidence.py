@@ -1,7 +1,8 @@
 """Qualify receipt-bound experiences, not ordinary published comments."""
 
+from tuber_studio.infra.platforms.records import COMMENT_ID
+
 from ...core.identity import operation_author_origin
-from ...infra.platforms.bilibili.urls import COMMENT_ID
 from ...persona.interaction_ledger import bound_public_proposal
 
 

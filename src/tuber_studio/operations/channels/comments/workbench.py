@@ -6,8 +6,9 @@ import re
 import time
 from datetime import datetime
 
+from tuber_studio.core.errors import PlatformReadError
+
 from ....infra.inference.providers import public_error
-from ....infra.platforms.bilibili.client import PlatformReadError
 from ...kernel.draft_governance import has_table
 from ...kernel.feedback import continuation_view
 from ...kernel.materials import unavailable_material_count

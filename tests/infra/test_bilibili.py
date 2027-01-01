@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from tests.support.http_isolation import adapter_factory as adapter_factory
-from tuber_studio.infra.platforms.bilibili.client import PublishUncertain
+from tuber_studio.plugins.bilibili.backend.client import PublishUncertain
 
 BV = "BV1d8pU6xEZX"
 AID = 117441451525192
@@ -50,7 +50,7 @@ def wbi_nav(code=0):
 
 
 async def test_wbi_query_signature_matches_fixed_vector_without_mutating_input(adapter_factory, monkeypatch):
-    monkeypatch.setattr("tuber_studio.infra.platforms.bilibili.client.time.time", lambda: 1702204169)
+    monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.client.time.time", lambda: 1702204169)
     requests = []
 
     def handle(request):
@@ -97,7 +97,7 @@ async def test_wbi_denial_never_retries_or_echoes_credentials(adapter_factory, f
 
 
 async def test_wbi_resigns_query_and_preserves_trusted_web_location(adapter_factory, monkeypatch):
-    monkeypatch.setattr("tuber_studio.infra.platforms.bilibili.client.time.time", lambda: 1702204169)
+    monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.client.time.time", lambda: 1702204169)
     adapter = await adapter_factory(lambda request: wbi_nav())
     original = {"wts": 1, "w_rid": "stale", "web_location": 123}
     signed = await adapter.wbi_params(original)
@@ -522,7 +522,7 @@ async def test_comment_ingestion_unescapes_html_entities(adapter_factory):
 
 
 def test_bilibili_web_headers_include_coherent_chrome_desktop_hints():
-    from tuber_studio.infra.platforms.bilibili.client import bilibili_web_headers
+    from tuber_studio.plugins.bilibili.backend.client import bilibili_web_headers
 
     headers = bilibili_web_headers(origin="https://www.bilibili.com")
     assert "Chrome/131" in headers["User-Agent"]

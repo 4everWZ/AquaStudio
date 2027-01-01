@@ -8,22 +8,18 @@ import time
 
 import httpx
 
+from tuber_studio.core.errors import PublishUncertain
+from tuber_studio.infra.platforms import creator
+from tuber_studio.infra.platforms.records import (
+    PublishCancelled,
+    PublishPreparationCancelled,
+    PublishPreparationFailed,
+)
+
 from ....core.errors import PlatformRejected, SendLimitReached, UnknownPublication
 from ....core.expression import grounded_reading
 from ....core.models import content_hash
 from ....core.text import operation_output_diagnostics
-from ....infra.platforms.bilibili.client import PublishUncertain
-from ....infra.platforms.bilibili.dynamics import (
-    PublishCancelled,
-    PublishPreparationCancelled,
-    PublishPreparationFailed,
-    edit_dynamic_caption,
-    publish_image,
-    publish_text,
-    read_dynamic_caption,
-    validate_text,
-)
-from ....infra.platforms.bilibili.images import bfs_image_path, upload_image
 from ....persona.interests import Interests
 from ....persona.memory.daily import DailyMemoryService
 from ...kernel.control import OperationsControl, canonical_intent
@@ -77,7 +73,7 @@ def _publication_point(row):
 
 def _norm_pic(pic: dict) -> tuple:
     src = str(pic.get("img_src") or "")
-    return (bfs_image_path(src) or src, pic.get("img_width"), pic.get("img_height"))
+    return (creator().image_path(src) or src, pic.get("img_width"), pic.get("img_height"))
 
 
 def _same_dynamic_state(actual: dict, expected: dict) -> bool:
@@ -185,7 +181,7 @@ class Dynamics(
             if row["status"] != "approved":
                 raise ValueError("请先审核动态再复制")
             return row | {"copy_text": row["content"]}
-        content = validate_text(text) if text is not None else row["content"]
+        content = creator().validate_text(text) if text is not None else row["content"]
         presentation = row.get("presentation")
         if action == "approve" and content != row["content"] and (presentation or {}).get("image_choice") == "shared":
             raise ValueError("正文已修改，请先保存并查看新稿的配图决定")
@@ -278,12 +274,12 @@ class Dynamics(
 
     @classmethod
     def _edit_caption(cls, row, text, *, link_source_ids=None):
-        text = validate_text(text)
+        text = creator().validate_text(text)
         # Strip earlier multi-floor footers before building a fresh projection.
         if links := cls._selected_links(row, link_source_ids=link_source_ids):
             known = "|".join(re.escape(url) for url in links)
             text = re.sub(rf"(?:\s*(?:原评论(?:链接)?\s*[：:]\s*)?(?:{known}))+\s*\Z", "", text)
-        return validate_text(text)
+        return creator().validate_text(text)
 
     def _outgoing(self, row, character):
         value = {"text": self._outgoing_text(row, row["content"])}
@@ -315,7 +311,7 @@ class Dynamics(
     async def resolve_review_mentions(self, post_id, text, requests):
         row = self._post(post_id)
         participants = [person for source in row["sources"] for person in source.get("participants", [])]
-        mentions, pending = await bind_mentions(self.account.adapter, validate_text(text), requests, participants)
+        mentions, pending = await bind_mentions(self.account.adapter, creator().validate_text(text), requests, participants)
         return {"mentions": mentions, "pending_mentions": pending}
 
     async def _publication_context(self, post_id, automatic, epoch, *, submission=None):
@@ -360,7 +356,7 @@ class Dynamics(
             self._status(post_id, "rejected" if state == "abandoned" else "pending_review")
 
         def revised(value):
-            text = validate_text(value)
+            text = creator().validate_text(value)
             selection = retained_selection(text, row.get("presentation") or {})
             return self._outgoing(row | {"content": text, "mentions": selection["mentions"]}, character)
 
@@ -563,7 +559,7 @@ class Dynamics(
 
             def record_prepared_images(images):
                 prepared_images.extend(
-                    {"path": bfs_image_path(item["url"]), "width": item["width"], "height": item["height"]}
+                    {"path": creator().image_path(item["url"]), "width": item["width"], "height": item["height"]}
                     for item in images
                 )
 
@@ -700,7 +696,7 @@ class Dynamics(
             receipt = None
             try:
                 if image:
-                    receipt = await publish_image(
+                    receipt = await creator().publish_image(
                         adapter,
                         payload["text"],
                         image,
@@ -710,7 +706,7 @@ class Dynamics(
                         **({"mentions": payload["mentions"]} if "mentions" in payload else {}),
                     )
                 else:
-                    receipt = await publish_text(adapter, payload["text"], before_send=before_send,
+                    receipt = await creator().publish_text(adapter, payload["text"], before_send=before_send,
                                                  **({"mentions": payload["mentions"]} if "mentions" in payload else {}))
                 if "mentions" in payload:
                     self.operations.finish(token, "uncertain", receipt=receipt)
@@ -839,7 +835,7 @@ class Dynamics(
                     automatic=False, channel="dynamics", account_id=account, character=character,
                 )
 
-            actual = await read_dynamic_caption(adapter, identifier, account)
+            actual = await creator().read_dynamic_caption(adapter, identifier, account)
             mentions = edit["mentions"] if edit["mentions"] is not None else rebase_mentions(edit["outgoing"], original.get("mentions", []))
             card = None
             target_pictures = edit.get("pictures")
@@ -853,7 +849,7 @@ class Dynamics(
                     guard()
                     card_pics = []
                     for page in range(card.get("page_count", 1)):
-                        uploaded = await upload_image(
+                        uploaded = await creator().upload_image(
                             adapter,
                             {"mime_type": "image/png", "content": render_comment_card(card, page)},
                             authorized=lambda: (guard(), True)[1],
@@ -894,7 +890,7 @@ class Dynamics(
                     )
 
                 try:
-                    await edit_dynamic_caption(adapter, identifier, edit["outgoing"], target_pictures,
+                    await creator().edit_dynamic_caption(adapter, identifier, edit["outgoing"], target_pictures,
                                                before_send=reserve, **({"mentions": mentions} if mentions else {}))
                 except PlatformRejected as error:
                     self.store.execute(
@@ -915,7 +911,7 @@ class Dynamics(
                         (request_id,),
                     )
                 try:
-                    actual = await read_dynamic_caption(adapter, identifier, account)
+                    actual = await creator().read_dynamic_caption(adapter, identifier, account)
                 except (ValueError, httpx.HTTPError):
                     return self.dynamic_edit(request_id, account, character["id"])
             if _same_dynamic_state(actual, expected):

@@ -4,8 +4,8 @@ import time
 import pytest
 
 from tests.support.operations_helpers import browsing as browsing
-from tuber_studio.infra.platforms.bilibili.browsing import PlatformReadError
 from tuber_studio.operations.kernel.quotas import DailyReplyLimitReached
+from tuber_studio.plugins.bilibili.backend.browsing import PlatformReadError
 
 
 @pytest.mark.parametrize(

@@ -286,11 +286,17 @@ class PluginRegistry(Generic[T]):
             return bool(overrides[plugin_id])
         return bool(meta.default_enabled)
 
-    def set_enabled(self, plugin_id: str, enabled: bool) -> bool:
+    def set_enabled(self, plugin_id: str, enabled: bool, *, config: dict[str, Any] | None = None) -> bool:
         if plugin_id not in self._plugins:
             raise ValueError(f"未知插件: {plugin_id}")
         state = self._load_state()
         flag = bool(enabled)
+        if config is not None:
+            if not isinstance(config, dict):
+                raise ValueError("Plugin config must be a dict")
+            if flag and config != state["plugin_configs"].get(plugin_id, {}):
+                self._invalidate_grants(plugin_id, state)
+            state["plugin_configs"][plugin_id] = deepcopy(config)
         if not flag:
             self._invalidate_grants(plugin_id, state)
         state["enabled_overrides"][plugin_id] = flag

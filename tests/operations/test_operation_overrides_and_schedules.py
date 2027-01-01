@@ -15,7 +15,6 @@ from tuber_studio.agent.control import ControlAuditStore, ControlPlaneEngine, Co
 from tuber_studio.app.runtime import Runtime
 from tuber_studio.core.control_plane import ControlBatch, ControlOp
 from tuber_studio.core.store import Store
-from tuber_studio.infra.platforms.bilibili.account import BilibiliAccount
 from tuber_studio.operations.channels.attachments import image_permissions
 from tuber_studio.operations.channels.comments import Comments
 from tuber_studio.operations.channels.direct_messages import DirectMessages
@@ -39,6 +38,7 @@ from tuber_studio.operations.facade import (
 from tuber_studio.operations.kernel import schedules as schedule_kernel
 from tuber_studio.operations.kernel.overrides import read_active_operation_overrides
 from tuber_studio.operations.service import BrowsingService
+from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
 
 
 async def _prepare_ready(svc):

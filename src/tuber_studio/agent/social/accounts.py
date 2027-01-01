@@ -254,6 +254,7 @@ class Accounts:
         async with self.login_locks[key]:
             profile = self.profile(key)
             before = self.account(key)
+            generation = self.registry.generation(key)
             scope = self.scope_key()
             if before and (before["state"] == "connected" or before["scope_key"] != scope):
                 raise ValueError("请先退出原渠道身份")
@@ -268,7 +269,8 @@ class Accounts:
             except SessionExpired:
                 self.revoke(key)
                 raise ValueError("授权已过期，请重新登录") from None
-            if self.scope_key() != scope or self.account(key) != before or not self.registry.is_enabled(key):
+            if (self.scope_key() != scope or self.account(key) != before or not self.registry.is_enabled(key)
+                    or self.registry.generation(key) != generation):
                 raise ValueError("授权期间身份或渠道已变化")
             if login.state == "connected" and (not login.account_id or not login.session):
                 raise ValueError("未能核实渠道账号")

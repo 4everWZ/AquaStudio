@@ -11,6 +11,8 @@ from contextlib import nullcontext
 
 import httpx
 
+from tuber_studio.core.errors import PlatformReadError
+
 from ....core.errors import ContextWindowExceeded
 from ....core.identity import (
     operating_account_facts,
@@ -23,7 +25,6 @@ from ....core.store import dump
 from ....core.turns import model_request_guard, operation_ticket
 from ....infra.inference.api_providers import APIProvider
 from ....infra.inference.responses_provider import ResponsesClient
-from ....infra.platforms.bilibili.client import PlatformReadError
 from ....infra.web_client.fetch import WebFetchRequest, fetch_excerpt, source_url
 from ....infra.web_client.search import search_broadcast_programmes, search_public_web
 from ....operations.facade import (

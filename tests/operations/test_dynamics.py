@@ -7,13 +7,13 @@ from uuid import uuid4
 
 import pytest
 
-from tuber_studio.infra.platforms.bilibili.client import PublishUncertain
 from tuber_studio.infra.web_client import fetch as web_fetch
 from tuber_studio.operations.channels.dynamics import MAX_SAFE_INTEGER, Dynamics
 from tuber_studio.operations.channels.dynamics import attachments as attachments_module
 from tuber_studio.operations.channels.dynamics import evaluator as evaluator_module
 from tuber_studio.operations.channels.dynamics import publisher as module
 from tuber_studio.persona.memory.core_memory import GroundedMemory
+from tuber_studio.plugins.bilibili.backend.client import PublishUncertain
 
 
 class Model:

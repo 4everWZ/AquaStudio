@@ -23,7 +23,6 @@ from .kernel import (
 from .queue import MAX_QUEUE_ROWS, PENDING_BLOB_RE
 from .revisions import summarize_source_revisions
 from .sources import register_builtin_meme_source_plugins
-from .sources.bilibili_comments import passes_comment_coarse_filter
 from .vlm_screener import (
     CV_RE,
     GITHUB_TREE_RE,
@@ -179,7 +178,6 @@ __all__ = [
     "SYNC_TICK_SECONDS",
     "VISION_PASS_CONFIDENCE",
     "parse_public_https_url",
-    "passes_comment_coarse_filter",
     "register_builtin_meme_source_plugins",
     "retag_existing_gallery",
     "summarize_source_revisions",

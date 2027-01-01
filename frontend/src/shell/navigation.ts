@@ -18,6 +18,7 @@ export type PageId =
   | "assets"
   | "settings"
   | "personalization"
+  | "plugins"
   | "accounts"
   | "overview"
   | "issues";
@@ -62,7 +63,7 @@ export const WORKSPACE_SECTIONS: Record<WorkspaceSection, readonly PageId[]> = {
   ],
   live: ["live", "live-interaction", "live-scene", "live-music", "live-settings"],
   characters: ["characters", "voices", "assets"],
-  settings: ["settings", "personalization", "accounts", "overview", "issues"],
+  settings: ["settings", "personalization", "plugins", "accounts", "overview", "issues"],
 };
 
 export const PAGE_TITLES: Record<PageId, string> = {
@@ -86,6 +87,7 @@ export const PAGE_TITLES: Record<PageId, string> = {
   assets: "素材与表情包",
   settings: "设置",
   personalization: "个性化",
+  plugins: "插件管理",
   accounts: "账号与权限",
   overview: "存储与维护",
 };
@@ -136,6 +138,7 @@ export const SUB_NAV_TABS: Record<WorkspaceSection, readonly SubNavTab[]> = {
   settings: [
     { tab: "settings", page: "settings", href: "#settings", label: "基础设置" },
     { tab: "personalization", page: "personalization", href: "#personalization", label: "个性化" },
+    { tab: "plugins", page: "plugins", href: "#plugins", label: "插件管理" },
     { tab: "accounts", page: "accounts", href: "#accounts", label: "账号与登录" },
     { tab: "overview", page: "overview", href: "#overview", label: "存储与维护" },
     { tab: "issues", page: "issues", href: "#issues", label: "告警与错误" },

@@ -10,9 +10,9 @@ import httpx
 import pytest
 import pytest_asyncio
 
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter, PlatformReadError
 from tuber_studio.operations.kernel.evidence import BrowsingEvidence, EvidenceUnavailable
 from tuber_studio.operations.kernel.models import BrowsingPolicy, DisabledVideoEvidence
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter, PlatformReadError
 
 BV = "BV1d8pU6xEZX"
 PNG = base64.b64decode(
@@ -822,11 +822,11 @@ async def test_adapter_swap_in_current_account_keeps_visual_client_open(settings
     from tuber_studio.app.runtime import Runtime
     from tuber_studio.core.store import Store
     from tuber_studio.infra.inference.video_vision import ApiVideoEvidenceProvider
-    from tuber_studio.infra.platforms.bilibili.account import BilibiliAccount
     from tuber_studio.operations.channels.comments import Comments
     from tuber_studio.operations.channels.direct_messages import DirectMessages
     from tuber_studio.operations.channels.dynamics import Dynamics
     from tuber_studio.operations.service import BrowsingService
+    from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
 
     seeds = json.loads((settings.root / "config/characters.json").read_text(encoding="utf-8"))
     store = Store(tmp_path / "studio.sqlite3", seeds)

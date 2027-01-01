@@ -13,9 +13,9 @@ from tuber_studio.core.channel_plugins import (
     ChannelReader,
     ChannelWriter,
 )
-from tuber_studio.infra.platforms.bilibili.browser_comments import BilibiliBrowserCommentPublisher
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
-from tuber_studio.infra.platforms.bilibili.channel_plugin import register_builtin_channel_plugins
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
+from tuber_studio.plugins.bilibili.backend.channel_plugin import register_builtin_channel_plugins
+from tuber_studio.plugins.bilibili.backend.comments.browser_comments import BilibiliBrowserCommentPublisher
 
 TEXT = "🌊 @珊瑚 一起看这条。"
 MENTION = {"uid": "75", "name": "珊瑚", "start": 2, "end": 5}

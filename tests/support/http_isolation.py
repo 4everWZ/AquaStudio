@@ -3,8 +3,8 @@
 import httpx
 import pytest_asyncio
 
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
-from tuber_studio.infra.platforms.bilibili.client import BilibiliAdapter
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
+from tuber_studio.plugins.bilibili.backend.client import BilibiliAdapter
 
 
 def validate_schema_complexity(schema):

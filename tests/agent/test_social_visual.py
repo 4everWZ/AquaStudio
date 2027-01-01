@@ -192,8 +192,8 @@ async def test_static_webp_uses_same_gallery_identity_on_png_only_transport(read
 async def test_failed_static_representation_reranks_and_cannot_send(ready, monkeypatch):
     import hashlib
 
-    from tuber_studio.infra.platforms.qq import QQChannel
     from tuber_studio.persona.assets.meme_representation import delivery_mime, prepare_representation
+    from tuber_studio.plugins.qq.backend import QQChannel
 
     _, s, wire, _ = ready
     catalog = s.runtime.pets.catalog

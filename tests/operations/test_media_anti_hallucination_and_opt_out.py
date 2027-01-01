@@ -5,8 +5,6 @@ from __future__ import annotations
 import time
 from types import SimpleNamespace
 
-from tuber_studio.infra.platforms.bilibili.account import BilibiliAccount
-from tuber_studio.infra.platforms.bilibili.messages import parse_dm_history_row
 from tuber_studio.operations.channels.comments import Comments
 from tuber_studio.operations.channels.comments.materials import (
     has_unavailable_comment_materials,
@@ -25,6 +23,8 @@ from tuber_studio.persona.context.tree import (
     render_openai_messages,
 )
 from tuber_studio.persona.memory.relationships import detect_memory_opt_out_command
+from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
+from tuber_studio.plugins.bilibili.backend.messaging.messages import parse_dm_history_row
 
 
 class _FakeDMAdapter:

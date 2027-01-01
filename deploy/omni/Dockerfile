@@ -6,6 +6,7 @@ RUN corepack enable && corepack prepare pnpm@10.28.1 --activate
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY frontend ./
+COPY src/tuber_studio/plugins /build/src/tuber_studio/plugins
 COPY remotion-studio/src /build/remotion-studio/src
 RUN pnpm build
 

@@ -13,13 +13,13 @@ from tests.support.operations_helpers import (
     model_packet,
 )
 from tests.support.operations_helpers import browsing as browsing
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter, PlatformReadError
-from tuber_studio.infra.platforms.bilibili.comment_materials import (
+from tuber_studio.operations.channels.comments.materials import prepare_comment_materials
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter, PlatformReadError
+from tuber_studio.plugins.bilibili.backend.comments.comment_materials import (
     article_excerpt,
     comment_attachments,
     sample_comment_image,
 )
-from tuber_studio.operations.channels.comments.materials import prepare_comment_materials
 
 
 def test_platform_comment_normalizes_only_verified_media_and_reads_actual_gif_samples():

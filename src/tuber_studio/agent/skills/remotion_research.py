@@ -285,7 +285,7 @@ def _format_watched_digest(candidates: Sequence[dict[str, Any]]) -> list[dict[st
         digest.append({
             "bvid": bvid,
             "title": title,
-            "url": str(item.get("url") or f"https://www.bilibili.com/video/{bvid}"),
+            "url": str(item.get("url") or ""),
             "author": author,
             "summary": summary,
             "tags": tags,

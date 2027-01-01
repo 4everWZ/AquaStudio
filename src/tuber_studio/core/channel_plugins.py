@@ -244,6 +244,7 @@ class ChannelPluginRegistry(PluginRegistry[ChannelPlugin | PlatformSwitch]):
     def __init__(self, *, store: Any = None) -> None:
         super().__init__("channel", store=store, track_grants=True)
         self.on_disabled: Callable | None = None
+        self.pending_operations: Callable | None = None
 
     def bind_social(self, directory):
         self._social_directory = directory
@@ -516,6 +517,8 @@ class ChannelPluginRegistry(PluginRegistry[ChannelPlugin | PlatformSwitch]):
             if profile is not None and profile.channel_id == channel_id:
                 return profile
 
+        if self._hub is not None:
+            raise ValueError(f"Unknown visual channel profile: {channel_id!r}")
         builtin = BUILTIN_VISUAL_CHANNEL_PROFILES.get(channel_id)
         if builtin is not None:
             return builtin.model_copy(deep=True)

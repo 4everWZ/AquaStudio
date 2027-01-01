@@ -6,6 +6,9 @@ import math
 import re
 import time
 
+from tuber_studio.core.errors import PublishUncertain
+from tuber_studio.infra.platforms import creator
+
 from ....core.contact_restrictions import (
     ContactStopped,
     explicit_peer_rejection,
@@ -24,8 +27,6 @@ from ....core.models import content_hash
 from ....core.store import dump
 from ....core.text import validate_comment_body, validate_operation_text
 from ....infra.inference.providers import public_error
-from ....infra.platforms.bilibili.account import record_comment_capability_restriction
-from ....infra.platforms.bilibili.client import BilibiliAdapter, PublishUncertain
 from ....persona.interaction import Interaction
 from ...kernel.comment_review import REVIEW_REASON, comment_review, review_output
 from ...kernel.control import OperationsControl, canonical_intent
@@ -726,7 +727,7 @@ class Comments(CommentsRepositoryMixin, CommentsScannerMixin, CommentsDrafterMix
                 options = (
                     {"thread_id": row["thread_id"]} if row["thread_id"] != row["platform_comment_id"] else {}
                 )
-                if isinstance(adapter, BilibiliAdapter):
+                if isinstance(adapter, creator().comment_adapter):
                     options["before_send"] = before_send
                 else:
                     before_send()
@@ -790,7 +791,7 @@ class Comments(CommentsRepositoryMixin, CommentsScannerMixin, CommentsDrafterMix
                         record_contact_stop(self.store, "bilibili", account_id, row["platform_user_id"], "comments", peer_stop)
                         next_status = "rejected_by_platform"
                     elif is_media_permission_rejection(error.code):
-                        record_comment_capability_restriction(
+                        creator().record_comment_capability_restriction(
                             self.store,
                             row["account_id"],
                             gif_allowed=False if error.code == 49044 else None,

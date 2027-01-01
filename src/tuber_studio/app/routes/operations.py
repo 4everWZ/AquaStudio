@@ -723,6 +723,8 @@ def register_operations_routes(
         tags=["account"],
     )
     async def account_stats_route(refresh: bool = False):
+        if runtime.account_stats is None or not runtime.operations.channel_enabled("browsing"):
+            raise HTTPException(409, "创作平台插件未启用")
         return await runtime.account_stats.query(force_refresh=refresh)
 
     @app.get(

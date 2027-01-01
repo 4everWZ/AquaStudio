@@ -15,7 +15,7 @@ from tests.support.builders import public_memory
 from tests.support.fake_providers import responses_wire_actions, responses_wire_call
 from tests.support.operations_helpers import browsing as browsing
 from tests.support.operations_helpers import service as service
-from tuber_studio.agent.observations.bilibili_sightings import BilibiliSightingsPlugin
+from tuber_studio.agent.observations.registry import creator_sightings
 from tuber_studio.core.errors import SendLimitReached
 from tuber_studio.core.observations import ObservationContext
 from tuber_studio.core.store import dump
@@ -442,7 +442,7 @@ async def test_editorial_gate_collect_merge_and_direct_shelve_parity(browsing, m
     excerpt = "鼠标停在桌面文件夹上三十秒没有任何操作"
     _seed_video(dynamics.store, char["id"], BV1, "无声桌面录屏", [{"start": 10, "text": excerpt}])
     ledger = ObservationLedger(dynamics.store)
-    obs = await BilibiliSightingsPlugin(ledger=ledger, store=dynamics.store).collect(
+    obs = await creator_sightings(ledger=ledger, store=dynamics.store).collect(
         ObservationContext(character_id=char["id"], account_id=ACCOUNT, now_ts=time.time())
     )
     ledger.record_many(obs)

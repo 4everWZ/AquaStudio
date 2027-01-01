@@ -12,11 +12,11 @@ from PIL import Image
 
 from tuber_studio.core.channel_plugins import BUILTIN_VISUAL_CHANNEL_PROFILES
 from tuber_studio.core.social import Outbound, SocialImage
-from tuber_studio.infra.platforms.qq import QQChannel, QQOneBotChannel
-from tuber_studio.infra.platforms.telegram import TelegramChannel
 from tuber_studio.persona.assets.meme_attribution import delivery_credit
 from tuber_studio.persona.assets.meme_representation import delivery_mime, prepare_representation
 from tuber_studio.persona.assets.visual_director import filter_gallery_candidates
+from tuber_studio.plugins.qq.backend import QQChannel, QQOneBotChannel
+from tuber_studio.plugins.telegram.backend import TelegramChannel
 
 ROOT = Path(__file__).parents[2]
 WEBP = ROOT / "assets/whale/memes/archive-laptop-rage.webp"

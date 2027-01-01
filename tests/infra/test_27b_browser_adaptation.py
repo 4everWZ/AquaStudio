@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from tuber_studio.infra.inference.responses_provider import EmptyResponseTurn, _turn
-from tuber_studio.infra.platforms.bilibili.browser_comments import BilibiliBrowserCommentPublisher
+from tuber_studio.plugins.bilibili.backend.comments.browser_comments import BilibiliBrowserCommentPublisher
 
 
 def test_responses_turn_strips_leading_newlines_and_keeps_empty_guard():

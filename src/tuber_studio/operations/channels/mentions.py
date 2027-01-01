@@ -5,7 +5,8 @@ import re
 
 import httpx
 
-from ...infra.platforms.bilibili.mentions import UID
+from tuber_studio.infra.platforms.records import UID
+
 from ..kernel.models import MENTION_REQUESTS
 
 __all__ = [

@@ -4,9 +4,10 @@ import asyncio
 from contextlib import suppress
 from contextvars import ContextVar
 
+from tuber_studio.core.errors import PlatformAccountExpired
+
 from ...core.activity import ActivityYield
 from ...core.turns import operation_checkpoint
-from ...infra.platforms.bilibili.client import BilibiliAccountExpired
 from . import comment_events as inbox_comment_events
 from .activity_feed import ActivityFeedCollector
 from .dm_bridge import DMBridge
@@ -93,7 +94,7 @@ class InboxRunner:
                             raise
                     finally:
                         operation_checkpoint.reset(checkpoint)
-        except BilibiliAccountExpired:
+        except PlatformAccountExpired:
             await browsing.handle_auth_loss()
             return float(delay)
         except Exception:
@@ -107,7 +108,7 @@ class InboxRunner:
                 result = await sync()
                 if result and result.get("polled"):
                     browsing.interactions_changed.set()
-            except BilibiliAccountExpired:
+            except PlatformAccountExpired:
                 await browsing.handle_auth_loss()
                 return float(delay)
             except Exception:

@@ -1,7 +1,8 @@
 """Attachment capability and audience for operations destinations."""
 
+from tuber_studio.infra.platforms import creator
+
 from ....core.channel_plugins import VIDEO_COMMENT_CHANNEL
-from ....infra.platforms.bilibili.account import account_comment_capabilities
 from ....persona.assets.meme_attribution import attribution_allowed
 from ....persona.assets.meme_selection import usage_scope
 from ....persona.assets.visual_director import canonical_visual_channel_id
@@ -61,7 +62,7 @@ def comment_attachment_allowed(store, account_id, image_or_asset, *, runtime=Non
         return True, None
     if not attribution_allowed(None, image_or_asset.get("asset") or image_or_asset):
         return False, "当前评论媒体未验证接收者可见署名，请使用其他图片或文字"
-    caps = account_comment_capabilities(store, account_id)
+    caps = creator().account_comment_capabilities(store, account_id)
     if not caps["comment_allowed"]:
         return False, caps["reason"] or "当前 B 站账号等级不足，暂无法发送评论"
     if not caps["comment_image_allowed"]:

@@ -8,6 +8,7 @@ from typing import Any
 
 from ..agent.chat.pictures import WorkbenchPictures
 from ..agent.control.owner_command import OwnerSettingCommand
+from ..agent.control.plugin_command import PluginCommand
 from ..agent.control.resources import ResourceService
 from ..agent.control.service import ControlService
 from ..agent.control.t2_command import HighRiskSwitchCommand
@@ -41,7 +42,7 @@ from ..agent.tasks.task_archive import TaskArchive
 from ..core.activity import ActivityPlugin
 from ..core.articles import ArticlePublisher
 from ..core.backup_rotation import BackupStore
-from ..core.channel_plugins import ChannelPluginRegistry, PlatformSwitch
+from ..core.channel_plugins import BUILTIN_VISUAL_CHANNEL_PROFILES, ChannelPluginRegistry, PlatformSwitch
 from ..core.history_storage import HistoryStoragePlugin
 from ..core.plugins import PluginDomain, PluginHub, PluginRegistry
 from ..core.replay import HighlightSelector, ReplayMediaPlugin
@@ -50,12 +51,8 @@ from ..infra.backup_store import LocalBackupStore
 from ..infra.inference.http_api import prepare_cold_service
 from ..infra.media.creative_space import CreativeSpace
 from ..infra.media.image_backends import register_builtin_image_backends
-from ..infra.platforms.bilibili.article_publication import OfficialArticles
-from ..infra.platforms.bilibili.channel_plugin import register_builtin_channel_plugins
-from ..infra.platforms.bilibili.video_feedback import PublicVideoFeedback
-from ..infra.platforms.qq import register_builtin_qq_channels
-from ..infra.platforms.telegram import register_builtin_telegram_channels
-from ..infra.platforms.weixin import register_builtin_weixin_channels
+from ..infra.platforms import ChannelHost, packages, register_extensions
+from ..infra.platforms.visual import BuiltinChannelPlugin
 from ..live.plugins.registry import LivePluginRegistryAdapter
 from ..live.replay.activity import HighlightActivity
 from ..live.replay.extensions import LocalMedia
@@ -133,7 +130,7 @@ def _runtime_snapshot(runtime: Any) -> dict[str, Any]:
             capability_keys.add("service:video_editable_motion")
     adapters: list[str] = ["studio"]
     if getattr(runtime, "browsing", None) is not None or getattr(runtime, "account", None) is not None:
-        adapters.append("bilibili")
+        adapters.extend(p.platform for p in packages() if p.creator)
     if getattr(runtime, "live", None) is not None:
         adapters.append("live")
     return {
@@ -189,27 +186,24 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
     hub.register_registry("history_storage", history_registry(store))
     hub.register_registry("backup_store", backup_registry(os.environ.get("TUBER_BACKUP_ROOT"), store))
     channel_registry = ChannelPluginRegistry(store=store)
-    for platform, name in (("bilibili", "哔哩哔哩"), ("qq", "QQ"), ("telegram", "Telegram"), ("weixin", "微信")):
-        channel_registry.register(PlatformSwitch(platform, name))
-    register_builtin_channel_plugins(
-        channel_registry, parent="channel.platform_bilibili",
-        adapter_provider=lambda: getattr(getattr(runtime, "browsing", None), "adapter", None),
-        notice_provider=lambda account: runtime.browsing.inbox_runner.activity_feed.campaign_notices(account),
-        read_provider=lambda: getattr(getattr(runtime, "browsing", None), "_read", None),
+    host = ChannelHost(
+        adapter=lambda: getattr(getattr(runtime, "browsing", None), "adapter", None),
+        notices=lambda account: runtime.browsing.inbox_runner.activity_feed.campaign_notices(account),
+        read=lambda: getattr(getattr(runtime, "browsing", None), "_read", None),
+        article_client=lambda: getattr(getattr(runtime, "account", None), "article_client", None),
+        store=store,
     )
-    register_builtin_qq_channels(channel_registry, parent="channel.platform_qq")
-    register_builtin_telegram_channels(channel_registry, parent="channel.platform_telegram")
-    register_builtin_weixin_channels(channel_registry, parent="channel.platform_weixin")
+    provider = next((p for p in packages() if p.creator), None)
+    for profile in BUILTIN_VISUAL_CHANNEL_PROFILES.values():
+        if profile.platform in {"studio", "video"}:
+            channel_registry.register(BuiltinChannelPlugin(profile))
+    for package in packages():
+        channel_registry.register(PlatformSwitch(package.platform, package.label))
+        package.channels(channel_registry, host, package.parent)
     hub.register_registry("channel", channel_registry)
     operations = getattr(runtime, "operations", None)
     if callable(getattr(operations, "bind_channel_plugins", None)):
-        channels = {
-            **dict.fromkeys(("comments", "comment_likes", "comment_dislikes"), "bilibili_comment"),
-            **dict.fromkeys(("dynamics", "dynamic_likes"), "bilibili_dynamic"),
-            **dict.fromkeys(("browsing", "video_publish", "video_likes", "video_dislikes",
-                             "video_favorites", "video_coins"), "platform_bilibili"),
-            "messages": "bilibili_dm",
-        }
+        channels = {k: v for p in packages() for k, v in (p.operation_channels or {}).items()}
         operations.bind_channel_plugins(channel_registry, channels)
 
         def withdraw_pending(db, disabled):
@@ -217,11 +211,21 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
             if sends:
                 sends.withdraw_channels(db, {channel for channel, key in channels.items() if key in disabled})
 
+        def pending_operations():
+            sends = getattr(getattr(runtime, "browsing", None), "sends", None)
+            if not callable(getattr(sends, "pending_channels", None)):
+                return {}
+            result = {}
+            for logical, channel, identity in sends.pending_channels(store.db, channels):
+                result.setdefault(channels[logical], []).append(f"{channel}/{identity}")
+            return {key: sorted(values) for key, values in result.items()}
+
+        channel_registry.pending_operations = pending_operations
         channel_registry.on_disabled = withdraw_pending
 
     activities: PluginRegistry[ActivityPlugin] = PluginRegistry("activity", store=store)
-    for activity in (DiscoveryActivityPlugin, InteractionActivityPlugin):
-        activities.register(activity(runtime), parent="channel.platform_bilibili")
+    for activity in ((DiscoveryActivityPlugin, InteractionActivityPlugin) if provider else ()):
+        activities.register(activity(runtime), parent=provider.parent)
     activities.register(LiveActivityPlugin(runtime))
     if getattr(store, "db", None) is not None:
         activities.register(VideoActivityPlugin(runtime))
@@ -241,11 +245,13 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
             topics.register(source(runtime))
     hub.register_registry("video_topic", topics)
     publishers: PluginRegistry[ArticlePublisher] = PluginRegistry("article_publisher", store=store)
-    publishers.register(OfficialArticles(lambda: getattr(getattr(runtime, "account", None), "article_client", None)),
-                        parent="channel.platform_bilibili")
-    hub.register_registry("article_publisher", publishers)
     feedback: PluginRegistry[VideoFeedbackPlugin] = PluginRegistry("video_feedback", store=store)
-    feedback.register(PublicVideoFeedback(store), parent="channel.platform_bilibili")
+    for package in packages():
+        if package.articles:
+            publishers.register(package.articles(host), parent=package.parent)
+        if package.feedback:
+            feedback.register(package.feedback(host), parent=package.parent)
+    hub.register_registry("article_publisher", publishers)
     hub.register_registry("video_feedback", feedback)
     comparisons: PluginRegistry[VideoExperimentPlugin] = PluginRegistry("video_experiment", store=store)
     for experiment in (Timing(), OpeningTrim()):
@@ -266,6 +272,7 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
     observation_registry = ObservationPluginRegistry(store=store)
     register_builtin_observation_plugins(
         observation_registry,
+        sightings_parent=provider.parent if provider else None,
         ledger=ledger,
         store=store,
         browsing_provider=lambda: getattr(runtime, "browsing", None),
@@ -285,6 +292,7 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
     meme_source_registry: PluginRegistry[Any] = PluginRegistry("meme_source", store=store)
     register_builtin_meme_source_plugins(
         meme_source_registry,
+        bind_parents=True,
         browsing_provider=lambda: getattr(runtime, "browsing", None),
     )
     hub.register_registry("meme_source", meme_source_registry)
@@ -303,6 +311,7 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
         ))
     hub.get_registry("skill").register(VideoCommentCommand(runtime))
     hub.get_registry("skill").register(OwnerSettingCommand(runtime))
+    hub.get_registry("skill").register(PluginCommand(runtime))
     hub.get_registry("skill").register(WorkbenchPictures(runtime))
     hub.get_registry("skill").register(HighRiskSwitchCommand(runtime))
     if getattr(runtime, "teahouse", None) is not None:
@@ -330,4 +339,5 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
             ),
         )
 
+    register_extensions(hub)
     return hub

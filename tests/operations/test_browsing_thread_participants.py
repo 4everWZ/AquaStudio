@@ -10,10 +10,10 @@ import pytest
 from tests.support.http_isolation import browsing_adapter_factory
 from tests.support.operations_helpers import browsing as browsing
 from tuber_studio.core.models import content_hash
-from tuber_studio.infra.platforms.bilibili.client import BilibiliAdapter
 from tuber_studio.operations.discovery.decisions import BrowsingDecisions
 from tuber_studio.operations.inbox.comment_events import event_unlocked
 from tuber_studio.operations.kernel.models import ResponseDecision
+from tuber_studio.plugins.bilibili.backend.client import BilibiliAdapter
 
 adapter_factory = browsing_adapter_factory
 

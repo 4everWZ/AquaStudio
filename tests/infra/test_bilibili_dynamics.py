@@ -3,8 +3,8 @@ import json
 import httpx
 import pytest
 
-from tuber_studio.infra.platforms.bilibili.client import BilibiliAdapter, PublishUncertain
-from tuber_studio.infra.platforms.bilibili.dynamics import (
+from tuber_studio.plugins.bilibili.backend.client import BilibiliAdapter, PublishUncertain
+from tuber_studio.plugins.bilibili.backend.dynamics.dynamics import (
     PublishCancelled,
     edit_dynamic_caption,
     publish_image,

@@ -15,13 +15,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tuber_studio.app import create_app
-from tuber_studio.infra.platforms.bilibili.account import (
+from tuber_studio.plugins.bilibili.backend.account import (
     PROFILE_CACHE_KEY,
     avatar_url,
     cached_account_actor,
     signature,
 )
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6LQAAAABJRU5ErkJggg=="
@@ -193,7 +193,7 @@ def test_profile_permission_error_preserves_platform_verified_login(account_clie
 
 
 def test_qr_login_persists_renewal_and_recovers_confirmation_after_restart(settings, network, monkeypatch):
-    from tuber_studio.infra.platforms.bilibili import account as bilibili_account
+    from tuber_studio.plugins.bilibili.backend import account as bilibili_account
 
     first = SECRET | {"uid": "123", "refresh_token": "fixture-original-refresh"}
     renewed = {"sessdata": "fixture-next-session", "csrf": "fixture-next-csrf",

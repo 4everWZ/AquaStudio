@@ -6,8 +6,10 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from tuber_studio.infra.platforms import creator
+from tuber_studio.infra.platforms.records import COMMENT_ID, VIDEO_ID
+
 from ...core.comment_lifecycle import comment_withdrawn
-from ...infra.platforms.bilibili.urls import COMMENT_ID, VIDEO_ID, comment_href
 from ...persona.memory.daily.models import contains_memory_credential
 from .life_evidence import correction_event
 from .quotas import publication_time
@@ -67,7 +69,7 @@ def _video_metadata(store, scope, resource):
 
 def _watch_item(row):
     bvid = row["bvid"]
-    if not (url := comment_href(bvid)):
+    if not (url := creator().comment_href(bvid)):
         return None
     metadata = _object(row["metadata"])
     if metadata.get("bvid", bvid) != bvid or not (title := _text(metadata.get("title"), 80)):
@@ -164,7 +166,7 @@ def _action_item(store, scope, row, target, receipt, kind, state, occurred_at):
     dynamic = target.get("dynamic_id") or (target.get("oid") if target.get("type") == 17 else None)
     resource = str(target.get("bvid") or receipt.get("video_id") or (f"dynamic:{dynamic}" if dynamic else ""))
     parent = str(target.get("parent") or "")
-    target_url = comment_href(resource, parent)
+    target_url = creator().comment_href(resource, parent)
     if not target_url:
         return None
     public_rpid = str(receipt.get("rpid") or "") if state == "public_visible" else ""
@@ -172,7 +174,7 @@ def _action_item(store, scope, row, target, receipt, kind, state, occurred_at):
     if any(COMMENT_ID.fullmatch(native_id) and comment_withdrawn(store, scope["account"], resource, root, native_id)
            for native_id in (parent, public_rpid)):
         return None  # The event counts remain historical; never select a withdrawn source for new editorial work.
-    url = comment_href(resource, public_rpid or parent)
+    url = creator().comment_href(resource, public_rpid or parent)
     metadata = _video_metadata(store, scope, resource)
     prefix = {"pending_review": "待审评论", "public_visible": "公开评论", "confirmed": "点赞"}[state]
     title = _text(metadata.get("title") or target.get("title"), 80) or ("动态" if dynamic else "视频") + prefix
@@ -197,7 +199,7 @@ def _dynamic_item(store, scope, row, receipt):
         return None
     if published:
         result = {"source_id": f"dynamic:{receipt['dynamic_id']}", "kind": "public_dynamic", "status": "confirmed",
-                  "title": "有发布回执的动态", "url": comment_href(f"dynamic:{receipt['dynamic_id']}"), "occurred_at": row["at"]}
+                  "title": "有发布回执的动态", "url": creator().comment_href(f"dynamic:{receipt['dynamic_id']}"), "occurred_at": row["at"]}
     else:
         result = {"kind": "pending_dynamic", "status": "pending_review", "occurred_at": row["at"]}
     # Only public origins explicitly bound to the post can describe its topic.
@@ -207,13 +209,13 @@ def _dynamic_item(store, scope, row, receipt):
         if item.get("type") == "watched_video":
             video = item.get("video") or {}
             resource = str(video.get("bvid") or "")
-            if (url := comment_href(resource)) and VIDEO_ID.fullmatch(resource) and (title := _text(video.get("title"), 80)):
+            if (url := creator().comment_href(resource)) and VIDEO_ID.fullmatch(resource) and (title := _text(video.get("title"), 80)):
                 evidence = {"title": title, "bvid": resource, "creator": _text(video.get("owner"), 48), "target_url": url}
                 return {"source_id": f"pending_dynamic:{resource}", "url": url} | result | evidence
         if item.get("type") == "public_comment":
             reference = item.get("reference") or {}
             resource, comment = str(reference.get("resource") or ""), str(reference.get("comment_id") or "")
-            if not COMMENT_ID.fullmatch(comment) or not (url := comment_href(resource, comment)):
+            if not COMMENT_ID.fullmatch(comment) or not (url := creator().comment_href(resource, comment)):
                 continue
             excerpt, author = _target_comment(store, scope, resource, comment,
                                               {"recipient": reference.get("author_uid"), "root": reference.get("thread_id")})

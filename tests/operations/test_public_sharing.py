@@ -6,12 +6,12 @@ import httpx
 import pytest
 
 from tests.support.operations_helpers import service as service
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
-from tuber_studio.infra.platforms.bilibili.client import PublishUncertain
-from tuber_studio.infra.platforms.bilibili.dynamics import publish_image, publish_text
 from tuber_studio.operations.channels.comments.timeline import observe_thread
 from tuber_studio.operations.channels.dynamics import publisher as dynamics_module
 from tuber_studio.operations.channels.mentions import bind_mentions, detect_plain_mentions
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
+from tuber_studio.plugins.bilibili.backend.client import PublishUncertain
+from tuber_studio.plugins.bilibili.backend.dynamics.dynamics import publish_image, publish_text
 
 TEXT = "🌊 和 @阿蓝 一起看日出，再叫上 @贝贝 。"
 PEOPLE = [{"uid": "71", "name": "阿蓝"}, {"uid": "72", "name": "贝贝"}]
@@ -35,7 +35,7 @@ async def test_mentions_use_platform_fields_and_verify_original(kind, monkeypatc
     async def upload(*args, **kwargs):
         return picture
 
-    monkeypatch.setattr("tuber_studio.infra.platforms.bilibili.dynamics.upload_image", upload)
+    monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.dynamics.dynamics.upload_image", upload)
 
     def respond(request):
         path = request.url.path

@@ -10,8 +10,10 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageDraw, ImageFont
 
+from tuber_studio.infra.platforms import creator
+from tuber_studio.infra.platforms.records import COMMENT_ID
+
 from ....core.comment_lifecycle import withdrawn_comments
-from ....infra.platforms.bilibili.urls import COMMENT_ID, comment_href
 from ..comments.timeline import comment_thread
 from .materials import published_reply_resource
 
@@ -41,7 +43,7 @@ def _legacy_card(sources):
         comments, links = [], {}
         for ref in _references(source):
             bvid, comment_id, quote = (ref.get(key) for key in ("bvid", "comment_id", "quote"))
-            url = comment_href(bvid, comment_id) if COMMENT_ID.fullmatch(str(comment_id)) else None
+            url = creator().comment_href(bvid, comment_id) if COMMENT_ID.fullmatch(str(comment_id)) else None
             cleaned_quote = _unescape(quote).strip() if isinstance(quote, str) else ""
             if url and cleaned_quote:
                 comments.append({"quote": cleaned_quote, "url": url, "author": "作者资料未保存"})
@@ -64,7 +66,7 @@ def comment_card(sources, *, store=None, actor=None, legacy=False, timezone="Asi
         cleaned_quote = _unescape(quote)
         if not cleaned_quote.strip():
             return
-        url = comment_href(bvid, identifier)
+        url = creator().comment_href(bvid, identifier)
         if not url:
             return
         cleaned_author = _unescape(author).strip() if isinstance(author, str) else ""
@@ -132,7 +134,7 @@ def comment_card(sources, *, store=None, actor=None, legacy=False, timezone="Asi
                                     "text": legacy["content"], "created_at": legacy["created_at"],
                                     "parent_comment_id": legacy["parent_comment_id"]}
                     if not item:
-                        if link := comment_href(bvid, identifier):
+                        if link := creator().comment_href(bvid, identifier):
                             missing.add(link)
                         return None
                     add(bvid, identifier, item["text"], author=item["author_name"], uid=item["author_uid"],

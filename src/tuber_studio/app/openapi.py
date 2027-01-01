@@ -10,11 +10,12 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from tuber_studio.infra.platforms import creator
+
 from ..agent.api import create_workbench_task_runtime as create_task_runtime
 from ..core.auth import AuthSessions
 from ..core.config import ROOT, Settings
 from ..core.store import Store
-from ..infra.platforms.bilibili.account import BilibiliAccount
 from ..operations.channels.comments import Comments
 from ..operations.channels.direct_messages import DirectMessages
 from ..operations.channels.dynamics import Dynamics
@@ -68,7 +69,7 @@ def isolated_contract_app(*, root: Path = ROOT):
         try:
             sessions = AuthSessions(settings, store)
             runtime = Runtime(settings, store)
-            account = BilibiliAccount(settings, store)
+            account = creator().account(settings, store)
             comments = Comments(settings, store, runtime, account)
             runtime.account = account
             memes = runtime.pets.catalog

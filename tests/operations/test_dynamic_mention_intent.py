@@ -12,7 +12,6 @@ from tuber_studio.infra.inference.responses_provider import (
     IncompleteResponseOutput,
     ResponseTurn,
 )
-from tuber_studio.infra.platforms.bilibili.mentions import dynamic_contents
 from tuber_studio.operations.channels.comments.timeline import observe_thread
 from tuber_studio.operations.channels.dynamics.mention_intent import (
     bind_invitations,
@@ -22,6 +21,7 @@ from tuber_studio.operations.channels.dynamics.mention_intent import (
 )
 from tuber_studio.operations.channels.dynamics.turns import DYNAMIC_DRAFT_TOOL
 from tuber_studio.operations.channels.mentions import retained_mentions
+from tuber_studio.plugins.bilibili.backend.comments.mentions import dynamic_contents
 
 RESOURCE = "BV00TEST1234"
 SOURCE_ID = f"comment:{RESOURCE}:42:42"

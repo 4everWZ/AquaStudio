@@ -6,9 +6,9 @@ import subprocess
 import httpx
 import pytest
 
-from tuber_studio.infra.platforms.bilibili.client import PlatformReadError
-from tuber_studio.infra.platforms.bilibili.frames import FfmpegTiles
-from tuber_studio.infra.platforms.bilibili.stream_frame import RangeReader, extract_frame
+from tuber_studio.plugins.bilibili.backend.client import PlatformReadError
+from tuber_studio.plugins.bilibili.backend.video.frames import FfmpegTiles
+from tuber_studio.plugins.bilibili.backend.video.stream_frame import RangeReader, extract_frame
 
 
 class Adapter:

@@ -7,12 +7,14 @@ import time
 from datetime import datetime
 from functools import partial
 
+from tuber_studio.infra.platforms import creator
+from tuber_studio.infra.platforms.records import COMMENT_ID, VIDEO_ID
+
 from ....core.comment_lifecycle import comment_withdrawn, remember_withdrawal, withdrawn_comments
 from ....core.contact_restrictions import contact_restriction
 from ....core.errors import NativeCommentWithdrawn
 from ....core.identity import operation_author_origin, verified_operation_origin
 from ....core.models import content_hash
-from ....infra.platforms.bilibili.urls import COMMENT_ID, VIDEO_ID, comment_href, public_discussion_url
 from ...kernel.inputs import bind_response_actors
 from ...kernel.quotas import publication_time
 from ...kernel.visit_archive import archived_visits
@@ -38,6 +40,14 @@ __all__ = [
     "scoped_thread_context",
     "source_discussion",
 ]
+
+
+def comment_href(resource, comment_id=None):
+    return creator().comment_href(resource, comment_id)
+
+
+def public_discussion_url(bvid=None, comment_id=None, dynamic_id=None):
+    return creator().public_discussion_url(bvid, comment_id, dynamic_id)
 
 
 async def read_scoped_thread(store, reader, target, scope, *, invoke=None):
@@ -468,7 +478,7 @@ def comment_thread(store, resource, root_id, *, account_id=None, character_id=No
     root_id = _id(root_id)
     result = {"resource": resource, "root_id": root_id, "resource_author_uid": None,
               "root_author_uid": None, "comments": []}
-    if not root_id or not comment_href(resource):
+    if not root_id or not creator().comment_href(resource):
         return result
     comments = {}
 
@@ -477,7 +487,7 @@ def comment_thread(store, resource, root_id, *, account_id=None, character_id=No
             return
         item = comments.setdefault(identifier, {
             "comment_id": identifier, "parent_comment_id": None, "author_uid": None, "author_name": "",
-            "text": "", "created_at": None, "href": comment_href(resource, identifier),
+            "text": "", "created_at": None, "href": creator().comment_href(resource, identifier),
             "discovered_via": [], "publication": None, "round_id": None,
         })
         item.update({key: value for key, value in details.items() if value is not None and value != ""})

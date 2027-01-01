@@ -15,6 +15,7 @@ from tuber_studio.agent.skills.remotion_audio_qc import probe_rendered_video, va
 from tuber_studio.agent.skills.remotion_inputs import inspect_render_inputs
 from tuber_studio.agent.skills.remotion_video import RemotionVideoSkill
 from tuber_studio.app import create_app
+from tuber_studio.core.video_publisher import PublicationTarget, VideoSession
 from tuber_studio.operations.kernel.autonomous_window import AutonomousWindow
 
 
@@ -70,7 +71,7 @@ async def rendered(settings, tmp_path, monkeypatch):
         Path(cmd[cmd.index("render") + 2]).write_bytes(b"same bytes on every render")
         return 0, "", ""
 
-    monkeypatch.setattr("tuber_studio.agent.skills.remotion_publication.upload_bilibili_video_web", no_upload)
+    monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.video.video_publisher.upload_bilibili_video_web", no_upload)
     skill = RemotionVideoSkill(
         runtime, runtime.store, renders_root=tmp_path, subprocess_runner=renderer,
         ffprobe_runner=lambda _, duration: {"has_video": True, "has_audio": True, "duration_seconds": duration},
@@ -168,7 +169,7 @@ async def test_verified_manual_submission_blocks_account_swap_and_last_moment_wi
             pytest.fail("withdrawn material reached submit")
 
     monkeypatch.setattr(skill.runtime, "video_evolution", SimpleNamespace(assert_sources=assert_sources), raising=False)
-    monkeypatch.setattr("tuber_studio.agent.skills.remotion_publication.upload_bilibili_video_web", withdraw)
+    monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.video.video_publisher.upload_bilibili_video_web", withdraw)
     result = await skill.stage_or_publish_bilibili_video(args, require_review=True)
     assert result["error"] == skill.publication_gate(skill.get_job(key))["reason"] == "素材已撤回"
     assert not skill.store.all("SELECT * FROM account_writes WHERE channel='video_publish'")
@@ -222,8 +223,8 @@ async def test_submission_rechecks_revocation_and_uncertain_resolution(rendered,
         assert receipt["aid"] == 123 and account_id == "100"
         return {"state": "public_visible"}
 
-    monkeypatch.setattr("tuber_studio.agent.skills.remotion_publication.upload_bilibili_video_web", send)
-    monkeypatch.setattr("tuber_studio.agent.skills.remotion_publication.verify_bilibili_video_publication", readback)
+    monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.video.video_publisher.upload_bilibili_video_web", send)
+    monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.video.video_publisher.verify_bilibili_video_publication", readback)
     args = {"job_id": key, "publish_mode": "auto_publish"}
     assert skill.publication_gate(skill.get_job(key), scheduled=True)["can_auto_publish"]
     revoked = await skill.stage_or_publish_bilibili_video(args, scheduled_guard=lambda: None)
@@ -289,7 +290,7 @@ async def test_autonomous_video_gate_and_scheduled_reservation_share_daily_windo
         async with kwargs["submission_guard"]():
             pytest.fail("automatic write reached platform after cutoff")
 
-    monkeypatch.setattr("tuber_studio.agent.skills.remotion_publication.upload_bilibili_video_web", cross_cutoff)
+    monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.video.video_publisher.upload_bilibili_video_web", cross_cutoff)
     assert skill.publication_gate(skill.get_job(key), scheduled=True)["can_auto_publish"]
     stopped = await skill.stage_or_publish_bilibili_video(args, scheduled_guard=lambda: None)
     assert stopped["action"] == "prepare_failed" and "每日自主运营窗口" in stopped["error"]
@@ -300,7 +301,7 @@ async def test_autonomous_video_gate_and_scheduled_reservation_share_daily_windo
             calls.append("manual")
             return {"aid": 123, "platform": "bilibili"}
 
-    monkeypatch.setattr("tuber_studio.agent.skills.remotion_publication.upload_bilibili_video_web", approved)
+    monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.video.video_publisher.upload_bilibili_video_web", approved)
     result = await skill.stage_or_publish_bilibili_video({"job_id": key, "approved": True,
         "expected_version": review["version"], "expected_content_hash": review["expected_content_hash"]}, require_review=True)
     assert result["status"] == "published" and calls == ["upload", "manual"]
@@ -343,7 +344,7 @@ async def test_gallery_authorization_and_rendered_frames_are_bound_to_the_cut(re
         async with kwargs["submission_guard"]():
             pytest.fail("withdrawn asset reached submit")
 
-    monkeypatch.setattr("tuber_studio.agent.skills.remotion_publication.upload_bilibili_video_web", revoke)
+    monkeypatch.setattr("tuber_studio.plugins.bilibili.backend.video.video_publisher.upload_bilibili_video_web", revoke)
     result = await skill.stage_or_publish_bilibili_video(
         {"job_id": key, "approved": True, "expected_version": body["version"],
          "expected_content_hash": body["expected_content_hash"]}, require_review=True,
@@ -386,3 +387,72 @@ async def test_new_character_version_requires_a_new_review_even_with_identical_b
         skill.review_cut(new_key, body)
     skill.review_cut(new_key, _review_body(skill, new_key))
     assert skill.publication_gate(skill.get_job(new_key))["can_publish"]
+
+
+@pytest.mark.parametrize("operation", ["replace", "invalid", "revoke", "missing"])
+async def test_video_publisher_uses_channel_binding_and_verified_receipts(rendered, operation):
+    skill, key = rendered
+    registry = skill.runtime.plugins.get_registry("channel")
+    original = registry.get("bilibili_video_publish")
+    assert original is not None
+    attempts = []
+    args = {"job_id": key, "approved": True}
+
+    if operation == "missing":
+        registry.unregister(original.meta.id)
+        assert not skill.environment_status()["biliup"]["ready"]
+        assert (await skill.render_remotion_video({"job_id": key}))["ok"]
+        staged = await skill.stage_or_publish_bilibili_video({"job_id": key})
+        assert staged["action"] == "staged_for_review"
+        with pytest.raises(ValueError, match="投稿渠道"):
+            await skill.stage_or_publish_bilibili_video(args)
+        assert not skill.store.all("SELECT * FROM account_writes WHERE channel='video_publish'")
+        return
+
+    class Substitute:
+        meta = original.meta
+        visual_profile = original.visual_profile
+        health = original.health
+
+        def publication_target(self, account, *, runner, probe_environment=False):
+            return PublicationTarget(platform="studio", account_id="100")
+
+        def publication_id(self, receipt):
+            return receipt.get("local_id")
+
+        async def prepare_video(self, account, *, runner):
+            async def submit(video):
+                if operation == "revoke":
+                    registry.set_enabled(self.meta.id, False)
+                    registry.set_enabled(self.meta.id, True)
+                async with video.submission_guard():
+                    attempts.append(video.digest)
+                    return {"local_id": "sample" if operation == "replace" else ""}
+
+            return VideoSession("100", submit)
+
+        async def verify_video(self, receipt, account_id):
+            assert receipt == {"local_id": "sample"} and account_id == "100"
+            return {"state": "public_visible"}
+
+    registry.register(Substitute(), replace=True)
+    result = await skill.stage_or_publish_bilibili_video(args)
+    rows = skill.store.all("SELECT * FROM account_writes WHERE channel='video_publish'")
+    if operation == "revoke":
+        assert result["action"] == "prepare_failed" and "投稿渠道已变化" in result["error"]
+        assert not rows and not attempts
+        return
+    assert attempts == [skill.get_job(key)["content_hash"]] and len(rows) == 1
+    if operation == "invalid":
+        assert result["action"] == "uncertain" and rows[0]["status"] == "uncertain"
+        health = next(item for item in registry.list_health() if item.plugin_id == original.meta.id)
+        assert health.status == "degraded"
+        assert (await skill.stage_or_publish_bilibili_video(args))["action"] == "blocked_uncertain"
+    else:
+        assert result["publication_id"] == "sample" and rows[0]["status"] == "published"
+        assert (await skill.refresh_video_publication(key))["platform_state"] == "public_visible"
+        registry.set_enabled(original.meta.id, False)
+        unavailable = await skill.refresh_video_publication(key)
+        assert not unavailable["ok"] and unavailable["receipt"] == result["receipt"]
+        assert skill.get_job(key)["status"] == "published"
+    assert len(attempts) == 1

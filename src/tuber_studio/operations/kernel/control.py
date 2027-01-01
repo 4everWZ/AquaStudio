@@ -399,7 +399,9 @@ class OperationsControl:
 
     def channel_enabled(self, channel):
         key = self._channel_ids.get(channel)
-        return not key or self._plugins.is_enabled(key)
+        if key:
+            return self._plugins.is_enabled(key)
+        return self._plugins is None or channel not in AUTOMATIC_SWITCHES
 
     def check_channel(self, channel):
         if not self.channel_enabled(channel):

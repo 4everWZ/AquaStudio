@@ -161,8 +161,8 @@ class OriginalPictureTests(unittest.IsolatedAsyncioTestCase):
 
         from tuber_studio.core.drawing import CreativeCall
         from tuber_studio.core.social import Outbound, SocialImage
-        from tuber_studio.infra.platforms.qq import QQChannel
-        from tuber_studio.infra.platforms.telegram import TelegramChannel
+        from tuber_studio.plugins.qq.backend import QQChannel
+        from tuber_studio.plugins.telegram.backend import TelegramChannel
         with self.assertRaises(ValidationError):
             CreativeCall(tool="draw_canvas",composition={"subject":"pair","shapes":[{"kind":"circle","color":"#659BCB"}]})
         for channel in (QQChannel(),TelegramChannel()):

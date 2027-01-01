@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from ...core.observations import ObservationContext, ObservationItem, is_desktop_observation
+from ...core.observations import ObservationContext, ObservationItem, collect_isolated
 from ...persona.memory.account_feedback import current_feedback_scope
 from ...persona.memory.observations import (
     ObservationLedger,
@@ -89,24 +89,13 @@ async def collect_and_record_observations(
             character_id=str(character_id or ""),
             account_id=str(account_id or ""),
             now_ts=now_ts,
-            config=registry.get_config(pid) if callable(getattr(registry, "get_config", None)) else {},
         )
-        outcome = await registry.arun_isolated(
-            pid,
-            plugin.collect,
-            ctx,
-            timeout_seconds=timeout_seconds,
-        )
+        outcome = await collect_isolated(registry, pid, ctx, timeout_seconds=timeout_seconds)
         if not outcome.ok:
             errors[pid] = outcome.error or "collection_failed"
             continue
-        for raw in outcome.result or ():
-            try:
-                item = raw if isinstance(raw, ObservationItem) else ObservationItem.model_validate(raw)
-            except Exception as exc:
-                errors[pid] = f"ValidationError: {exc}"
-                continue
-            if not is_desktop_observation(item) and current_feedback_scope(
+        for item in outcome.result:
+            if current_feedback_scope(
                 item.model_dump(), ctx.account_id, ctx.character_id,
             ):
                 collected.append(item)

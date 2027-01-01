@@ -9,13 +9,15 @@ from uuid import uuid4
 import httpx
 from pydantic import Field
 
+from tuber_studio.infra.platforms import creator
+from tuber_studio.infra.platforms.records import COMMENT_ID
+
 from ....core.channel_plugins import VIDEO_COMMENT_CHANNEL
 from ....core.errors import PlatformCommentRestricted, SendLimitReached
 from ....core.identity import owner_uids
 from ....core.models import StrictModel, content_hash
 from ....core.skill_plugins import OwnerTurn
 from ....core.text import operation_character, operation_output_diagnostics, validate_comment_body
-from ....infra.platforms.bilibili.urls import COMMENT_ID, public_discussion_url
 from ....persona.characters.front_persona import expressive_persona
 from ...kernel.comment_topics import TOPIC_INSTRUCTION, topic_history
 from ...kernel.delegation import SingleUseGrant
@@ -71,7 +73,7 @@ def receipt_view(browsing, reference):
                     "shadow_deleted": "公开回查未找到这条评论。"}.get(
             row["visibility"], "公开可见性待核实。",
         )
-        message += "\n" + public_discussion_url(row["target"]["bvid"], rpid)
+        message += "\n" + creator().public_discussion_url(row["target"]["bvid"], rpid)
     return {
         "reply_text": message + "\n" + row["text"],
         "tool_receipt": {"action": "comment", "intent_id": reference, "status": status,

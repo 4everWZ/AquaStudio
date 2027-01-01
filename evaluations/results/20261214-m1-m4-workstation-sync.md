@@ -37,7 +37,7 @@
 在 `21030b87` 首次上机验收期间，真实工作站（`operations = off` 且 B 站账号已登录）与真实 Omni vLLM 网关联合实测发现 3 个静态/Mock 单测未触发的结构性缺陷，已由 `e23e5986` 根治并在工作站重构建复测通过：
 
 1. **M3 直播 `structural_tag` 400 错误（`src/tuber_studio/live/options.py`）：** 当 `use_plugin_intent=True` 时，`LiveReply.model_json_schema()` 生成的 `$defs.LivePluginIntent` 被嵌套在 `oneOf[0]` 内而 `$ref` 指向根级 `#/$defs/LivePluginIntent`，真实 Omni/vLLM 网关返回 `400 Invalid structured_outputs structural_tag specification`。修复后通过 `_inline_json_schema_defs` 递归展开 `$defs/$ref`，实连 Omni 恢复 `200 OK`。
-2. **M2 账号统计沿用已关闭适配器（`src/tuber_studio/infra/platforms/bilibili/account_stats.py` 等）：** `operations` 关闭时，开机凭据续期会关闭旧 `browsing.adapter`，导致 `GET /api/v1/account/stats` 报错 `Cannot send a request, as the client has been closed.`。修复后跳过已关闭或过期的 `browsing.adapter` 并优先使用活跃 `account.adapter`，`?refresh=true` 成功完成只读实时拉取与缓存。
+2. **M2 账号统计沿用已关闭适配器（`src/tuber_studio/plugins/bilibili/backend/account_stats.py` 等）：** `operations` 关闭时，开机凭据续期会关闭旧 `browsing.adapter`，导致 `GET /api/v1/account/stats` 报错 `Cannot send a request, as the client has been closed.`。修复后跳过已关闭或过期的 `browsing.adapter` 并优先使用活跃 `account.adapter`，`?refresh=true` 成功完成只读实时拉取与缓存。
 3. **M2 消息中心关闭态账号解析缺失（`src/tuber_studio/operations/inbox/activity_feed.py`）：** `_context_for_tier` 误读不存在的 `browsing.account_svc`，导致 `operations = off` 时返回空列表和 `dm_count = 0`。修复后统一由 `_resolve_account_id` 解析 `bilibili_account`/`runtime.account`/缓存资料，成功展示已入库事件与私信会话计数。
 
 ---

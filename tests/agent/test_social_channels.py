@@ -872,8 +872,8 @@ async def test_qq_open_platform_simulator_delegates_bilibili_comment_with_at_me_
 
     from tuber_studio.agent.social.models import SocialAccess, Update
     from tuber_studio.core.errors import PublishUncertain
-    from tuber_studio.infra.platforms.qq import QQChannel
-    from tuber_studio.infra.platforms.qq import webhook as qq_webhook
+    from tuber_studio.plugins.qq.backend import QQChannel
+    from tuber_studio.plugins.qq.backend import webhook as qq_webhook
 
     state, s, _, bili_adapter = ready
     qq_secret = "qq-sim-secret-1234"
@@ -1039,3 +1039,54 @@ async def test_private_share_preserves_draft_and_only_reviews_substantive_expans
         packet = json.loads(calls[0][1]["content"])
         assert packet == {"current_message": text, "proposed_reply": reply, "observed_materials": []}
     assert not state.store.all("SELECT * FROM interaction_reviews")
+
+
+async def test_parent_disable_revokes_connected_account_and_rolls_back_on_error(ready, monkeypatch):
+    from tuber_studio.agent.control.plugin_control import plugin_states
+
+    state, service, wire, _ = ready
+    registry = service.registry
+    registry.unregister("wire")
+    registry.register(wire, parent="channel.platform_qq")
+    assert service.connected("wire")
+    states, revision = plugin_states(state.runtime.plugins)
+    parent = next(item for item in states if item.plugin_id == "platform_qq")
+    assert parent.revocations == ["channel.wire"]
+
+    def reject(db, keys):
+        raise ValueError("simulated storage error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(registry, "on_disabled", reject)
+        with pytest.raises(ValueError, match="simulated"):
+            registry.set_enabled("platform_qq", False)
+    assert service.connected("wire") and registry.is_enabled("wire")
+    assert plugin_states(state.runtime.plugins)[1] == revision
+    registry.set_enabled("platform_qq", False)
+    assert not registry.is_enabled("wire") and registry.preferred("wire")
+    assert service.account("wire")["state"] == "revoked"
+    assert not service.account("wire")["token"]
+    registry.set_enabled("platform_qq", True)
+    assert registry.is_enabled("wire")
+    with pytest.raises(ValueError, match="尚未登录"):
+        service.connected("wire")
+    states, revision_after = plugin_states(state.runtime.plugins)
+    child = next(item for item in states if item.plugin_id == "wire")
+    assert revision_after != revision
+    assert child.preferred and not child.effective and "授权" in child.blocked_by
+    assert not wire.calls
+
+
+async def test_verified_owner_plugin_command_accepts_t0_only(ready):
+    state, service, wire, _ = ready
+    key, _ = receive(service, direct())
+    service.ingest(service.connected("wire"), [direct("proof", service.challenge(key).code)])
+    set_access(service, owner_commands=True)
+    target = "observation.bilibili_sightings"
+    assert state.runtime.plugins.enabled(target)
+    for mid, text in (("read", target), ("disable", "停用 " + target), ("platform", "停用 channel.platform_qq")):
+        _, message = receive(service, direct(mid, "/插件 " + text))
+        await service.process(message)
+    assert "生效中" in wire.calls[-3].text and "已手动停用" in wire.calls[-2].text
+    assert not state.runtime.plugins.enabled(target)
+    assert "工作台" in wire.calls[-1].text and state.runtime.plugins.enabled("channel.platform_qq")

@@ -6,9 +6,9 @@ import sqlite3
 
 import pytest
 
-from tuber_studio.infra.platforms.bilibili.browsing import PlatformReadError
 from tuber_studio.operations.inbox.notifications import NotificationInbox
 from tuber_studio.operations.kernel.models import BrowsingPolicy
+from tuber_studio.plugins.bilibili.backend.browsing import PlatformReadError
 
 
 def event(identity, timestamp=1000, *, account="100", kind="mention", resource="video"):

@@ -11,8 +11,14 @@ import pytest
 
 from tuber_studio.agent.skills.remotion_video import DEFAULT_VIDEO_PRODUCTION_POLICY, VideoProductionPolicy
 from tuber_studio.core.errors import PlatformRejected, PublishUncertain
-from tuber_studio.infra.platforms.bilibili import browser_comments as bc
-from tuber_studio.infra.platforms.bilibili.browser_comments import (
+from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
+from tuber_studio.plugins.bilibili.backend.client import (
+    BilibiliAccountExpired,
+    BilibiliAdapter,
+    PlatformReadError,
+)
+from tuber_studio.plugins.bilibili.backend.comments import browser_comments as bc
+from tuber_studio.plugins.bilibili.backend.comments.browser_comments import (
     CHROMIUM_LAUNCH_ARGS,
     INLINE_EDITOR_SELECTOR,
     INLINE_PUBLISH_SELECTOR,
@@ -20,12 +26,6 @@ from tuber_studio.infra.platforms.bilibili.browser_comments import (
     TOP_LEVEL_PUBLISH_SELECTOR,
     BilibiliBrowserCommentPublisher,
     resolve_browser_profile_dir,
-)
-from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
-from tuber_studio.infra.platforms.bilibili.client import (
-    BilibiliAccountExpired,
-    BilibiliAdapter,
-    PlatformReadError,
 )
 
 BV = "BV1wQs16aEF3"

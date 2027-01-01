@@ -9,8 +9,8 @@ from fastapi.testclient import TestClient
 from tests.support.operations_helpers import Platform, draft
 from tests.support.operations_helpers import comments as comments
 from tuber_studio.app import create_app
-from tuber_studio.infra.platforms.bilibili.client import PublishUncertain
 from tuber_studio.operations.channels.comments.workbench import list_queue, queue_selection
+from tuber_studio.plugins.bilibili.backend.client import PublishUncertain
 
 
 async def test_current_generation_filters_out_old_selected_drafts_and_prioritizes_its_results(

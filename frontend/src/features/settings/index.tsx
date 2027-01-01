@@ -5,7 +5,7 @@ import { SettingsPage } from "./SettingsPage";
 
 export { AccountsPage } from "./AccountsPage";
 export { ArtworkReferencesPanel, CharacterDisplayPanel } from "./ArtworkReferencesPanel";
-export { BilibiliAccountPanel } from "./BilibiliAccountPanel";
+import { PluginsPage } from "./PluginsPage";
 export { CachePanel } from "./CachePanel";
 export { IllustrationPolicyPanel } from "./IllustrationPolicyPanel";
 export { OverviewPage } from "./OverviewPage";
@@ -15,6 +15,8 @@ export { SettingsPage } from "./SettingsPage";
 
 export function SettingsFeature({ route }: { route: ParsedRoute }) {
   switch (route.page) {
+    case "plugins":
+      return <PluginsPage />;
     case "accounts":
       return <AccountsPage />;
     case "overview":

@@ -59,6 +59,16 @@
 
 系统域中，`system.video.publish_mode`、`system.video.auto_publish_enabled`、`system.video.submit` 和 `system.cache.clear` 均为 T2。工作台视频设置和脚本更新共用视频领域模型的取值范围。分辨率支持 1920×1080、1280×720 和 1080×1920，修改宽高会同步重算画幅。场景与素材来源在工作台合并现有脚本后交由当前插件和来源校验器核对。
 
+### 插件管理与平台开关
+
+插件使用 `domain.plugin_id` 定位。`PluginMeta.protocol_version` 独立于插件发布版本，当前为 2。装配时可以给 `register` 传入跨域父级，例如 `parent="channel.platform_bilibili"`。同域依赖可用短名，跨域依赖必须带域名。装配和替换前校验父级、依赖存在性及环路。替换保留原父级，原有启用和配置键不变。
+
+- `GET /api/v1/system/plugins` 和 `system.plugins` 返回目录、健康、全局修订 `revision` 和状态 `states`。按域查询与完整查询共享修订。`preferred` 是保存的偏好，`effective` 反映父级、依赖、场次及社交绑定限制，`blocked_by` 说明原因。运行故障单独看健康状态。`impact` 包含间接依赖者，`revocations` 仅列当前需解除的社交账号绑定。
+- `PATCH /api/v1/system/plugins/{domain}/{plugin_id}` 和 `system.plugin_toggle` 共用领域校验、审计与 `control_updated` 通知。工作台回传 `expected_revision`，平台开关缺少修订或任一请求的修订过期都返回 409。启停与公开配置可一次保存，直播仍由直播门面验证互斥与场次配置。平台、社交绑定和配置变更需 T1 确认，涉及 T2 子项的父级不能在通用入口修改。
+- 停用平台保留各子项偏好，事务内失效渠道授权，解除已绑定社交账号，并将对应未发队列项留待复核。已提交待核对项和已有回执保留。停用后重新启用不恢复账号绑定和旧请求的授权。授权检查仍由具体领域在写入前执行。
+- 插件在 `config_schema.properties` 声明公开可编辑项。读取只投影已声明的安全字段，凭据、写入专用字段和 T2 配置不在通用表单读写。配置更新以完整公开对象提交。示例 `observation.bilibili_sightings` 的 `watched_limit` 与 `followup_limit` 分别约束单轮观察的观看摘录和评论跟进条数。
+- 工作台 Chat 输入 `/插件`、`/插件 channel` 或 `/插件 channel.bilibili_dm` 查看目录或状态。`/插件 停用 channel.platform_bilibili` 和 `/插件 配置 observation.bilibili_sightings {"watched_limit":8,"followup_limit":12}` 进入已有确认卡。已核验号主身份并允许委派的私聊可查状态、执行 T0 启停。需要确认的变更回到工作台，登录、私密凭据和自动发布授权仍走专用入口。
+
 ## 三、T0 / T1 / T2 风险分级
 
 所有控制项必须在所属域 `control_specs.py` 显式声明 `risk_tier`（必要时可由 `resolve_risk_tier(target, value, params)` 按值动态升级，例如开启任意 `*.enabled` / `automation.enabled`）：

@@ -9,12 +9,12 @@ import httpx
 import pytest
 
 from tests.support.fake_providers import salt_experiment_reply
-from tuber_studio.infra.platforms.bilibili.account import BilibiliAccount
 from tuber_studio.operations.channels.comments import Comments
 from tuber_studio.operations.channels.direct_messages import DirectMessages
 from tuber_studio.operations.channels.dynamics import Dynamics
 from tuber_studio.operations.kernel.models import BrowsingPolicy
 from tuber_studio.operations.service import BrowsingService
+from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
 
 BV = "BV1d8pU6xEZX"
 
@@ -664,7 +664,7 @@ async def test_discovery_source_changes_at_the_next_round(browsing, monkeypatch)
 @pytest.mark.parametrize("failed_reads", [1, 3])
 async def test_discovery_defers_failed_attempt_then_continues_other_videos(browsing, monkeypatch, failed_reads):
     _independent_experiments(browsing)
-    from tuber_studio.infra.platforms.bilibili.browsing import PlatformReadError
+    from tuber_studio.plugins.bilibili.backend.browsing import PlatformReadError
 
     first, second = BV, "BV1xx411c7mD"
     browsing.bilibili_account.credentials = {"sessdata": "test", "csrf": "test"}
@@ -752,7 +752,7 @@ async def test_discovery_defers_failed_attempt_then_continues_other_videos(brows
 
 async def test_discovery_unknown_receipt_only_reads_original_and_keeps_publishing(browsing, monkeypatch):
     _independent_experiments(browsing)
-    from tuber_studio.infra.platforms.bilibili.client import PublishUncertain
+    from tuber_studio.plugins.bilibili.backend.client import PublishUncertain
 
     first, second = BV, "BV1xx411c7mD"
     browsing.bilibili_account.credentials = {"sessdata": "test", "csrf": "test"}
@@ -955,7 +955,7 @@ async def test_content_decision_requests_required_sources_before_generation(brow
 
 @pytest.mark.parametrize("entrypoint", ["video", "comment"])
 async def test_browsing_reads_comments_through_real_adapter_fetch(browsing, entrypoint):
-    from tuber_studio.infra.platforms.bilibili.browsing import BrowsingAdapter
+    from tuber_studio.plugins.bilibili.backend.browsing import BrowsingAdapter
 
     requests = []
     text = "我也想试试这个盐水实验"
@@ -1083,7 +1083,7 @@ async def test_rejected_top_level_stays_deduplicated_after_reread(browsing):
 
 
 async def test_shared_quota_and_uncertain_block_new_auto_writes(browsing):
-    from tuber_studio.infra.platforms.bilibili.client import PublishUncertain
+    from tuber_studio.plugins.bilibili.backend.client import PublishUncertain
 
     await finished(browsing, preview=True)
     intent = browsing.intents()[0]

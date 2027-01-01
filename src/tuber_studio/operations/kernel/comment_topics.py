@@ -5,8 +5,9 @@ import math
 import unicodedata
 from dataclasses import dataclass
 
+from tuber_studio.infra.platforms.records import COMMENT_ID
+
 from ...core.models import content_hash
-from ...infra.platforms.bilibili.urls import COMMENT_ID
 from .control import canonical_intent
 
 TOPIC_INSTRUCTION = (

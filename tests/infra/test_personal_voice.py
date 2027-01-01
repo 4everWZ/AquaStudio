@@ -11,7 +11,7 @@ import pysilk
 import pytest
 
 from tuber_studio.core.social import Outbound, SessionExpired, SocialVoice
-from tuber_studio.infra.platforms.weixin import WeixinChannel
+from tuber_studio.plugins.wechat.backend import WeixinChannel
 
 _PUPPET = r"""
 import {EventEmitter} from "node:events";
