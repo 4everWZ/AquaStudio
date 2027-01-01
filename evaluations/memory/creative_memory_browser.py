@@ -149,6 +149,9 @@ async def check_chat_controls(turn):
 async def settings_entries(page):
     await page.locator('a[data-page="settings"]').click()
     await page.locator('a[data-workspace-tab="personalization"]').click()
+    drawer = page.locator("details").filter(has=page.locator("#open-memory-summary"))
+    if not await drawer.evaluate("element => element.open"):
+        await drawer.locator(":scope > summary").click()
     await page.locator("#open-memory-summary").click()
     await page.locator("#open-memory-items").click()
     try:

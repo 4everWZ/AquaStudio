@@ -396,6 +396,7 @@ async def test_chat_memory_migration_in_chromium(settings, monkeypatch):
         generate_operator_json = generate_json
 
     monkeypatch.setattr(runtime, "llm", Model())
+    monkeypatch.setattr(runtime, "chat_llm", Model())
 
     monkeypatch.setattr(runtime, "operation_llm", Model())
     old_quote = "上次提纲里的开场"
@@ -433,6 +434,8 @@ async def test_chat_memory_migration_in_chromium(settings, monkeypatch):
                     page = await context.new_page()
                     writes = []
                     page.on("request", lambda r: writes.append(r.url) if r.method == "POST" else None)
+                    response = await page.request.post(origin + "/api/v1/system/auth/login", data={"token": settings.admin_token})
+                    assert response.ok
                     await page.goto(origin)
                     turns = page.locator(".operator-chat-turn")
                     await expect(turns).to_have_count(2)
@@ -440,7 +443,19 @@ async def test_chat_memory_migration_in_chromium(settings, monkeypatch):
                         await runner.check_chat_controls(turn)
                     await expect(page.get_by_role("button", name="查看任务")).to_be_visible()
                     await expect(page.get_by_text("提纲已整理好。", exact=True)).to_be_visible()
+                    # Only this migration fixture starts the retired organizer. Wake it
+                    # after a saved turn, as the old dispatcher did before migration.
                     runtime.memory_organizer.start()
+
+                    send = runner.send
+
+                    async def send_for_migration(page, message):
+                        turn = await send(page, message)
+                        await turn.locator(".operator-chat-reply").wait_for()
+                        runtime.memory_organizer.schedule()
+                        return turn
+
+                    monkeypatch.setattr(runner, "send", send_for_migration)
                     scenario = runner.MemoryScenario(origin, settings.runtime, SimpleNamespace(turn_timeout=60))
                     layout = await scenario.preference(page, runner.CONFIRMED, "layout")
                     row = await scenario.preference(page, runner.AUTO, "original")
@@ -459,6 +474,14 @@ async def test_chat_memory_migration_in_chromium(settings, monkeypatch):
                     await page.locator('a[data-page="settings"]').click()
                     await page.locator('a[data-workspace-tab="personalization"]').click()
                     history = page.locator("#memory-history-enabled")
+                    await expect(history).to_be_enabled()
+                    if not await history.is_checked():
+                        async with page.expect_response(lambda r: r.url.endswith("/daily-memory/preferences")
+                                                        and r.request.method == "PUT") as saved:
+                            await history.check()
+                        assert (await (await saved.value).json())["history_enabled"] is True
+                        await expect(history).to_be_enabled()
+                    await expect(history).to_be_checked()
                     async with page.expect_response(lambda r: r.url.endswith("/daily-memory/preferences") and r.request.method == "PUT"):
                         await history.uncheck()
                     await page.reload()
