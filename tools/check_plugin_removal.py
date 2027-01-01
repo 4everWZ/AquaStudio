@@ -39,6 +39,7 @@ def main():
             "assert not Path('src/tuber_studio/plugins/bilibili').exists()"
         )], cwd=copy, env=env, check=True)
         subprocess.run([sys.executable, "-m", "pytest", "tests/browser/plugin_packages_acceptance.py",
+                        "tests/browser/live_scene_title_acceptance.py",
                         "tests/browser/chat_execution_acceptance.py::test_real_chat_accepts_new_message_and_recovers_each_execution",
                         "-q", "--tb=short"], cwd=copy, env=env, check=True)
 

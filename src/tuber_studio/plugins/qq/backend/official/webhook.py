@@ -13,9 +13,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from tuber_studio.core.inbound import InboundKind
 from tuber_studio.core.social import Inbound, Webhook
 from tuber_studio.infra.platforms.social_http import required
+from tuber_studio.plugins.qq.backend.official.voice import proof, voice_source
 from tuber_studio.plugins.qq.backend.visual import native_visuals
 from tuber_studio.plugins.qq.backend.visual import stamp as visual_stamp
-from tuber_studio.plugins.qq.backend.voice import proof, voice_source
 
 _MEMBERSHIP = {
     "GROUP_ADD_ROBOT": "joined",

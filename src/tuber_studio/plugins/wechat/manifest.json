@@ -1,4 +1,5 @@
 {
   "id": "wechat",
+  "platform": "weixin",
   "protocol_version": 2
 }

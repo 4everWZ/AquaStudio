@@ -11,10 +11,10 @@ from tests.support.social_media_wire import WX_URL as _URL
 from tests.support.social_media_wire import qq_dispatch as _dispatch
 from tests.support.social_media_wire import wx_encrypt as _encrypt
 from tests.support.social_media_wire import wx_media as _media
-from tuber_studio.plugins.qq.backend import QQChannel, webhook
+from tuber_studio.plugins.qq.backend.official import QQChannel, webhook
 from tuber_studio.plugins.qq.backend.onebot import _decode_event as onebot_event
 from tuber_studio.plugins.telegram.backend import TelegramChannel, _decode_message
-from tuber_studio.plugins.wechat.backend import WeixinILinkChannel, _event
+from tuber_studio.plugins.wechat.backend.ilink import WeixinILinkChannel, _event
 
 
 def png():

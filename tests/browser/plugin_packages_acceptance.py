@@ -1,5 +1,6 @@
 """Local plugin management and optional-package acceptance with real HTTP and browser flows."""
 
+from datetime import date
 from importlib.util import find_spec
 
 from playwright.sync_api import expect, sync_playwright
@@ -23,6 +24,11 @@ def test_plugin_management_in_browser(settings, monkeypatch, tmp_path):
         skill.planner_fn = script
         queued = await skill.plan_video_script(PlanVideoScriptArgs(topic="一张纸的折痕"))
         job["id"] = queued["job_id"]
+        job["character"] = runtime.character["id"], runtime.character["version"]
+        job["memory"] = runtime.daily_memory.record_highlight(
+            *job["character"], date.today().isoformat(), "comment_anecdote",
+            "本地演示", "纸张折痕", "今天演示了折纸", operator_confirmed=True, status="pending_review",
+        )
 
     def check(origin, token):
         with sync_playwright() as pw:
@@ -92,6 +98,9 @@ def test_plugin_management_in_browser(settings, monkeypatch, tmp_path):
                 browser.close()
 
     async def after_restart(runtime):
+        assert job["character"] == (runtime.character["id"], runtime.character["version"])
+        assert any(item["id"] == job["memory"] for item in runtime.daily_memory.list_highlights(*job["character"]))
+        assert runtime.remotion_skill.get_job(job["id"])["status"] == "script_planned"
         registry = runtime.plugins.get_registry("observation")
         assert registry.get_config("schema_probe") == {"limit": 17}
         assert not any("bilibili" in item.id for item in registry.list_meta())

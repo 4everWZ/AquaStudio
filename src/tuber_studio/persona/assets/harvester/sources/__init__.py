@@ -20,7 +20,7 @@ def register_builtin_meme_source_plugins(
     browsing_provider: Callable[[], Any] | None = None,
     fetch_bytes: Any = None,
     replace: bool = True,
-    bind_parents: bool = False,
+    mounted=None,
 ) -> list[PluginMeta]:
     """Assemble and register all built-in pull/push MemeSourcePlugin implementations."""
     plugins: tuple[MemeSourcePlugin, ...] = (
@@ -29,10 +29,15 @@ def register_builtin_meme_source_plugins(
         RemoteManifestSourcePlugin(fetch_bytes=fetch_bytes),
     )
     result = [registry.register(plugin, replace=replace) for plugin in plugins]
-    for package in packages():
+    for package in packages() if mounted is None else mounted:
         if package.meme_sources:
-            for source in package.meme_sources(browsing_provider):
-                result.append(registry.register(source, replace=replace, parent=package.parent if bind_parents else None))
+            try:
+                for source in package.meme_sources(browsing_provider):
+                    result.append(registry.register(source, replace=replace if mounted is None else False,
+                                                    parent=package.parent if mounted is not None else None))
+            except Exception as exc:
+                registry.record_health(package.platform, "degraded", reason="素材源装配失败",
+                                       last_error=type(exc).__name__, enabled=False)
     return result
 
 

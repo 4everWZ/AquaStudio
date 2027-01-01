@@ -213,6 +213,7 @@ def register_builtin_observation_plugins(
     fetch_fn: Callable[[str], Any] | None = None,
     replace: bool = True,
     sightings_parent: str | None = None,
+    include_sightings: bool = True,
 ) -> list[PluginMeta]:
     """Assemble and register the built-in observation source plugins into `registry`."""
     resolved_store = (
@@ -226,7 +227,13 @@ def register_builtin_observation_plugins(
     ):
         resolved_ledger = ObservationLedger(resolved_store)
 
-    sightings = creator_sightings(ledger=resolved_ledger, store=resolved_store, browsing_provider=browsing_provider)
+    sightings = None
+    if include_sightings:
+        try:
+            sightings = creator_sightings(ledger=resolved_ledger, store=resolved_store, browsing_provider=browsing_provider)
+        except Exception as exc:
+            registry.record_health("creator_sightings", "degraded", reason="观察源装配失败",
+                                   last_error=type(exc).__name__, enabled=False)
     plugins: tuple[ObservationSourcePlugin, ...] = (
         SystemEvolutionPlugin(
             ledger=resolved_ledger,

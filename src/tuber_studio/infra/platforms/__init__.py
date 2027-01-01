@@ -100,6 +100,8 @@ def _discover():
             package = register()
             if not isinstance(package, Package) or not callable(package.channels):
                 raise TypeError("invalid package registration")
+            if package.platform != meta.get("platform", folder.name):
+                raise ValueError("platform identity mismatch")
             if any(p.platform == package.platform or (p.creator and package.creator) for p in result):
                 raise ValueError("duplicate platform or creator provider")
             result.append(package)

@@ -22,7 +22,7 @@ from tuber_studio.core.social import (
     VoiceInput,
 )
 from tuber_studio.infra.platforms.social_http import SocialHTTP, TransportError, required
-from tuber_studio.plugins.wechat.backend.managed import ManagedWechaty
+from tuber_studio.plugins.wechat.backend.wechaty.managed import ManagedWechaty
 
 
 def _endpoint(port: str) -> str:

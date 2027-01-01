@@ -873,7 +873,7 @@ async def test_qq_open_platform_simulator_delegates_bilibili_comment_with_at_me_
     from tuber_studio.agent.social.models import SocialAccess, Update
     from tuber_studio.core.errors import PublishUncertain
     from tuber_studio.plugins.qq.backend import QQChannel
-    from tuber_studio.plugins.qq.backend import webhook as qq_webhook
+    from tuber_studio.plugins.qq.backend.official import webhook as qq_webhook
 
     state, s, _, bili_adapter = ready
     qq_secret = "qq-sim-secret-1234"

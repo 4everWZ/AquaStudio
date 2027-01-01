@@ -130,7 +130,7 @@ def _runtime_snapshot(runtime: Any) -> dict[str, Any]:
             capability_keys.add("service:video_editable_motion")
     adapters: list[str] = ["studio"]
     if getattr(runtime, "browsing", None) is not None or getattr(runtime, "account", None) is not None:
-        adapters.extend(p.platform for p in packages() if p.creator)
+        adapters.extend(p.platform for p in packages() if p.creator and hub and hub.enabled(p.parent))
     if getattr(runtime, "live", None) is not None:
         adapters.append("live")
     return {
@@ -179,6 +179,32 @@ def history_registry(store=None) -> PluginRegistry[HistoryStoragePlugin]:
     return registry
 
 
+def _mount_channels(registry, host):
+    """Only expose a platform after validating the entire channel graph in isolation."""
+    mounted = []
+    for package in packages():
+        pending = ChannelPluginRegistry()
+        try:
+            root = pending.register(PlatformSwitch(package.platform, package.label))
+            package.channels(pending, host, package.parent)
+            graph = PluginHub()
+            graph.register_registry("channel", pending)
+            children = {m.id for m in graph.dependents(root.key)}
+            if any(m.id != root.id and m.id not in children or registry.get(m.id) is not None
+                   for m in pending.list_meta()):
+                raise ValueError("unbound or duplicate channel")
+            if any(not pending.get(key) for key in (package.operation_channels or {}).values()):
+                raise ValueError("missing channel")
+        except Exception as exc:
+            registry.record_health(f"platform_{package.platform}", "degraded", reason="平台装配失败",
+                                   last_error=type(exc).__name__, enabled=False)
+            continue
+        for meta in pending.list_meta():
+            registry.register(pending.get(meta.id), parent=meta.parent)
+        mounted.append(package)
+    return mounted
+
+
 def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
     """Build and populate the unified L0 PluginHub for a Runtime instance."""
     store = getattr(runtime, "store", None)
@@ -193,17 +219,15 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
         article_client=lambda: getattr(getattr(runtime, "account", None), "article_client", None),
         store=store,
     )
-    provider = next((p for p in packages() if p.creator), None)
     for profile in BUILTIN_VISUAL_CHANNEL_PROFILES.values():
         if profile.platform in {"studio", "video"}:
             channel_registry.register(BuiltinChannelPlugin(profile))
-    for package in packages():
-        channel_registry.register(PlatformSwitch(package.platform, package.label))
-        package.channels(channel_registry, host, package.parent)
+    mounted = _mount_channels(channel_registry, host)
+    provider = next((p for p in mounted if p.creator), None)
     hub.register_registry("channel", channel_registry)
     operations = getattr(runtime, "operations", None)
     if callable(getattr(operations, "bind_channel_plugins", None)):
-        channels = {k: v for p in packages() for k, v in (p.operation_channels or {}).items()}
+        channels = {k: v for p in mounted for k, v in (p.operation_channels or {}).items()}
         operations.bind_channel_plugins(channel_registry, channels)
 
         def withdraw_pending(db, disabled):
@@ -246,13 +270,16 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
     hub.register_registry("video_topic", topics)
     publishers: PluginRegistry[ArticlePublisher] = PluginRegistry("article_publisher", store=store)
     feedback: PluginRegistry[VideoFeedbackPlugin] = PluginRegistry("video_feedback", store=store)
-    for package in packages():
-        if package.articles:
-            publishers.register(package.articles(host), parent=package.parent)
-        if package.feedback:
-            feedback.register(package.feedback(host), parent=package.parent)
     hub.register_registry("article_publisher", publishers)
     hub.register_registry("video_feedback", feedback)
+    for package in mounted:
+        for registry, factory in ((publishers, package.articles), (feedback, package.feedback)):
+            if factory:
+                try:
+                    registry.register(factory(host), parent=package.parent)
+                except Exception as exc:
+                    registry.record_health(package.platform, "degraded", reason="扩展装配失败",
+                                           last_error=type(exc).__name__, enabled=False)
     comparisons: PluginRegistry[VideoExperimentPlugin] = PluginRegistry("video_experiment", store=store)
     for experiment in (Timing(), OpeningTrim()):
         comparisons.register(experiment)
@@ -273,6 +300,7 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
     register_builtin_observation_plugins(
         observation_registry,
         sightings_parent=provider.parent if provider else None,
+        include_sightings=provider is not None,
         ledger=ledger,
         store=store,
         browsing_provider=lambda: getattr(runtime, "browsing", None),
@@ -292,7 +320,7 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
     meme_source_registry: PluginRegistry[Any] = PluginRegistry("meme_source", store=store)
     register_builtin_meme_source_plugins(
         meme_source_registry,
-        bind_parents=True,
+        mounted=mounted,
         browsing_provider=lambda: getattr(runtime, "browsing", None),
     )
     hub.register_registry("meme_source", meme_source_registry)

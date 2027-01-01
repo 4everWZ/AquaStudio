@@ -8,7 +8,7 @@ from playwright.sync_api import expect, sync_playwright
 from tests.support.agenda_browser import run_browser_studio
 from tests.support.fake_comment_assignment import Channel, bind_studio
 from tuber_studio.infra.platforms.social_http import SocialHTTP
-from tuber_studio.plugins.wechat.backend.managed import ManagedWechaty
+from tuber_studio.plugins.wechat.backend.wechaty.managed import ManagedWechaty
 
 
 def exercise(origin, token):

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
-from tests.support.agenda_browser import run_schedule_studio
+from tests.support.agenda_browser import run_browser_studio
 
 EXAMINE = """item => {
     const body = item.querySelector('.scene-body');
@@ -98,4 +98,4 @@ def check(origin, token):
             browser.close()
 
 def test_scene_title_is_not_clipped(settings, monkeypatch):
-    run_schedule_studio(settings,monkeypatch,check,live_enabled=True)
+    run_browser_studio(settings, monkeypatch, None, check, live_enabled=True)
