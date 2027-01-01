@@ -117,11 +117,14 @@ async def test_two_chat_browsers_share_manual_and_tool_selection(settings, monke
 
     async def choose(messages, schema, **kwargs):
         if schema["title"] == "TurnRoute":
-            return {"route": "direct_action", "action": "pet_settings"}
-        assert schema["title"] == "PetChoice" and messages[-1]["content"] == instruction
-        packet = json.loads(messages[0]["content"].split("\n", 1)[1])
-        match = next(row for row in packet["可选择的已有形象与表情"] if row["title"] == "鲸鱼思考")
-        return {"action": "select", "choice": match["choice"]}
+            return {"route": "direct_action", "action": "configure_control", "control_domains": ["persona"]}
+        assert schema["title"] == "ControlBatch"
+        assert json.loads(messages[-1]["content"])["message"] == instruction
+        options = (await runtime.pets.options(runtime.character["id"]))["items"]
+        match = next(item for item in options if item["title"] == "鲸鱼思考")
+        return {"scope": "persistent", "scope_source": "explicit", "ops": [
+            {"domain": "persona", "target": "pets.selected_asset_id", "value": match["asset_id"]},
+        ]}
 
     monkeypatch.setattr(runtime.llm, "generate_assistant_json", choose, raising=False)
     async with chat_server(app) as origin, async_playwright() as pw:
@@ -131,6 +134,8 @@ async def test_two_chat_browsers_share_manual_and_tool_selection(settings, monke
             context = await browser.new_context(service_workers="block")
             await context.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
             page = await context.new_page()
+            response = await page.request.post(origin + "/api/v1/system/auth/login", data={"token": settings.admin_token})
+            assert response.ok
             await page.goto(origin)
             await expect(page.locator("#chat-pet")).to_be_visible()
             pages.append(page)

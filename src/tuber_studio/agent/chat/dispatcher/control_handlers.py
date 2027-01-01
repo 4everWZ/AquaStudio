@@ -217,8 +217,17 @@ async def _execute_or_preview_batch(
             )
 
         domains_touched = sorted({d.domain for d in receipt.applied_ops} or set(domains))
+        reply = _receipt_summary_text(receipt, already_off=already_off)
+        if receipt.status == "applied" and receipt.scope == "persistent" and any(
+            op.domain == "persona" and op.target in {"pets.enabled", "pets.selected_asset_id"}
+            for op in receipt.applied_ops
+        ) and char["id"] == ctx.runtime.character["id"]:
+            state = ctx.runtime.pets.state(char["id"])
+            title = (state.get("selected") or {}).get("title") or "默认形象"
+            visibility = "显示" if state["pets_enabled"] else "隐藏"
+            reply += f"宠物当前{visibility}，形象为「{title}」。"
         return {
-            "reply_text": _receipt_summary_text(receipt, already_off=already_off),
+            "reply_text": reply,
             "binding": ctx.control_binding(char),
             "card": {"type": "control_receipt", "data": _receipt_card_data(receipt, scope_source=preview.scope_source)},
             "tool_receipt": {"action": "control", "group": ",".join(domains_touched), "batch_id": receipt.batch_id},

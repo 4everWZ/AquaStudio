@@ -147,6 +147,10 @@ async function test(browser, origin, mode) {
     const enabled = await other.request.put(origin + "/api/v1/persona/daily-memory/preferences",
       {data:{scope: prefs.scope, enabled:prefs.enabled, history_enabled:true}});
     assert.equal(enabled.ok(), true);
+    await page.getByText("指定通话话题", {exact:true}).click();
+    const continuation = page.getByLabel("接着聊刚才的私聊话题");
+    assert.equal(await continuation.isChecked(), false);
+    await continuation.check();
   } else {
     await page.getByText("指定通话话题", {exact:true}).click();
     await page.getByLabel("话题（可选）").fill(correction ? originalRow.source_key : statement);
