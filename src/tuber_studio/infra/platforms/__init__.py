@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
 from importlib import import_module
-from pathlib import Path
 
-from tuber_studio.core.validation import linked
+from tuber_studio.core.channel_plugins import INVALID_VISUAL_PACKAGES
+from tuber_studio.core.plugin_manifests import bundled_manifests
 
 from .local import LocalAccount, unavailable
 
@@ -81,33 +80,28 @@ class Package:
 @cache
 def _discover():
     """Load only shipped Python packages, never a path or import specified by the manifest."""
-    result, standalone, failures = [], [], []
-    root = Path(__file__).parents[2] / "plugins"
-    for folder in sorted(root.iterdir()):
-        manifest = folder / "manifest.json"
-        if not manifest.is_file() or not folder.name.isidentifier() or folder.name.startswith("_"):
-            continue
+    manifests, errors = bundled_manifests()
+    result, standalone, failures = [], [], list(errors)
+    for meta in manifests:
+        identity = meta["id"]
         try:
-            if any(linked(path) for path in (folder, manifest, folder / "backend", folder / "backend/__init__.py")):
-                raise ValueError("linked package")
-            meta = json.loads(manifest.read_text(encoding="utf-8"))
-            if meta["id"] != folder.name or meta["protocol_version"] != 2:
-                raise ValueError("invalid package identity or protocol")
-            register = import_module(f"tuber_studio.plugins.{folder.name}.backend").register
+            if identity in INVALID_VISUAL_PACKAGES:
+                raise ValueError("invalid visual channels")
+            register = import_module(f"tuber_studio.plugins.{identity}.backend").register
             if "domain" in meta:
-                standalone.append((folder.name, meta["domain"], register))
+                standalone.append((identity, meta["domain"], register))
                 continue
             package = register()
             if not isinstance(package, Package) or not callable(package.channels):
                 raise TypeError("invalid package registration")
-            if package.platform != meta.get("platform", folder.name):
+            if package.platform != meta.get("platform", identity):
                 raise ValueError("platform identity mismatch")
             if any(p.platform == package.platform or (p.creator and package.creator) for p in result):
                 raise ValueError("duplicate platform or creator provider")
             result.append(package)
         except Exception as exc:
-            failures.append((folder.name, type(exc).__name__))
-            logging.getLogger(__name__).warning("Extension %s unavailable (%s)", folder.name, type(exc).__name__)
+            failures.append((identity, type(exc).__name__))
+            logging.getLogger(__name__).warning("Extension %s unavailable (%s)", identity, type(exc).__name__)
     return tuple(result), tuple(standalone), tuple(failures)
 
 

@@ -183,7 +183,7 @@ def _mount_channels(registry, host):
     """Only expose a platform after validating the entire channel graph in isolation."""
     mounted = []
     for package in packages():
-        pending = ChannelPluginRegistry()
+        pending = ChannelPluginRegistry(store=registry.store)
         try:
             root = pending.register(PlatformSwitch(package.platform, package.label))
             package.channels(pending, host, package.parent)

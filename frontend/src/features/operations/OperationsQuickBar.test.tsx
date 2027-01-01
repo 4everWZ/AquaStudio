@@ -509,7 +509,7 @@ describe("IssuesPage", () => {
       vi.fn((input: RequestInfo | URL) => {
         const url = String(input);
         if (url.endsWith("/automation/agenda")) return Promise.resolve(jsonResponse(agendaFixture()));
-        if (url.endsWith("/api/v1/operations/account/bilibili")) {
+        if (url.endsWith("/api/v1/operations/account")) {
           return new Promise<Response>((resolve) => {
             resolveAccount = resolve;
           });

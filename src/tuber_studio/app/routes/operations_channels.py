@@ -17,6 +17,7 @@ from pydantic import Field
 from ...core.models import MAX_MEME_BYTES, StrictModel
 from ...core.sse import encode_event
 from ...infra.inference.providers import public_error
+from ...infra.platforms import packages
 from ...operations.channels.comments.workbench import (
     generation_task,
     list_queue,
@@ -107,61 +108,78 @@ def register_operations_channel_routes(app, store, account, comments, browsing, 
         account_id = account.display_account_id()
         return (account_id, actor["id"], actor["version"]) if account_id else None
 
-    # --- Bilibili Account (8) ---
-    @app.get(prefix + "/account/bilibili", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
-    async def account_status():
-        return account.status()
+    provider = next((p for p in packages() if p.creator), None)
 
-    @app.put(prefix + "/account/bilibili", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
-    async def account_settings(data: dict = Body(...)):
-        return await account.configure(data)
+    def active_provider():
+        return provider and browsing.runtime.plugins.enabled(provider.parent)
 
-    @app.post(prefix + "/account/bilibili/refresh", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
-    async def account_refresh():
-        return await account.refresh(maintain=True)
+    @app.get(prefix + "/account", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
+    async def creator_status():
+        if not active_provider():
+            return None
+        return {**account.status(), "platform_label": provider.label}
 
-    @app.post(prefix + "/account/bilibili/login", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
-    async def start_bilibili_login():
-        return await account.create_login()
-
-    @app.get(
-        prefix + "/account/bilibili/login/{identity}/image",
-        dependencies=deps,
-        responses=ERROR_RESPONSES,
-        tags=["operations"],
-    )
-    async def bilibili_login_image(identity: str):
-        try:
-            image = account.login_image(identity)
-        except ValueError as error:
-            raise HTTPException(404, str(error)) from None
-        return Response(image, media_type="image/png", headers={"Cache-Control": "no-store"})
-
-    @app.post(
-        prefix + "/account/bilibili/login/{identity}/poll",
-        dependencies=deps,
-        responses=ERROR_RESPONSES,
-        tags=["operations"],
-    )
-    async def poll_bilibili_login(identity: str):
-        return await account.poll_login(identity)
-
-    @app.delete(
-        prefix + "/account/bilibili/login/{identity}",
-        dependencies=deps,
-        responses=ERROR_RESPONSES,
-        tags=["operations"],
-    )
-    async def cancel_bilibili_login(identity: str):
-        return await account.cancel_login(identity)
-
-    @app.get(prefix + "/account/bilibili/avatar", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
+    @app.get(prefix + "/account/avatar", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
     async def account_avatar():
+        if not active_provider():
+            raise HTTPException(404, "平台账号不可用")
         try:
             image, mime = await account.avatar_image()
         except (ValueError, httpx.HTTPError):
             raise HTTPException(404, "账号头像暂时不可用") from None
         return Response(image, media_type=mime)
+
+    if provider:
+        account_path = prefix + "/account/" + provider.platform
+        app.get(account_path + "/avatar", dependencies=deps, responses=ERROR_RESPONSES,
+                tags=["operations"])(account_avatar)
+
+        @app.get(account_path, dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
+        async def account_status():
+            return account.status()
+
+        @app.put(account_path, dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
+        async def account_settings(data: dict = Body(...)):
+            return await account.configure(data)
+
+        @app.post(account_path + "/refresh", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
+        async def account_refresh():
+            return await account.refresh(maintain=True)
+
+        @app.post(account_path + "/login", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
+        async def start_creator_login():
+            return await account.create_login()
+
+        @app.get(
+            account_path + "/login/{identity}/image",
+            dependencies=deps,
+            responses=ERROR_RESPONSES,
+            tags=["operations"],
+        )
+        async def creator_login_image(identity: str):
+            try:
+                image = account.login_image(identity)
+            except ValueError as error:
+                raise HTTPException(404, str(error)) from None
+            return Response(image, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+        @app.post(
+            account_path + "/login/{identity}/poll",
+            dependencies=deps,
+            responses=ERROR_RESPONSES,
+            tags=["operations"],
+        )
+        async def poll_creator_login(identity: str):
+            return await account.poll_login(identity)
+
+        @app.delete(
+            account_path + "/login/{identity}",
+            dependencies=deps,
+            responses=ERROR_RESPONSES,
+            tags=["operations"],
+        )
+        async def cancel_creator_login(identity: str):
+            return await account.cancel_login(identity)
 
     # --- Comments & Workbench (17) ---
     @app.get(prefix + "/comments/videos", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])

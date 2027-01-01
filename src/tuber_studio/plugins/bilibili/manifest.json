@@ -1,4 +1,57 @@
 {
   "id": "bilibili",
-  "protocol_version": 2
+  "protocol_version": 2,
+  "visual_channels": [
+    {
+      "channel_id": "bilibili_dynamic",
+      "platform": "bilibili",
+      "latency_budget": "async_ok",
+      "deferred_generation_allowed": false,
+      "delivery_style": "bundled",
+      "max_attachments": 9,
+      "allowed_meme_scopes": [
+        "all_channels"
+      ],
+      "supports_comment_card": true,
+      "supports_evidence_plus_reaction": true,
+      "supports_like": true,
+      "default_aspect_ratio": "3:4"
+    },
+    {
+      "channel_id": "bilibili_comment",
+      "platform": "bilibili",
+      "latency_budget": "async_ok",
+      "deferred_generation_allowed": false,
+      "delivery_style": "bundled",
+      "max_attachments": 1,
+      "allowed_meme_scopes": [
+        "all_channels",
+        "interaction_only"
+      ],
+      "supports_like": true
+    },
+    {
+      "channel_id": "bilibili_dm",
+      "platform": "bilibili",
+      "latency_budget": "fast_preferred",
+      "deferred_generation_allowed": true,
+      "delivery_style": "separate_message",
+      "max_attachments": 1,
+      "allowed_meme_scopes": [
+        "all_channels",
+        "interaction_only"
+      ],
+      "supports_image_only": true
+    }
+  ],
+  "visual_aliases": {
+    "comment": "bilibili_comment",
+    "comments": "bilibili_comment",
+    "browsing": "bilibili_comment",
+    "direct_message": "bilibili_dm",
+    "messages": "bilibili_dm",
+    "dm": "bilibili_dm",
+    "dynamic": "bilibili_dynamic",
+    "dynamics": "bilibili_dynamic"
+  }
 }

@@ -377,7 +377,7 @@ describe("VideoContextTreeCard & Operations Phase B Enhancements", () => {
             character: { id: "aqua", name: "Aqua", display_name: "Aqua" },
           });
         }
-        if (url.endsWith("/api/v1/operations/account/bilibili")) {
+        if (url.endsWith("/api/v1/operations/account")) {
           return jsonResponse({ state: "logged_in", profile: { name: "Aqua官号" } });
         }
         return jsonResponse({ items: [] });

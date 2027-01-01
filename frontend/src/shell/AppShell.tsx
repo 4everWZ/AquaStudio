@@ -1,3 +1,4 @@
+import type { CreatorAccount } from "@/shared/ui/CreatorBadge";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ApiError, apiGet, apiPost, setUnauthorizedHandler } from "@/shared/api/client";
@@ -26,13 +27,12 @@ import { SubNav } from "./SubNav";
 import {
   TopStatusBar,
   type AutomationSummary,
-  type BilibiliAccountSummary,
 } from "./TopStatusBar";
 import { AdminWsClient } from "./ws/adminClient";
 
 const SIDEBAR_COLLAPSE_STORAGE_KEY = "aqua.sidebarCollapsed";
 
-type WorkspaceAccount = BilibiliAccountSummary & { profile?: { uid?: string | null } | null };
+type WorkspaceAccount = CreatorAccount & { profile?: { uid?: string | null } | null };
 
 export interface AppShellProps {
   renderRoute: (route: ParsedRoute) => ReactNode;
@@ -158,8 +158,8 @@ export function AppShell({
   const refreshShellBadges = useCallback(async () => {
     const results = await Promise.allSettled([
       apiGet<"/api/v1/operations/automation", AutomationSummary>("/api/v1/operations/automation"),
-      apiGet<"/api/v1/operations/account/bilibili", WorkspaceAccount>(
-        "/api/v1/operations/account/bilibili"
+      apiGet<"/api/v1/operations/account", WorkspaceAccount>(
+        "/api/v1/operations/account"
       ),
       apiGet<"/api/v1/operations/discovery/records", { issue_history?: Array<{ unread_occurrences?: number; occurrences?: number }> }>(
         "/api/v1/operations/discovery/records"
@@ -174,6 +174,13 @@ export function AppShell({
       );
     }
   }, []);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    const sync = () => { void refreshShellBadges(); };
+    window.addEventListener("tuber:control-sync", sync);
+    return () => window.removeEventListener("tuber:control-sync", sync);
+  }, [authenticated, refreshShellBadges]);
 
   const enterWorkspace = useCallback(async () => {
     setBootError("");

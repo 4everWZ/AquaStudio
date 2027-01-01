@@ -3398,6 +3398,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operations/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Creator Status */
+        get: operations["creator_status_api_v1_operations_account_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operations/account/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Account Avatar */
+        get: operations["account_avatar_api_v1_operations_account_avatar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operations/account/bilibili": {
         parameters: {
             query?: never;
@@ -3442,8 +3476,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start Bilibili Login */
-        post: operations["start_bilibili_login_api_v1_operations_account_bilibili_login_post"];
+        /** Start Creator Login */
+        post: operations["start_creator_login_api_v1_operations_account_bilibili_login_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3460,8 +3494,8 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Cancel Bilibili Login */
-        delete: operations["cancel_bilibili_login_api_v1_operations_account_bilibili_login__identity__delete"];
+        /** Cancel Creator Login */
+        delete: operations["cancel_creator_login_api_v1_operations_account_bilibili_login__identity__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3474,8 +3508,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Bilibili Login Image */
-        get: operations["bilibili_login_image_api_v1_operations_account_bilibili_login__identity__image_get"];
+        /** Creator Login Image */
+        get: operations["creator_login_image_api_v1_operations_account_bilibili_login__identity__image_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3493,8 +3527,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Poll Bilibili Login */
-        post: operations["poll_bilibili_login_api_v1_operations_account_bilibili_login__identity__poll_post"];
+        /** Poll Creator Login */
+        post: operations["poll_creator_login_api_v1_operations_account_bilibili_login__identity__poll_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -35220,6 +35254,190 @@ export interface operations {
             };
         };
     };
+    creator_status_api_v1_operations_account_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Invalid request parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cross-origin write forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict with active generation or environment */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream inference service error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    account_avatar_api_v1_operations_account_avatar_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Invalid request parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cross-origin write forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict with active generation or environment */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream inference service error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     account_status_api_v1_operations_account_bilibili_get: {
         parameters: {
             query?: never;
@@ -35502,7 +35720,7 @@ export interface operations {
             };
         };
     };
-    start_bilibili_login_api_v1_operations_account_bilibili_login_post: {
+    start_creator_login_api_v1_operations_account_bilibili_login_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -35594,7 +35812,7 @@ export interface operations {
             };
         };
     };
-    cancel_bilibili_login_api_v1_operations_account_bilibili_login__identity__delete: {
+    cancel_creator_login_api_v1_operations_account_bilibili_login__identity__delete: {
         parameters: {
             query?: never;
             header?: never;
@@ -35688,7 +35906,7 @@ export interface operations {
             };
         };
     };
-    bilibili_login_image_api_v1_operations_account_bilibili_login__identity__image_get: {
+    creator_login_image_api_v1_operations_account_bilibili_login__identity__image_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -35782,7 +36000,7 @@ export interface operations {
             };
         };
     };
-    poll_bilibili_login_api_v1_operations_account_bilibili_login__identity__poll_post: {
+    poll_creator_login_api_v1_operations_account_bilibili_login__identity__poll_post: {
         parameters: {
             query?: never;
             header?: never;

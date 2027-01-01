@@ -255,17 +255,16 @@ class OperationImages:
 
     def _channel_profile(self, channel: str) -> VisualChannelProfile:
         canonical = canonical_visual_channel_id(channel)
+        if channel in ("article", "social"):
+            canonical = "daily_digest"
         if self.plugins is not None and callable(getattr(self.plugins, "get_registry", None)):
             reg = self.plugins.get_registry("channel")
             if isinstance(reg, ChannelPluginRegistry):
-                try:
-                    return reg.resolve_visual_profile(canonical)
-                except ValueError:
-                    pass
+                return reg.resolve_visual_profile(canonical)
         builtin = BUILTIN_VISUAL_CHANNEL_PROFILES.get(canonical)
         if builtin is not None:
             return builtin.model_copy(deep=True)
-        return BUILTIN_VISUAL_CHANNEL_PROFILES["bilibili_dynamic"].model_copy(deep=True)
+        raise ValueError(f"Unknown visual channel profile: {channel!r}")
 
     def _image_backend(self) -> ImageBackendPlugin | None:
         if self.plugins is None or not callable(getattr(self.plugins, "get_registry", None)):

@@ -206,7 +206,7 @@ describe("AutomationSettingsPage zero-quota & OperationRecoveryPolicyForm", () =
         const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
 
         if (url === "/api/v1/operations/automation") return jsonResponse(currentStatus);
-        if (url === "/api/v1/operations/account/bilibili")
+        if (url === "/api/v1/operations/account")
           return jsonResponse({ state: "logged_in", configured: { sessdata: true, csrf: true } });
         if (url === "/api/v1/operations/discovery")
           return jsonResponse({ state: "off", discovery_source: { mode: "popular" } });
@@ -348,7 +348,7 @@ describe("AutomationSettingsPage zero-quota & OperationRecoveryPolicyForm", () =
             discovery_deferred: false,
           });
         }
-        if (url === "/api/v1/operations/account/bilibili") {
+        if (url === "/api/v1/operations/account") {
           return jsonResponse({ state: "logged_in", configured: { sessdata: true, csrf: true } });
         }
         if (url === "/api/v1/operations/discovery") {
@@ -423,7 +423,7 @@ describe("AutomationSettingsPage zero-quota & OperationRecoveryPolicyForm", () =
             discovery_deferred: false,
           });
         }
-        if (url === "/api/v1/operations/account/bilibili") {
+        if (url === "/api/v1/operations/account") {
           return jsonResponse({ state: "logged_in", configured: { sessdata: true, csrf: true } });
         }
         if (url === "/api/v1/operations/discovery") {
@@ -487,7 +487,7 @@ describe("AutomationSettingsPage zero-quota & OperationRecoveryPolicyForm", () =
             discovery_deferred: false,
           });
         }
-        if (url === "/api/v1/operations/account/bilibili") {
+        if (url === "/api/v1/operations/account") {
           return jsonResponse({ state: "logged_in", configured: { sessdata: true, csrf: true } });
         }
         if (url === "/api/v1/operations/discovery") {

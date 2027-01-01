@@ -9,7 +9,7 @@ import { LiveMusicPage } from "./LiveMusicPage";
 import { LiveScenePage } from "./LiveScenePage";
 import { LiveSettingsPage } from "./LiveSettingsPage";
 import styles from "./LiveWorkbench.module.css";
-import type { BilibiliAccountSnapshot } from "./types";
+import { CreatorBadge, type CreatorAccount } from "@/shared/ui/CreatorBadge";
 
 export type StandaloneView = "desk" | "interaction" | "scene" | "music" | "settings";
 
@@ -40,7 +40,7 @@ export function LiveStandaloneApp() {
   );
   const [authenticated, setAuthenticated] = useState(false);
   const [settings, setSettings] = useState<SystemSettings | null>(null);
-  const [account, setAccount] = useState<BilibiliAccountSnapshot | null>(null);
+  const [account, setAccount] = useState<CreatorAccount | null>(null);
   const [tokenInput, setTokenInput] = useState("");
   const [loginError, setLoginError] = useState("");
   const [submittingLogin, setSubmittingLogin] = useState(false);
@@ -69,8 +69,8 @@ export function LiveStandaloneApp() {
       setAuthenticated(true);
       setLoginError("");
       if (!embedded) {
-        void apiGet<"/api/v1/operations/account/bilibili", BilibiliAccountSnapshot>(
-          "/api/v1/operations/account/bilibili"
+        void apiGet<"/api/v1/operations/account", CreatorAccount>(
+          "/api/v1/operations/account"
         )
           .then((acc) => setAccount(acc))
           .catch(() => {});
@@ -161,7 +161,6 @@ export function LiveStandaloneApp() {
     );
   }
 
-  const profile = account?.profile;
 
   return (
     <div id="workspace" className={styles.standaloneShell} data-live-embedded={embedded ? "true" : undefined}>
@@ -182,25 +181,8 @@ export function LiveStandaloneApp() {
               </span>
             </a>
             <a href={studioPath("/#live")}>回到主工作台 ↗</a>
-            <div id="global-bilibili-account" className={styles.accountHeader}>
-              <a href={studioPath("/#accounts")} className="account-badge" aria-label="B站账号">
-                <span className="account-avatar">
-                  {profile?.avatar_url ? (
-                    <img
-                      src={studioPath("/api/v1/operations/account/bilibili/avatar")}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    <span aria-hidden="true">
-                      {profile?.name ? Array.from(profile.name)[0] : "B站"}
-                    </span>
-                  )}
-                </span>
-                <span className="account-badge-name">
-                  {profile?.name || (account?.state === "not_configured" ? "未配置" : "B站账号")}
-                </span>
-              </a>
+            <div className={styles.accountHeader}>
+              <CreatorBadge account={account} href={studioPath("/#accounts")} />
             </div>
           </header>
 

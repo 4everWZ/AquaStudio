@@ -579,6 +579,9 @@ def test_platform_toggle_retains_preferences_and_blocks_existing_work(client_wit
     assert registry.read_visual_profile("bilibili_comment") is None
     with pytest.raises(ValueError):
         registry.resolve_visual_profile("bilibili_comment")
+    with pytest.raises(ValueError):
+        runtime.operation_images._channel_profile("comment")
+    assert runtime.operation_images._channel_profile("video_asset").channel_id == "code_video"
     blocked = client.post("/api/v1/operations/account/bilibili/login")
     assert blocked.status_code in {400, 409, 422}
     assert registry.read_visual_profile("owner_chat")

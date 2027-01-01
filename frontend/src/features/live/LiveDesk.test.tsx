@@ -1157,7 +1157,7 @@ describe("LiveMusicPage and LiveSettingsPage", () => {
         if (url.endsWith("/api/v1/live/studio")) {
           return Response.json(makeStudioView());
         }
-        if (url.endsWith("/api/v1/operations/account/bilibili")) {
+        if (url.endsWith("/api/v1/operations/account")) {
           return Response.json({ state: "not_configured" });
         }
         return Response.json({});

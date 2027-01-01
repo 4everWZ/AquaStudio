@@ -254,7 +254,7 @@ describe("Stage2PipelineCards & AutomationDashboardPage", () => {
           discovery: Boolean(currentStatus.discovery?.enabled), inbox: Boolean(currentStatus.inbox?.enabled),
         }));
         if (url === "/api/v1/operations/automation") return jsonResponse(currentStatus);
-        if (url === "/api/v1/operations/account/bilibili")
+        if (url === "/api/v1/operations/account")
           return jsonResponse({ state: "logged_in", profile: { name: "鱼宝" } });
         if (url === "/api/v1/operations/discovery")
           return jsonResponse(currentStatus.discovery || { state: "off" });
@@ -360,7 +360,7 @@ describe("Stage2PipelineCards & AutomationDashboardPage", () => {
           discovery: Boolean(statusState.discovery?.enabled), inbox: Boolean(statusState.inbox?.enabled),
         }));
         if (url === "/api/v1/operations/automation") return jsonResponse(statusState);
-        if (url === "/api/v1/operations/account/bilibili")
+        if (url === "/api/v1/operations/account")
           return jsonResponse({ state: "logged_in", profile: { name: "鱼宝" } });
         if (url === "/api/v1/operations/discovery")
           return jsonResponse(statusState.discovery || { state: "off" });

@@ -86,7 +86,7 @@ describe("AppShell", () => {
         if (url.endsWith("/api/v1/operations/automation")) {
           return Response.json({ state: "off", policy: { enabled: false } });
         }
-        if (url.endsWith("/api/v1/operations/account/bilibili")) {
+        if (url.endsWith("/api/v1/operations/account")) {
           return Response.json({ state: "logged_in", profile: { name: "测试号" } });
         }
         if (url.endsWith("/api/v1/operations/discovery/records")) {
@@ -259,7 +259,7 @@ describe("AppShell", () => {
         if (url.endsWith("/api/v1/operations/automation")) {
           return Response.json({ state: "off", policy: { enabled: false } });
         }
-        if (url.endsWith("/api/v1/operations/account/bilibili")) {
+        if (url.endsWith("/api/v1/operations/account")) {
           return Response.json({ state: "logged_in", profile: { name: "测试号" } });
         }
         if (url.endsWith("/api/v1/operations/discovery/records")) {

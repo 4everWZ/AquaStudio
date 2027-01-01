@@ -182,7 +182,7 @@ describe("ChatPage", () => {
           u.includes("/memes") ||
           u.includes("/pets/") ||
           u.includes("/operations/automation") ||
-          u.includes("/operations/account/bilibili")
+          u.includes("/operations/account")
       );
     expect(extraHomeUrls).toEqual([]);
 
@@ -672,7 +672,7 @@ describe("ChatPage", () => {
             { status: 200, headers: { "Content-Type": "application/json" } }
           );
         }
-        if (url === "/api/v1/operations/account/bilibili") {
+        if (url === "/api/v1/operations/account") {
           return new Response(JSON.stringify({ state: "logged_in", profile: { name: "测试" } }), {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -863,7 +863,7 @@ describe("ChatPage", () => {
             { status: 200, headers: { "Content-Type": "application/json" } }
           );
         }
-        if (url === "/api/v1/operations/account/bilibili") {
+        if (url === "/api/v1/operations/account") {
           return new Response(JSON.stringify({ state: "logged_in", profile: { name: "主人" } }), {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -1195,7 +1195,7 @@ describe("ChatPage", () => {
         if (url === "/api/v1/agent/tasks/task-browser-1/browser") {
           return new Promise<Response>(() => {});
         }
-        if (url === "/api/v1/operations/account/bilibili") {
+        if (url === "/api/v1/operations/account") {
           return new Response(JSON.stringify({ state: "logged_in", profile: { name: "测试" } }), {
             status: 200,
             headers: { "Content-Type": "application/json" },
@@ -1324,7 +1324,7 @@ describe("ChatPage", () => {
         if (url === "/api/v1/agent/goals" && method === "GET") {
           return Response.json({ goals: goalsStore, active_summary: "active=1" });
         }
-        if (url === "/api/v1/operations/account/bilibili") {
+        if (url === "/api/v1/operations/account") {
           return Response.json({ state: "logged_in", profile: { name: "主人" } });
         }
         const actionMatch = /^\/api\/v1\/agent\/goals\/([^/]+)\/(pause|resume|approve|cancel)$/.exec(url);

@@ -8,6 +8,7 @@ from playwright.sync_api import expect, sync_playwright
 from tests.support.agenda_browser import run_browser_studio
 from tests.support.video_production import script
 from tuber_studio.agent.skills.remotion_video import PlanVideoScriptArgs
+from tuber_studio.core.channel_plugins import BUILTIN_VISUAL_CHANNEL_PROFILES, VISUAL_ALIASES
 from tuber_studio.core.observations import ObservationContext
 
 
@@ -49,7 +50,9 @@ def test_plugin_management_in_browser(settings, monkeypatch, tmp_path):
                 search = page.get_by_label("搜索插件")
                 switch = page.get_by_role("switch", name="哔哩哔哩", exact=True)
                 expect(page.get_by_role("switch", name="QQ", exact=True)).to_be_visible()
+                badge = page.locator("#top-account-badge")
                 if installed:
+                    expect(badge).to_be_visible()
                     search.fill("bilibili_sightings")
                     item = page.locator("article").filter(has=page.get_by_text("B 站观看与互动跟进", exact=True)).last
                     item.locator("summary").first.click()
@@ -68,8 +71,10 @@ def test_plugin_management_in_browser(settings, monkeypatch, tmp_path):
                     assert response.value.ok
                     expect(switch).to_have_attribute("aria-checked", "false")
                     expect(item.get_by_text("父级已停用", exact=False)).to_be_visible()
+                    expect(badge).to_have_count(0)
                 else:
                     expect(switch).to_have_count(0)
+                    expect(badge).to_have_count(0)
                     search.fill("schema_probe")
                     probe = page.locator("article").filter(has_text="本地表单验证")
                     probe.locator("summary").first.click()
@@ -91,6 +96,7 @@ def test_plugin_management_in_browser(settings, monkeypatch, tmp_path):
                     expect(switch).to_have_attribute("aria-checked", "true")
                     page.goto(origin + "/#accounts")
                     expect(login).to_be_visible()
+                    expect(badge).to_be_visible()
                 page.goto(origin + "/#videos/" + job["id"])
                 expect(page.get_by_role("tab", name="成片预览与发布")).to_be_visible()
                 assert not errors, errors
@@ -104,6 +110,8 @@ def test_plugin_management_in_browser(settings, monkeypatch, tmp_path):
         registry = runtime.plugins.get_registry("observation")
         assert registry.get_config("schema_probe") == {"limit": 17}
         assert not any("bilibili" in item.id for item in registry.list_meta())
+        assert not any("bilibili" in key for key in BUILTIN_VISUAL_CHANNEL_PROFILES)
+        assert not any("bilibili" in key for key in VISUAL_ALIASES.values())
         await registry.collect_plugin("schema_probe", ObservationContext())
         assert registry.get("schema_probe").observed == 17
 

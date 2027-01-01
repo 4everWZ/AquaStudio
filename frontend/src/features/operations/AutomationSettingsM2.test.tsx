@@ -158,7 +158,7 @@ describe("AutomationSettingsPage M2 extensions", () => {
         const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
         if (url === "/api/v1/control/overrides") return jsonResponse({ overrides: {} });
         if (url === "/api/v1/operations/automation") return jsonResponse(currentStatus);
-        if (url === "/api/v1/operations/account/bilibili") {
+        if (url === "/api/v1/operations/account") {
           return jsonResponse({ state: "logged_in", configured: { sessdata: true, csrf: true } });
         }
         if (url === "/api/v1/operations/discovery") {

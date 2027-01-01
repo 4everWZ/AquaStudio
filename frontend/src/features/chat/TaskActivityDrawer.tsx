@@ -1,3 +1,4 @@
+import { CreatorBadge, type CreatorAccount } from "@/shared/ui/CreatorBadge";
 import { memo, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost, apiPut, isAbortError, studioPath } from "@/shared/api/client";
 import { errorMessage } from "@/shared/lib/errors";
@@ -109,15 +110,6 @@ const STOPPABLE_STATES = new Set([
 ]);
 
 const ATTENTION_STATES = new Set(["needs_input", "awaiting_approval"]);
-
-const ACCOUNT_STATE_LABELS: Record<string, string> = {
-  not_configured: "未配置",
-  unverified: "未验证",
-  logged_in: "已登录",
-  expired: "已过期",
-  restricted: "受限",
-  error: "异常",
-};
 
 function formatTimeLabel(value: number | undefined): string {
   if (!value) return "";
@@ -337,14 +329,6 @@ function HistoricalEditionItem({
   );
 }
 
-interface BilibiliAccountInfo {
-  state?: string;
-  profile?: {
-    name?: string | null;
-    avatar_url?: string | null;
-  } | null;
-}
-
 export interface TaskActivityDrawerProps {
   open: boolean;
   section: ActivitySection;
@@ -371,7 +355,7 @@ export function TaskActivityDrawer({
   const [goalBusyId, setGoalBusyId] = useState<string | null>(null);
   const [taskDetail, setTaskDetail] = useState<AgentTask | null>(null);
   const [automationStatus, setAutomationStatus] = useState<OperationCapabilityStatus | null>(null);
-  const [accountInfo, setAccountInfo] = useState<BilibiliAccountInfo | null>(null);
+  const [accountInfo, setAccountInfo] = useState<CreatorAccount | null>(null);
   const [statusText, setStatusText] = useState("");
   const [subView, setSubView] = useState<SubView>({ kind: "main" });
   const [nestedEditing, setNestedEditing] = useState(false);
@@ -500,8 +484,8 @@ export function TaskActivityDrawer({
     setStatusText(`正在读取${tabNames[section]}…`);
     closeBtnRef.current?.focus();
     const accountController = new AbortController();
-    void apiGet<"/api/v1/operations/account/bilibili", BilibiliAccountInfo>(
-      "/api/v1/operations/account/bilibili",
+    void apiGet<"/api/v1/operations/account", CreatorAccount>(
+      "/api/v1/operations/account",
       { signal: accountController.signal }
     )
       .then(setAccountInfo)
@@ -755,13 +739,6 @@ export function TaskActivityDrawer({
       setFormBusy(false);
     }
   }
-
-  const profile = accountInfo?.profile;
-  const accountName =
-    profile?.name || (accountInfo?.state === "not_configured" ? "未绑定 B站" : "B站账号");
-  const accountState = accountInfo?.state
-    ? ACCOUNT_STATE_LABELS[accountInfo.state] || accountInfo.state
-    : "";
 
   const renderContent = () => {
     if (!open || section === "permissions") return null;
@@ -1553,25 +1530,7 @@ export function TaskActivityDrawer({
     >
       <header className="chat-activity-header">
         <h2 id="chat-activity-title">任务与权限</h2>
-        <a href="#accounts" id="chat-account-badge" className="account-badge" aria-label="B站账号">
-          <span className="account-avatar">
-            {profile?.avatar_url ? (
-              <img
-                src={studioPath("/api/v1/operations/account/bilibili/avatar")}
-                alt=""
-                referrerPolicy="no-referrer"
-              />
-            ) : (
-              <span aria-hidden="true">{profile?.name ? Array.from(profile.name)[0] : "B站"}</span>
-            )}
-          </span>
-          <span className="account-badge-name">{accountName}</span>
-          {accountState && (
-            <span className="account-state" data-state={accountInfo?.state || "unknown"}>
-              {accountState}
-            </span>
-          )}
-        </a>
+        <CreatorBadge id="chat-account-badge" account={accountInfo} />
         <button
           ref={closeBtnRef}
           id="chat-activity-close"

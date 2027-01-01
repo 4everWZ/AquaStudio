@@ -307,7 +307,7 @@ describe("MessagesCenterPanel & AutomationDashboardPage tab", () => {
         if (url === "/api/v1/operations/automation") {
           return jsonResponse({ state: "off", policy: { enabled: false, emergency: false } });
         }
-        if (url === "/api/v1/operations/account/bilibili") {
+        if (url === "/api/v1/operations/account") {
           return jsonResponse({ state: "logged_in", profile: { name: "测试号" } });
         }
         if (url === "/api/v1/account/stats?refresh=false") {

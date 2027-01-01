@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 from ...core.channel_plugins import (
     BUILTIN_VISUAL_CHANNEL_PROFILES,
+    VISUAL_ALIASES,
     ChannelPluginRegistry,
     VisualChannelProfile,
 )
@@ -36,23 +37,11 @@ from .gallery_search import (
 from .meme_attribution import attribution_allowed
 from .workstation_images import size_for_aspect_ratio
 
-_CHANNEL_ALIAS_MAP: dict[str, str] = {
-    "comment": "bilibili_comment",
-    "comments": "bilibili_comment",
-    "browsing": "bilibili_comment",
-    "direct_message": "bilibili_dm",
-    "messages": "bilibili_dm",
-    "dm": "bilibili_dm",
-    "dynamic": "bilibili_dynamic",
-    "dynamics": "bilibili_dynamic",
-    "video_asset": "code_video",
-}
-
 
 def canonical_visual_channel_id(channel_id: str) -> str:
     """Normalize internal channel aliases into canonical `VisualChannelProfile` IDs."""
     cleaned = str(channel_id or "").strip()
-    return _CHANNEL_ALIAS_MAP.get(cleaned, cleaned)
+    return VISUAL_ALIASES.get(cleaned, cleaned)
 
 
 def filter_gallery_candidates(

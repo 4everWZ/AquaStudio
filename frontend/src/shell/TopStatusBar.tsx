@@ -1,4 +1,4 @@
-import { studioPath } from "@/shared/api/client";
+import { CreatorBadge, type CreatorAccount } from "@/shared/ui/CreatorBadge";
 import type { SystemSettings, SystemStatus } from "@/shared/hooks/useAppSession";
 import { webCharacterName } from "@/shared/lib/errors";
 import styles from "@/shared/styles/workbench.module.css";
@@ -13,14 +13,6 @@ export interface AutomationSummary {
   } | null;
 }
 
-export interface BilibiliAccountSummary {
-  state?: string;
-  profile?: {
-    name?: string | null;
-    avatar_url?: string | null;
-  } | null;
-}
-
 export interface TopStatusBarProps {
   menuOpen: boolean;
   onToggleMenu: () => void;
@@ -29,7 +21,7 @@ export interface TopStatusBarProps {
   status: SystemStatus | null;
   settings: SystemSettings | null;
   automation: AutomationSummary | null;
-  account: BilibiliAccountSummary | null;
+  account: CreatorAccount | null;
   unreadIssuesCount: number;
 }
 
@@ -41,15 +33,6 @@ const AUTOMATION_LABELS: Record<string, string> = {
   running: "自主运营中",
   off: "自主运营已暂停",
   emergency: "已紧急停止",
-};
-
-const ACCOUNT_STATE_LABELS: Record<string, string> = {
-  not_configured: "未配置",
-  unverified: "待验证",
-  logged_in: "已登录",
-  expired: "已过期",
-  restricted: "受限",
-  error: "异常",
 };
 
 export function automationStateLabel(automation: AutomationSummary | null | undefined): string {
@@ -75,10 +58,6 @@ export function TopStatusBar({
   const charName = webCharacterName(status?.character) || "Aqua";
   const autoText = automationStateLabel(automation);
   const autoRunning = automation?.state === "running" && !automation.policy?.emergency;
-  const profile = account?.profile;
-  const accountName = profile?.name || (account?.state === "not_configured" ? "未绑定 B站" : "B站账号");
-  const accountState = account?.state ? ACCOUNT_STATE_LABELS[account.state] || account.state : "";
-
   return (
     <header className={`topbar win-command-bar ${styles.topbar}`} data-chat-hide="">
       <div className={`command-bar-left ${styles.topbarLeft}`}>
@@ -151,25 +130,7 @@ export function TopStatusBar({
           {unreadIssuesCount > 0 ? `告警与错误 · ${unreadIssuesCount}` : "告警与错误"}
         </a>
 
-        <a href="#accounts" id="top-account-badge" className="account-badge" aria-label="B站账号">
-          <span className="account-avatar">
-            {profile?.avatar_url ? (
-              <img
-                src={studioPath("/api/v1/operations/account/bilibili/avatar")}
-                alt=""
-                referrerPolicy="no-referrer"
-              />
-            ) : (
-              <span aria-hidden="true">{profile?.name ? Array.from(profile.name)[0] : "B站"}</span>
-            )}
-          </span>
-          <span className="account-badge-name">{accountName}</span>
-          {accountState && (
-            <span className="account-state" data-state={account?.state || "unknown"}>
-              {accountState}
-            </span>
-          )}
-        </a>
+        <CreatorBadge account={account} id="top-account-badge" />
       </div>
     </header>
   );

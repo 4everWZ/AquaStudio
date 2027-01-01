@@ -10,6 +10,7 @@ from pydantic import Field
 
 from .errors import PlatformRejected
 from .models import MAX_MEME_BYTES, StrictModel
+from .plugin_manifests import bundled_manifests
 from .plugins import PluginHealth, PluginMeta, PluginRegistry
 from .store import dump
 
@@ -171,39 +172,6 @@ BUILTIN_VISUAL_CHANNEL_PROFILES: dict[str, VisualChannelProfile] = {
         max_attachments=1,
         allowed_meme_scopes=["all_channels", "interaction_only"],
     ),
-    "bilibili_dynamic": VisualChannelProfile(
-        channel_id="bilibili_dynamic",
-        supports_like=True,
-        platform="bilibili",
-        latency_budget="async_ok",
-        deferred_generation_allowed=False,
-        delivery_style="bundled",
-        max_attachments=9,
-        allowed_meme_scopes=["all_channels"],
-        supports_comment_card=True,
-        supports_evidence_plus_reaction=True,
-        default_aspect_ratio="3:4",
-    ),
-    VIDEO_COMMENT_CHANNEL: VisualChannelProfile(
-        channel_id=VIDEO_COMMENT_CHANNEL,
-        supports_like=True,
-        platform="bilibili",
-        latency_budget="async_ok",
-        deferred_generation_allowed=False,
-        delivery_style="bundled",
-        max_attachments=1,
-        allowed_meme_scopes=["all_channels", "interaction_only"],
-    ),
-    "bilibili_dm": VisualChannelProfile(
-        channel_id="bilibili_dm",
-        supports_image_only=True,
-        platform="bilibili",
-        latency_budget="fast_preferred",
-        deferred_generation_allowed=True,
-        delivery_style="separate_message",
-        max_attachments=1,
-        allowed_meme_scopes=["all_channels", "interaction_only"],
-    ),
     "daily_digest": VisualChannelProfile(
         channel_id="daily_digest",
         platform="studio",
@@ -225,6 +193,35 @@ BUILTIN_VISUAL_CHANNEL_PROFILES: dict[str, VisualChannelProfile] = {
         default_aspect_ratio="16:9",
     ),
 }
+
+
+def _load_visual_declarations():
+    aliases = {"video_asset": "code_video"}
+    failures = set()
+    for manifest in bundled_manifests()[0]:
+        try:
+            profiles = {}
+            platform = manifest.get("platform", manifest["id"])
+            for raw in manifest.get("visual_channels", ()):
+                profile = VisualChannelProfile.model_validate(raw)
+                if (profile.platform != platform or profile.channel_id in profiles
+                        or profile.channel_id in BUILTIN_VISUAL_CHANNEL_PROFILES or profile.channel_id in aliases):
+                    raise ValueError("invalid visual channel")
+                profiles[profile.channel_id] = profile
+            names = manifest.get("visual_aliases", {})
+            if not isinstance(names, dict) or any(
+                name in aliases or name in profiles or name in BUILTIN_VISUAL_CHANNEL_PROFILES or key not in profiles
+                for name, key in names.items()
+            ):
+                raise ValueError("invalid visual aliases")
+            aliases.update(names)
+            BUILTIN_VISUAL_CHANNEL_PROFILES.update(profiles)
+        except (TypeError, ValueError):
+            failures.add(manifest["id"])
+    return aliases, failures
+
+
+VISUAL_ALIASES, INVALID_VISUAL_PACKAGES = _load_visual_declarations()
 
 
 class PlatformSwitch:

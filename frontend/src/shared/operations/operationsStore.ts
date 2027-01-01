@@ -202,8 +202,8 @@ class OperationsStoreImpl {
   async refreshAccount(): Promise<BilibiliAccountSnapshot | null> {
     const seq = ++this.accountRequestSeq;
     try {
-      const account = await apiGet<"/api/v1/operations/account/bilibili", BilibiliAccountSnapshot>(
-        "/api/v1/operations/account/bilibili"
+      const account = await apiGet<"/api/v1/operations/account", BilibiliAccountSnapshot>(
+        "/api/v1/operations/account"
       );
       if (seq === this.accountRequestSeq) {
         this.update({ account });

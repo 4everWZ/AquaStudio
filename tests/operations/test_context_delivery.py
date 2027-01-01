@@ -154,6 +154,7 @@ def test_profile_clear_or_opt_out_never_reintroduces_unsent_memory(comments):
 def test_dynamic_public_mark_and_cached_summary_do_not_launder_an_unsent_memory(comments, monkeypatch):
     from tuber_studio.core.identity import identity_snapshot
     from tuber_studio.operations.channels.dynamics import Dynamics
+    from tuber_studio.operations.channels.dynamics.repository import memory_fingerprint
 
     _, _, _, text, _ = original_and_draft(comments, status="rejected")
     runtime, store, char = comments.runtime, comments.store, comments.runtime.character
@@ -161,7 +162,7 @@ def test_dynamic_public_mark_and_cached_summary_do_not_launder_an_unsent_memory(
                         identity_snapshot({"account_uid": "100"}, character or char))
     dynamics = Dynamics(comments.settings, store, runtime, comments)
     source = store.one("SELECT * FROM grounded_memory WHERE role='assistant'")
-    store.execute("INSERT INTO dynamic_memory_public VALUES(?,?,?)", (source["id"], dynamics._memory_fingerprint(source), time.time()))
+    store.execute("INSERT INTO dynamic_memory_public VALUES(?,?,?)", (source["id"], memory_fingerprint(source), time.time()))
     old_source = {"id": f"memory:{source['id']}", "type": "public_memory", "fictional": True, "text": text}
     store.execute("INSERT INTO dynamic_memory_summaries VALUES(?,?,?,?,?,?,?,?)",
                   (char["id"], char["version"], dynamics.memory_summary.signature([old_source]),
