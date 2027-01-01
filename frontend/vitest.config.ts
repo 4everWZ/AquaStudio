@@ -1,19 +1,23 @@
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
-
-const frontendDir = path.dirname(fileURLToPath(import.meta.url));
+import { frontendDir, hostResolve } from "./vite.host";
 
 export default defineConfig({
   root: frontendDir,
   plugins: [react()],
-  server: { fs: { allow: [frontendDir, path.resolve(frontendDir, "../src/tuber_studio/plugins")] } },
-  resolve: {
-    dedupe: ["react", "react-dom", "@testing-library/react", "vitest"],
-    alias: {
-      "@": path.resolve(frontendDir, "src"),
+  server: {
+    fs: {
+      allow: [
+        frontendDir,
+        path.resolve(frontendDir, "../src/tuber_studio/plugins"),
+        path.resolve(frontendDir, "../remotion-studio/src"),
+      ],
     },
+  },
+  resolve: {
+    ...hostResolve,
+    dedupe: [...hostResolve.dedupe, "@testing-library/react", "vitest"],
   },
   test: {
     environment: "jsdom",

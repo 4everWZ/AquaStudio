@@ -1,9 +1,8 @@
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import { frontendDir, hostResolve } from "./vite.host";
 
-const frontendDir = path.dirname(fileURLToPath(import.meta.url));
 const entriesDir = path.resolve(frontendDir, "entries");
 const outDir = path.resolve(frontendDir, "../src/tuber_studio/web_dist");
 
@@ -35,12 +34,7 @@ export default defineConfig(({ command }) => ({
   publicDir: path.resolve(frontendDir, "public"),
   base: command === "build" ? "static/" : "/",
   plugins: [react(), ...(command === "build" ? [flattenEntriesAndRelativeStaticBase()] : [])],
-  resolve: {
-    dedupe: ["react", "react-dom", "remotion"],
-    alias: {
-      "@": path.resolve(frontendDir, "src"),
-    },
-  },
+  resolve: hostResolve,
   server: {
     host: "127.0.0.1",
     fs: { allow: [path.resolve(frontendDir, "..")] },
