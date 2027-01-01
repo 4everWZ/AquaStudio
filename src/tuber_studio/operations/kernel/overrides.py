@@ -28,6 +28,8 @@ _PUBLICATION_TARGETS: frozenset[str] = frozenset(
         "browsing.dynamic_like_auto_publish",
         "messages.auto_send",
         "dynamics.auto_publish",
+        "dynamics.share_late_chat_fact",
+        "dynamics.share_workbench_late_chat_fact",
     }
 )
 OPERATION_T2_TARGETS = _PUBLICATION_TARGETS.union(

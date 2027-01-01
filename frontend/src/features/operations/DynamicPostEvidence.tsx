@@ -4,6 +4,7 @@ import { apiRequest, studioPath } from "@/shared/api/client";
 import { useAppSession } from "@/shared/hooks/useAppSession";
 import { illustrationStatus, illustrationUrl } from "@/shared/lib/operationImage";
 import { defaultMemePreviewUrl } from "@/shared/ui/MemePickerModal";
+import { OriginalDraftImageButton } from "@/shared/ui/OriginalDraftImageButton";
 import { collectDeduplicatedCardLinks, extractBvid, formatDateTime, safeHttpsUrl, SourceItemsList } from "./DynamicSources";
 import type { DynamicPost } from "./types";
 import styles from "./operations.module.css";
@@ -23,12 +24,15 @@ export interface DynamicReviewInput {
 }
 
 export function DynamicPostEvidence({
-  activePost, activeDraftText, isSelectedEditable, busy, setMemePickerOpen, submitPostReview,
+  activePost, activeDraftText, isSelectedEditable, busy, setMemePickerOpen, submitPostReview, setBusy, onOriginalSaved, onOriginalError,
 }: {
   activePost: DynamicPost;
   activeDraftText: string;
   isSelectedEditable: boolean;
   busy: boolean;
+  setBusy: (busy: boolean) => void;
+  onOriginalSaved: (post: DynamicPost) => void | Promise<void>;
+  onOriginalError: (error: string) => void;
   setMemePickerOpen: (open: boolean) => void;
   submitPostReview: (post: DynamicPost, payload: DynamicReviewInput, message: string) => Promise<void>;
 }) {
@@ -171,6 +175,10 @@ export function DynamicPostEvidence({
 
         {isSelectedEditable && (
           <div className="row-actions" style={{ marginTop: 6 }}>
+            <OriginalDraftImageButton<DynamicPost>
+              postId={activePost.id} reviewKey={activePost.review_key} busy={busy}
+              setBusy={setBusy} onSaved={onOriginalSaved} onError={onOriginalError}
+            />
             <button
               type="button"
               data-dynamic-pick-meme=""

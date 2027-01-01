@@ -1,14 +1,16 @@
 """A callback acknowledges only after the event and its resume point commit."""
 
 import asyncio
+import json
 import time
 from uuid import uuid4
 
+from ...core.contact_restrictions import contact_restriction
 from ...core.social import Batch, SessionExpired, VerifiedDirectMessageEvent, Webhook
 from .accounts import caps
 from .approvals import is_approval_code_text
 from .identity import has_owner_challenge
-from .threads import inbound_reason
+from .threads import inbound_reason, visual_received
 
 
 class Inbox:
@@ -86,6 +88,16 @@ class Inbox:
                 ):
                     continue
                 reason = inbound_reason(t, a, e)
+                if not reason and e.scope == "direct" and contact_restriction(
+                        self.store, a["platform"], a["account_id"], e.peer, channel):
+                    reason = "对端此前明确阻断联系，停止自动回应"
+                visuals = e.visuals if not reason and not e.voice and visual_received(a, e.scope) else []
+                original_context = dict(e.context)
+                if not visuals:
+                    original_context.pop("visual_sources", None)
+                    original_context.pop("visual_proof", None)
+                visual_audit = {"has_visual": True, "visuals": [{"kind": v.kind, "hint": v.hint,
+                    "status": "pending" if v.readable else "metadata_only"} for v in visuals]} if e.visuals and not reason else {}
                 state = "blocked" if reason else "received"
                 text = e.text if not reason and not e.voice else ""
                 if e.kind in {"joined", "left"}:
@@ -107,7 +119,7 @@ class Inbox:
                         )
                         self._revoke_channel_overrides(db, channel)
                         self._revoke_channel_approvals(db, channel, "号主已离开私聊")
-                elif e.conversational and not reason and not e.voice and has_owner_challenge(e.text):
+                elif e.conversational and not reason and not e.voice and not e.visuals and has_owner_challenge(e.text):
                     ok = self.prove(db, t, a, e)
                     state, reason, text = (
                         ("command" if ok else "blocked"),
@@ -120,8 +132,8 @@ class Inbox:
                 event_at = e.at or time.time()
                 db.execute(
                     """INSERT INTO social_messages(id,thread,direction,wire_id,sender,name,text,at,
-                   mentioned,forwarded,quote,state,reason,context,grant,voice,source_kind)
-                   VALUES(?,?,'in',?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   mentioned,forwarded,quote,state,reason,context,grant,voice,source_kind,audit)
+                   VALUES(?,?,'in',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
                         mid,
                         t["id"],
@@ -135,16 +147,18 @@ class Inbox:
                         e.quote,
                         state,
                         reason,
-                        self.secrets.seal(e.context) if state == "received" else "",
+                        self.secrets.seal(original_context) if state == "received" else "",
                         self.guard_key(t, a),
                         e.voice and e.conversational,
                         e.source_kind,
+                        json.dumps(visual_audit, ensure_ascii=False) if state == "received" and visual_audit else "",
                     ),
                 )
-                if state == "received" and not e.voice:
+                if state == "received" and not e.voice and text:
                     observations.append((e, mid))
                     if (
                         e.scope == "direct"
+                        and not e.visuals
                         and a["owner"]
                         and a["binding"]
                         and e.sender == a["owner"]
@@ -241,7 +255,7 @@ class Inbox:
             if self.guard_key(t, a) != m["grant"]:
                 self.mark(mid, "blocked", "身份或会话权限已变化")
                 return
-            if not m["voice"] and is_approval_code_text(m["text"]):
+            if not m["voice"] and not json.loads(m["audit"] or "{}").get("has_visual") and is_approval_code_text(m["text"]):
                 if await self.try_approval_code(t, a, m):
                     return
             if m["at"] < a["granted_at"]:

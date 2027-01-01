@@ -9,13 +9,13 @@ import wave
 import httpx
 import pysilk
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from tests.support.social_media_wire import QQ_SESSION as _SESSION
+from tests.support.social_media_wire import QQ_STAMP as _STAMP
+from tests.support.social_media_wire import qq_dispatch as _dispatch
 from tuber_studio.core.social import MAX_SOCIAL_VOICE_BYTES, Outbound, SocialVoice
 from tuber_studio.infra.platforms.qq import QQChannel, webhook
 
-_SESSION = {"app_id": "test", "secret": "fixture-secret"}
-_STAMP = "1725442341"
 _WAV_URL = "https://qqbot.ugcimg.cn/uservoice/example.wav"
 
 
@@ -27,30 +27,6 @@ def _wav():
         file.setframerate(16000)
         file.writeframes(b"\x00\x00" * 16000)
     return output.getvalue()
-
-
-def _dispatch(attachment, *, group=False, kind=None, message_type=0, text=""):
-    payload = {
-        "op": 0,
-        "t": kind or ("GROUP_AT_MESSAGE_CREATE" if group else "C2C_MESSAGE_CREATE"),
-        "d": {
-            "id": "wire",
-            "group_openid": "room",
-            "author": {"member_openid": "member"} if group else {"user_openid": "peer"},
-            "content": text,
-            "timestamp": "2026-07-21T10:00:00+08:00",
-            "message_type": message_type,
-            "attachments": [attachment],
-        },
-    }
-    body = json.dumps(payload, ensure_ascii=False).encode()
-    seed = (_SESSION["secret"].encode() * 32)[:32]
-    signature = Ed25519PrivateKey.from_private_bytes(seed).sign(_STAMP.encode() + body).hex()
-    return {
-        "X-Bot-Appid": _SESSION["app_id"],
-        "X-Signature-Timestamp": _STAMP,
-        "X-Signature-Ed25519": signature,
-    }, body
 
 
 @pytest.mark.parametrize("group", [False, True])

@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 import math
-import operator
 import re
 import time
 import traceback
@@ -12,10 +11,9 @@ from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 from uuid import UUID, uuid4, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel
 
 from ...core.meter import GenerationBudgetExceeded
 from ...core.store import dump
@@ -24,69 +22,18 @@ from ...infra.inference.reasoning import current_efforts, effort_scope
 from ..creative.workspace import CreativeWorkspace
 from . import delegation as task_delegation
 from .archived_video import ArchiveUnavailable
-from .delivery import LABELS, DelegationError, deliver_from_receipts, waiting_delivery
+from .delivery import EVENT_GRANT_REVOKED, LABELS, DelegationError, deliver_from_receipts, waiting_delivery
+from .edition_sources import edition_sources_available, read_edition_reference, record_edition_sources
 from .identity import TaskIdentity
+from .planning import MAX_STEPS, PlannedStep, TaskDecision
 from .public_sources import restriction_messages
 from .subagents import SubagentCoordinator, TaskBudget
 from .task_archive import restore_current, task_fields
 from .video_scope import selection_plan, video_binding
 
-MAX_STEPS = 8
 log = logging.getLogger(__name__)
 _TOOL_NAME = re.compile(r"\b[a-z][a-z0-9]*_[a-z0-9_]+\b", re.ASCII)
 ACTIVE_TASK_EXECUTION: ContextVar[str | None] = ContextVar("active_task_execution", default=None)
-
-
-class TaskDecision(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    action: Literal["tool", "finish", "ask"]
-    tool: str = ""
-    arguments: dict = Field(default_factory=dict)
-    message: str = Field(default="", max_length=12000)
-
-
-class ReceiptCondition(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    tool: str
-    path: str = Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_.]*$", max_length=128)
-    operator: Literal["eq", "ne", "gt", "ge", "lt", "le", "exists", "missing"]
-    value: str | int | float | bool | None = None
-
-    def evaluate(self, steps):
-        result = next((step["result"] for step in reversed(steps)
-                       if step["tool"] == self.tool and "result" in step), None)
-        if result is None:
-            return None
-        for key in self.path.split("."):
-            if not isinstance(result, dict) or key not in result:
-                return True if self.operator == "missing" else False if self.operator == "exists" else None
-            result = result[key]
-        if self.operator in {"exists", "missing"}:
-            return self.operator == "exists"
-        if self.operator in {"eq", "ne"}:
-            equal = type(result) is type(self.value) and result == self.value
-            return equal if self.operator == "eq" else not equal
-        if type(result) not in {int, float} or type(self.value) not in {int, float}:
-            return None
-        return {"gt": operator.gt, "ge": operator.ge, "lt": operator.lt, "le": operator.le}[self.operator](
-            result, self.value,
-        )
-
-
-class PlannedStep(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    tool: str
-    condition: ReceiptCondition | None = None
-
-
-class TaskPlan(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    steps: list[PlannedStep] = Field(max_length=MAX_STEPS)
-    question: str = Field(default="", max_length=1000)
 
 
 @dataclass(frozen=True)
@@ -150,8 +97,10 @@ class TaskRuntime:
         self.edit_delivery = None
         self.tool_continuations = {}
         self.record_chat_delivery = None
+        self.notify_activity = lambda: None
         self.validate_private_read = None
         self.validate_recall_read = None
+        self.validate_event_grant = None
         self.read_parallelism = lambda: 2
         self.tools: dict[str, Tool] = {}
         self.wake = asyncio.Event()
@@ -233,8 +182,11 @@ class TaskRuntime:
         try:
             self._validate_reads(task["steps"], task["plan"])
         except ValueError:
-            return result | {"steps": [step for step in task["steps"] if step["tool"] == "owner_attachment"],
-                             "message": "引用的私有记忆已变化。"}
+            event = task_delegation.event_grant(task)
+            message = "引用的私有成果已变化。" if event else "引用的私有记忆已变化。"
+            visible_tools = {"owner_attachment", "comment_received", "inbox_received"} if event else {"owner_attachment"}
+            return result | {"steps": [step for step in task["steps"] if step["tool"] in visible_tools],
+                             "message": message}
         if isinstance(task["plan"], dict) and (memory := task["plan"].get("editor_memory")):
             result["memory_citations"] = memory["memory_citations"]
         if result["status"] in {"queued", "running", "waiting"}:
@@ -356,6 +308,7 @@ class TaskRuntime:
             if subagent_budget is not None:
                 self.subagents.configure(task, subagent_budget, creating=True)
         self.wake.set()
+        self.notify_activity()
         return task
 
     async def close_goal(self, identity, confirmed):
@@ -540,6 +493,7 @@ class TaskRuntime:
             if change["plan"] is None:
                 change["plan"] = {"backend": "responses", "prior_goals": [task["goal"]]}
             change["plan"]["delegation_brief"] = delegation
+        task_delegation.carry_event_grant(task, change)
         if change["plan"] and task_delegation.uses_responses(task) and video_binding(task) != video_binding(task | change):
             change["plan"].pop("previous_delivery", None)
         if not replace_goal and change["plan"] and task_delegation.uses_responses(task) and video_binding(task) == video_binding(task | change):
@@ -615,9 +569,9 @@ class TaskRuntime:
             sources.append(plan["editor_memory"])
         return [source["memory_use"] for source in sources if source.get("memory_use")]
 
-    def edition_recallable(self, task_id, revision):
+    def edition_recallable(self, task_id, revision, *, historical=False):
         return (self._edition_memory_available(task_id, revision)
-                and self._edition_sources_available(task_id, revision))
+                and self._edition_sources_available(task_id, revision, historical=historical))
 
     def _edition_memory_available(self, task_id, revision):
         uses = self.store.get(f"private_edition_memory:{task_id}:{revision}", [])
@@ -631,23 +585,18 @@ class TaskRuntime:
         return True
 
     def recall_edition_available(self, task_id, revision):
-        if not self.store.get(f"edition_recall_sources:{task_id}:{revision}"):
+        if not (self.store.get(f"edition_recall_sources:{task_id}:{revision}")
+                or self.store.get(f"edition_event_reference:{task_id}:{revision}")):
             return True
-        return self.edition_recallable(task_id, revision)
+        return self.edition_recallable(task_id, revision, historical=True)
 
-    def _edition_sources_available(self, task_id, revision):
-        recall = self.store.get(f"edition_recall_sources:{task_id}:{revision}")
-        if not recall:
-            return True
-        if not self.validate_recall_read:
-            return False
-        try:
-            self.validate_recall_read(recall)
-        except ValueError:
-            return False
-        return True
+    def _edition_sources_available(self, task_id, revision, *, historical=False):
+        return edition_sources_available(self, task_id, revision, historical=historical)
 
     def _validate_reads(self, steps, plan):
+        binding = ((plan.get("event_grant") or {}).get("prior_artifact") if isinstance(plan, dict) else None)
+        if binding and not read_edition_reference(self, binding):
+            raise ValueError("引用的私有成果已变化")
         if self.validate_recall_read:
             for step in steps:
                 if step["tool"] == "recall_memory" and (result := step.get("result")) and result.get("recall_scope"):
@@ -658,7 +607,13 @@ class TaskRuntime:
                     raise ValueError("私有记忆写作的工具范围已变化")
                 self.validate_private_read(use)
 
+    def event_granted(self, task):
+        return not task_delegation.event_grant(task) or bool(self.validate_event_grant and self.validate_event_grant(task))
+
     def _save(self, task, **changes):
+        if task_delegation.check_event_transition(task, changes) and not self.event_granted(task):
+            self._persist(task, {'status': 'failed', 'message': EVENT_GRANT_REVOKED})
+            return False
         if "revision" not in changes and not task["pending_control"]:
             self._validate_reads(changes.get("steps", task["steps"]), changes.get("plan", task["plan"]))
         return self._persist(task, changes)
@@ -692,12 +647,7 @@ class TaskRuntime:
                 if uses:
                     database.execute("INSERT OR IGNORE INTO kv VALUES(?,?)",
                                      (f"private_edition_memory:{task['id']}:{task['revision']}", dump(uses)))
-                recalled = [s["result"] for s in steps if s["tool"] == "recall_memory"
-                            and (s.get("result") or {}).get("recall_scope")]
-                if recalled:
-                    refs = recalled[-1] | {"items": [item for result in recalled for item in result["items"]]}
-                    database.execute("INSERT OR IGNORE INTO kv VALUES(?,?)",
-                                     (f"edition_recall_sources:{task['id']}:{task['revision']}", dump(refs)))
+                record_edition_sources(database, task, steps)
             status = changes.get("status")
             notify_waiting = status == "waiting" and waiting_delivery(steps)
             fixed_cancelled = status == "cancelled" and (task["plan"] == {"backend": "fixed"} or any(
@@ -710,6 +660,8 @@ class TaskRuntime:
                                               status, steps, changes["updated"])
             elif applied and changes.get("status") and changes["status"] != task["status"]:
                 database.execute("DELETE FROM creative_attention WHERE task_id=?", (task["id"],))
+            if applied and status and (status != task["status"] or changes.get("revision")):
+                self.notify_activity()
             return applied
 
     def start(self):
@@ -773,6 +725,8 @@ class TaskRuntime:
             with effort_scope(current_efforts(self.store)["subagent_effort"]), self.subagents.meter(task):
                 if task["pending_control"]:
                     await self._finish_control(task)
+                elif not self.event_granted(task):
+                    self._persist(task, {"status": "failed", "message": EVENT_GRANT_REVOKED})
                 else:
                     self._validate_reads(task["steps"], task["plan"])
                     if self.subagents.child(task["id"]):
@@ -792,6 +746,9 @@ class TaskRuntime:
                         Path(site.filename).name, site.lineno, site.name)
             fresh = self.executable(task["id"])
             if fresh and fresh["revision"] == task["revision"] and fresh["status"] != "paused":
+                if not self.event_granted(fresh):
+                    self._persist(fresh, {"status": "failed", "message": EVENT_GRANT_REVOKED})
+                    return
                 try:
                     self._validate_reads(fresh["steps"], fresh["plan"])
                 except ValueError:
@@ -934,6 +891,8 @@ class TaskRuntime:
             ACTIVE_TASK_EXECUTION.reset(token)
 
     async def _invoke_scoped(self, task, step, context, goal):
+        if not self.event_granted(task):
+            return step | {'result': {'error': EVENT_GRANT_REVOKED}}, 'queued', time.time()
         if not self.subagents.allows_tool(task, step["tool"]):
             raise PermissionError("子代理工具授权已变化")
         tool = self.tools[step["tool"]]

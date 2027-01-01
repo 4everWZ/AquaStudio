@@ -56,6 +56,12 @@ export interface MemoryUpdatedItem {
 
 export interface ChatTurn {
   request_id: string;
+  created_at?: number;
+  message_id?: string | null;
+  assistant_message_id?: string | null;
+  execution?: { execution_id: string; status: "queued" | "running" | "dispatching" | "completed" | "failed" | "cancelled"; retryable?: boolean };
+  reply_anchor?: { message_id: string; text?: string; unavailable?: boolean };
+  submission?: Omit<ChatSubmissionPayload, "message">;
   message?: string;
   assistant_only?: boolean;
   hidden?: boolean;
@@ -144,6 +150,7 @@ export interface VideoSelectionInput {
 
 export interface ChatSubmissionPayload {
   message: string;
+  reply_to_message_id?: string;
   intent?: {
     action: string;
     topic?: string;
@@ -151,6 +158,7 @@ export interface ChatSubmissionPayload {
   };
   video_selection?: VideoSelectionInput;
   opened_artifact?: OpenedArtifactRef;
+  creative_goal_id?: string;
 }
 
 export interface ChatRequestPayload extends ChatSubmissionPayload {
@@ -296,6 +304,8 @@ export interface GoalEventState {
   enabled: boolean;
   sender_uid?: string | null;
   after_reply?: string | null;
+  prior_artifact?: OpenedArtifactRef | null;
+  prior_artifact_available?: boolean;
   revision: number;
 }
 
@@ -307,6 +317,12 @@ export interface GoalCommentEventState {
   enabled: boolean;
   resource?: string | null;
   root_id?: string | null;
+  author_uid?: string | null;
+  contains_all?: string[];
+  require_https_link?: boolean;
+  after_reply?: string | null;
+  prior_artifact?: OpenedArtifactRef | null;
+  prior_artifact_available?: boolean;
   revision: number;
 }
 

@@ -39,6 +39,7 @@ class VisualChannelProfile(StrictModel):
     supports_generated_illustration: bool = True
     supports_image_only: bool = False
     supports_image_with_text: bool = True
+    supports_meme_credit: bool = False
     supports_native_emoji: bool = False
     supports_like: bool = False
     supports_dislike: bool = False

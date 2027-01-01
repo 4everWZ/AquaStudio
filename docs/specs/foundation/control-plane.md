@@ -40,7 +40,7 @@
 
 ## 二、四域注册清单与字段边界
 
-`ControlRegistry.for_runtime(runtime)` 统一注册以下 4 个控制域，并作为 `workbench_tools.capabilities(runtime)` 动态能力目录的唯一真相源：
+`ControlRegistry.for_runtime(runtime)` 统一注册以下 4 个普通控制域，作为 `workbench_tools.capabilities(runtime)` 中普通控制项的权威目录；资源提案使用原独立 `ResourceService`：
 
 | 控制域 | Provider 与覆盖存储 | 核心可调项与动作 | 领域内部保留项（`*_INTERNAL_ONLY_FIELDS`） |
 | --- | --- | --- | --- |
@@ -52,6 +52,10 @@
 号主通过 Chat 或设置页修改 `system.reasoning.chat_effort` 和 `system.reasoning.subagent_effort`，分别控制前台与子代理，均为持久 T0，缺省为 `high`。`GET /api/v1/control/reasoning` 返回已保存偏好与当前模型实报档位，`PATCH` 只更新指定项。提交和撤销均在首项写入前校验整批所需档位，模型卡不可用时保留原值。
 
 角色活动状态、后台记忆整理和私聊视觉自锚（`visual_self_anchor_enabled`）默认启用，角色虚构日常默认关闭。其中活动状态、记忆整理和虚构日常的取材、公开资格及撤回沿[常驻 Agent 契约](agent-runtime.md)。
+
+动态的 `dynamics.share_late_chat_fact` 与 `dynamics.share_workbench_late_chat_fact` 均为独立默认关闭的持久 T2 匿名事实披露许可；前者仅已核验社交渠道，后者仅当前认证号主工作台成功完成的普通聊天。使用共享动态控制面字段和设置页，不列入外部高危确认可批准的自动发布目标，不因开启任何聊天或运营而获得授权。 当前动态设置通过同一 ControlService 锁和领域服务核对原展示的匿名 `consent_scope_token`（认证会话、当前账号、角色版本、号主会话和两项授权代次），不接收跨身份或陈旧同意；不含授权项的普通策略仍按原契约。不改变现有 T2 分级和已批准专用确认目标。
+
+工坊茶水间的 `system.teahouse.mode`、`system.teahouse.interval_minutes`、`system.teahouse.daily_limit` 为持久 T0，复用原本地领域策略和回执；`system.teahouse.auto_local` 为 T2，仅现有 UI 专用授权入口可修改，不提供外部确认或通用控制写入。默认关闭，参见[本地茶水间](../operations/social-interactions.md#工坊茶水间本地异步有来源的角色交流)。
 
 系统域中，`system.video.publish_mode`、`system.video.auto_publish_enabled`、`system.video.submit` 和 `system.cache.clear` 均为 T2。工作台视频设置和脚本更新共用视频领域模型的取值范围。分辨率支持 1920×1080、1280×720 和 1080×1920，修改宽高会同步重算画幅。场景与素材来源在工作台合并现有脚本后交由当前插件和来源校验器核对。
 
@@ -67,7 +71,7 @@
 
 ### 号主授权的资源设计与编辑
 
-资源插件与通用设置共用风险分级、预览、乐观锁、审计和 `control_updated` 通知。可编辑资源必须声明 `ResourcePlugin` 和所属域的 `ControlFieldSpec`。首个实现是 `persona/characters/` 的 `character_card`，控制目标 `persona.card.edit` 是 T1 操作。确认时只把服务器保存的提案编号交给专属 provider。通用设置编译器无法直接构造这个操作。角色可以自主选择设计内容，权限、确认与应用结果由服务端判断。
+资源插件与通用设置共用风险分级、预览、乐观锁、审计和 `control_updated` 通知。可编辑资源必须声明 `ResourcePlugin` 和所属域的 `ControlFieldSpec`。实现包括 `persona/characters/` 的 `character_card` 和 `persona/home/` 的 `home_layout`，分别绑定角色卡与家园布置各自的 T1 操作。确认时只把服务器保存的提案编号交给专属 provider。通用设置编译器无法直接构造这个操作。角色可以自主选择设计内容，权限、确认与应用结果由服务端判断。
 
 1. **入口和范围。** `app/plugin_wiring.py` 装配领域插件和号主命令技能。工坊普通 Chat 只处理经过服务端核验、能够定位目标的当前指令。转述、混合上下文、语音、临时会话和社交通道不能用这项技能提交修改。工作台使用管理接口。角色卡限当前激活的卡片，创作字段来自插件目录。指定字段时模型只看到所选字段、现值和目标。指定原文及撤销不调用模型。全卡自主设计也只能在获准的创作字段内选择。
 2. **提案和校验。** `agent/control/resources.py` 调用领域校验和预览。纯建议 `suggestion` 不入提案表，没有可执行授权。可确认方案 `pending` 绑定号主、账号、角色、授权代次、插件版本、运行时作用域、修订和变更内容。模型不能自行确认。相同请求号和参数复用提案，换参数拒绝。预览有效期 30 分钟，与临时内容的生效时间独立。
@@ -112,7 +116,7 @@
 1. **Stage-1 窄路由集（工具数 ≤ 7）：**
    - `agent/chat/router/schemas.py` 暴露至多 7 个平坦工具：`chat`、`delegate_task`、`instant_read`、`direct_action`、`steer_task`、`prepare_publication`、`clarify`；并通过 `live_facade(runtime).available_chat_games()` 与 `available_plugin_actions()` 动态发现已注册的游戏／互动插件及可执行动作（配合开放字符串路由字段 `TurnRoute.game` / `TurnRoute.game_action` 与 `GameAction.game`），无需修改路由硬编码枚举。
    - 所有跨 4 域的配置查询与修改统一通过 `direct_action(action="configure_control", domains=[...], scope_hint=..., mode=...)` 进入控制面；`control_handlers` 动态识别已注册插件名称与 ID（含插件组合互斥、礼物语义目录与优雅下播）；已退役 `workshop_settings.py`、`daily_settings`、`pet_settings` 及 `requests_owner_control` 关键词/正则拦截表。
-   - 询问可用能力时经 `instant_read(action="workbench_capabilities")` 调用 `workbench_tools.capabilities(runtime)`，直接从 `ControlRegistry` 全部已注册域及 `runtime.tasks.tools` 动态生成能力目录，零重复字段表。
+   - 询问可用能力时经 `instant_read(action="workbench_capabilities")` 调用 `workbench_tools.capabilities(runtime)`，从 `ControlRegistry` 普通控制项、`runtime.tasks.tools` 和 `ResourceService.chat_availability()` 动态生成能力目录。资源服务对 Chat 命令技能和各 resource 插件的实际启禁用共同核验：当前可预览的资源与当前不可编辑的已注册资源分列，工作台直接读取仍沿自身的资源插件授权。不将可预览等同已获准提交。
 2. **Stage-2 按域与多域复合编译（`agent/control/compiler.py`）：**
    - 仅提取目标 `domains` 的精简字段目录（`registry.domain_schema(domains)`）与当前生效快照（`registry.snapshot(runtime, domains, scope=...)`）。
    - 支持单条复合指令跨多域编译为单个 `ControlBatch`（例如同时修改 `live` 预设与变体、`persona.scene_mode`、`operations` 启停与配额，并把混入的 T2 项拆分进 `blocked_t2_ops`）。

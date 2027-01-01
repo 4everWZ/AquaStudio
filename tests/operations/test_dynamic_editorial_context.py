@@ -47,9 +47,9 @@ def _skip():
     }),), "", {})
 
 
-def _editorial_draft(source_ids=(), *, reason="独立发现", angle="分享本次具体观察"):
+def _editorial_draft(source_ids=(), *, reason="独立发现", angle="分享本次具体观察", reference_ids=()):
     return ResponseTurn("editorial-draft", (FunctionCall("ed-call", "decide_dynamic_editorial", {
-        "decision": "draft", "reason": reason, "source_ids": list(source_ids), "angle": angle,
+        "decision": "draft", "reason": reason, "source_ids": list(source_ids), "reference_ids": list(reference_ids), "angle": angle,
         "opening_approach": "", "next_evaluation_seconds": 1800,
     }),), "", {})
 
@@ -118,9 +118,11 @@ async def test_dynamic_review_for_explicit_citation_without_binding(browsing, mo
 
     async def respond(inputs, **options):
         prompt = json.dumps(inputs, ensure_ascii=False)
-        assert source_id in prompt and quote in prompt and options["tool_choice"] == "required"
+        assert source_id in prompt and options["tool_choice"] == "required"
         if any(tool["name"] == "decide_dynamic_editorial" for tool in options["tools"]):
-            return _editorial_draft([source_id] if claims else [])
+            assert quote not in prompt
+            return _editorial_draft([], angle="自己的龙宫灯笼创作构想", reference_ids=[source_id])
+        assert quote in prompt
         return ResponseTurn("draft", (FunctionCall("draft", "submit_dynamic_draft", {
             "content": caption, "sources": claims,
         }),), "", {})
@@ -128,10 +130,11 @@ async def test_dynamic_review_for_explicit_citation_without_binding(browsing, mo
     monkeypatch.setattr(browsing.sends, "enqueue", lambda *args: sends.append(args))
     if case.startswith("legacy_"):
         async def decide(messages, schema, *, max_tokens):
-            assert quote in messages[1]["content"]
             if "decision" in (schema.get("properties") or {}):
-                return {"decision": "draft", "reason": "想聊聊这件趣事", "source_ids": [source_id] if claims else [],
-                        "angle": "分享龙宫灯笼趣事", "opening_approach": "", "next_evaluation_seconds": 1800}
+                assert quote not in messages[1]["content"]
+                return {"decision": "draft", "reason": "想聊聊自己的龙宫布置", "source_ids": [], "reference_ids": [source_id],
+                        "angle": "自己的龙宫灯笼创作构想", "opening_approach": "", "next_evaluation_seconds": 1800}
+            assert quote in messages[1]["content"]
             return {"action": "post", "reason": "想聊聊这件趣事", "content": caption,
                     "source_ids": [source_id] if claims else [], "next_evaluation_seconds": 1800}
 
@@ -270,13 +273,17 @@ async def test_model_draft_uses_source_content_and_keeps_credit_separate(browsin
 
     async def respond(inputs, **options):
         packet = json.dumps(inputs, ensure_ascii=False)
-        source_block, _, credit_block = packet.partition("出处署名资料")
-        assert quote in source_block and author not in source_block
-        assert author in credit_block and "可邀请参与话题的当事人" not in packet
+        is_gate = any(tool["name"] == "decide_dynamic_editorial" for tool in options["tools"])
+        if is_gate:
+            assert quote not in packet and author not in packet
+        else:
+            source_block, _, credit_block = packet.partition("出处署名资料")
+            assert quote in source_block and author not in source_block
+            assert author in credit_block and "可邀请参与话题的当事人" not in packet
         assert '\\"opening_reuse\\": {\\"sample\\": 2, \\"repeated\\": 1}' in packet
         assert "刚刷到一个" not in packet
         if any(tool["name"] == "decide_dynamic_editorial" for tool in options["tools"]):
-            return _editorial_draft([source_id], reason="独立发现", angle="厚度能改变口感")
+            return _editorial_draft([], reason="独立发现", angle="想试自己做的豆腐厚度能否改变口感", reference_ids=[source_id])
         return ResponseTurn("draft", (FunctionCall("draft", "submit_dynamic_draft", {
             "content": caption,
             "sources": [{"source_id": source_id, "source_excerpt": quote, "caption_excerpt": point}],
@@ -284,14 +291,17 @@ async def test_model_draft_uses_source_content_and_keeps_credit_separate(browsin
 
     async def decide(messages, schema, **_):
         payload = json.loads(messages[1]["content"])
-        assert quote in dump(payload["public_sources"]) and author not in dump(payload["public_sources"])
-        assert payload["source_credits"] == [{"source_id": source_id, "role": "原素材作者", "name": author}]
+        if "decision" in schema.get("properties", {}):
+            assert quote not in dump(payload["public_sources"]) and not payload["source_credits"]
+        else:
+            assert quote in dump(payload["public_sources"]) and author not in dump(payload["public_sources"])
+            assert payload["source_credits"] == [{"source_id": source_id, "role": "原素材作者", "name": author}]
         assert "invitation_options" not in payload
         assert payload["role_rhythm"]["opening_reuse"] == {"sample": 2, "repeated": 1}
         assert "刚刷到一个" not in messages[1]["content"]
         if "decision" in (schema.get("properties") or {}):
-            return {"decision": "draft", "reason": "独立发现", "source_ids": [source_id],
-                    "angle": "厚度能改变口感", "opening_approach": "", "next_evaluation_seconds": 1800}
+            return {"decision": "draft", "reason": "独立发现", "source_ids": [], "reference_ids": [source_id],
+                    "angle": "想试自己做的豆腐厚度能否改变口感", "opening_approach": "", "next_evaluation_seconds": 1800}
         return {"action": "post", "reason": "独立发现", "content": caption, "source_ids": [source_id],
                 "points": [{"text": point, "source_ids": [source_id]}], "next_evaluation_seconds": 1800}
 
@@ -382,11 +392,13 @@ async def test_closeout_keeps_liked_comment_material_but_omits_empty_like_receip
 
     async def respond(inputs, **options):
         packet = json.dumps(inputs, ensure_ascii=False)
-        assert source_id in packet and quote in packet and "只有标题的点赞" not in packet
+        assert source_id in packet and "只有标题的点赞" not in packet
         assert "已经分享过的旧主题" not in packet
         assert "排班到点只给你一次分享机会" not in packet
         if any(tool["name"] == "decide_dynamic_editorial" for tool in options["tools"]):
-            return _editorial_draft([source_id], reason="厚度影响弹性", angle="试想拿豆腐片做对比")
+            assert quote not in packet
+            return _editorial_draft([], reason="计划自己做豆腐片对比", angle="自己的豆腐片实验", reference_ids=[source_id])
+        assert quote in packet
         return ResponseTurn("draft", (FunctionCall("draft", "submit_dynamic_draft", {
             "content": point,
             "sources": [{"source_id": source_id, "source_excerpt": quote, "caption_excerpt": point}],
@@ -431,12 +443,12 @@ async def test_closeout_keeps_event_provenance_and_can_skip_even_with_new_materi
     await browsing.configure({"discovery_enabled": False, "inbox_enabled": True, "top_level_enabled": True})
     browsing.store.set("dynamic_policy", {"enabled": True, "auto_publish": False, "min_post_interval_seconds": 0})
     prompts = []
-    first = "《盐水实验》里那颗蛋终于浮起来了，我也跟着松了口气。"
+    first = "我想给自己的小实验留点耐心。《盐水实验》里的蛋浮起来提醒我别急着动手。"
 
     async def respond(inputs, **options):
         if any(tool["name"] == "decide_dynamic_editorial" for tool in options["tools"]):
             prompts.append(json.dumps(inputs, ensure_ascii=False))
-            return _editorial_draft([f"watch:{video}"]) if len(prompts) == 1 else _skip()
+            return _editorial_draft([], angle="自己的实验计划和耐心", reference_ids=[f"watch:{video}"]) if len(prompts) == 1 else _skip()
         return ResponseTurn("first", (FunctionCall("draft", "submit_dynamic_draft", {
             "content": first,
             "sources": [{"source_id": f"watch:{video}", "source_excerpt": "盐水实验", "caption_excerpt": "盐水实验"}],
@@ -484,13 +496,11 @@ async def test_closeout_cites_selected_events_before_automatic_delivery(browsing
     async def respond(inputs, **options):
         packet = json.dumps(inputs, ensure_ascii=False)
         assert f"watch:{current}" in packet and f"watch:{earlier}" in packet
-        assert "观看素材" in packet
         assert options["tool_choice"] == "required"
         if any(tool["name"] == "decide_dynamic_editorial" for tool in options["tools"]):
-            selected = [f"watch:{current}"] if case in {"selected", "gesture", "association", "unbound", "omitted_link"} else []
-            if case == "association":
-                selected.append(f"watch:{earlier}")
-            return _editorial_draft(selected)
+            assert "仅供积累或搁置" in packet
+            return _editorial_draft([], angle="自己的实验计划和耐心", reference_ids=[f"watch:{current}",f"watch:{earlier}"])
+        assert "观看素材" in packet
         if case == "unbound":
             return ResponseTurn("raw", (), caption, {})
         sources = [{"source_id": f"watch:{current}", "source_excerpt": "盐水实验",
@@ -545,12 +555,12 @@ async def test_quota_retry_does_not_reauthorize_a_closeout_taken_over_by_the_ope
     browsing.store.set("dynamic_policy", {"enabled": True, "auto_publish": True})
     dynamics = browsing.dynamics
     start = time.time() - 1800
-    caption = "《盐水实验》里漂起来的蛋，把 @小林 也看愣了。"
+    caption = "我想试试自己的盐水密度小实验，《盐水实验》里漂起来的蛋，把 @小林 也看愣了。"
     calls = []
 
     async def respond(inputs, **options):
         if any(tool["name"] == "decide_dynamic_editorial" for tool in options["tools"]):
-            return _editorial_draft(["watch:BV1d8pU6xEZX"])
+            return _editorial_draft([], angle="自己安排一次密度小实验", reference_ids=["watch:BV1d8pU6xEZX"])
         return ResponseTurn("first", (FunctionCall("draft", "submit_dynamic_draft", {
             "content": caption,
             "sources": [{"source_id": "watch:BV1d8pU6xEZX", "source_excerpt": "盐水实验", "caption_excerpt": "盐水实验"}],
@@ -798,3 +808,39 @@ def test_sanitized_comparison_input_builder_supports_aqua_and_custom_oc():
     assert "常用词" not in oc_sys
     assert "可按语境偶用：亮灯啦" in oc_sys
     assert "关系阶段技能" not in oc_sys
+
+
+async def test_native_draft_retains_context_but_projects_three_public_evidence_works(browsing):
+    dynamics = browsing.dynamics
+    account = "100"
+    dynamics.account.display_account_id = lambda: account
+    dynamics.account.credentials = {"sessdata": "test", "csrf": "test"}
+    char = dynamics._character()
+    dynamics.operations.configure({"enabled": True}, account_id=account, character=char)
+    records = [
+        ("BV00TEST1234", "41", "混凝土波形用不同采样间隔"),
+        ("BV00TEST5678", "42", "显卡桥接需要核对实际拓扑"),
+        ("BV00TEST9999", "43", "照片中的数字需要看清楚"),
+        ("BV00TEST1111", "44", "如何联系作者询问入门教程"),
+    ]
+    content = "最近有好几件小事。混凝土波形用不同采样间隔。显卡桥接需要核对实际拓扑。照片中的数字需要看清楚。"
+    evidence = []
+    for i, (video, cid, quote) in enumerate(records):
+        observe_thread(dynamics.store, {"account_id": account, "character_id": char["id"], "round_id": "read"}, video,
+                       [{"comment_id": cid, "user_id": str(20+i), "username": f"观众{i}", "text": quote}], via="test")
+        evidence.append({"source_id": f"comment:{video}:{cid}:{cid}", "source_excerpt": quote,
+                         "caption_excerpt": quote if i<3 else "最近有好几件小事", "public_reference": i<3})
+    async def respond(inputs, **options):
+        if any(tool["name"] == "decide_dynamic_editorial" for tool in options["tools"]):
+            return _editorial_draft([point["source_id"] for point in evidence], reason="几个技术发现", angle="记录三个观点")
+        return ResponseTurn("draft", (FunctionCall("draft", "submit_dynamic_draft", {"content": content,
+                                                                                   "sources": evidence}),), "", {})
+    dynamics.runtime.operation_responses = SimpleNamespace(create=respond)
+    await dynamics.set_policy({"enabled": True, "min_post_interval_seconds": 0, "max_posts_per_day": 0})
+    result = await dynamics.evaluate(manual=True)
+    post = dynamics._post(result["post_id"])
+    card = post["comment_card"] or post["source_comment_card"]
+    assert len(post["sources"]) == 4
+    assert len(post["presentation"]["card_source_ids"]) == 3
+    assert {item["quote"] for item in card["comments"]} == {q for _, _, q in records[:3]}
+    assert len(card["links"]) == 3

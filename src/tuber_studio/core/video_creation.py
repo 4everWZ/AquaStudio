@@ -45,6 +45,7 @@ class Topic(StrictModel):
     public_kind: str = "operator_topic"
     clip_id: str = ""
     watched: dict[str, Any] | None = Field(default=None, exclude=True)
+    feedback_binding: dict[str, Any] = Field(default_factory=dict, exclude=True)
 
 
 class VideoTopicPlugin(Protocol):

@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 
+from ....core.contact_restrictions import contact_restriction
 from ....core.identity import runtime_identity
 from ....core.store import dump
 from ....infra.platforms.bilibili.account import cached_account_actor
@@ -15,6 +16,7 @@ from ...kernel.comment_evidence import (
     require_comment_evidence,
     viewing_issue,
 )
+from ...kernel.comment_review import comment_review, review_output
 from ...kernel.control import canonical_intent
 from ...kernel.draft_governance import register_draft
 from ...kernel.inputs import bind_response_actors, public_interaction_context
@@ -133,6 +135,8 @@ class CommentsDrafterMixin:
         event = self._comment_event(row)
         account_id = await self.account.account_id() if self.policy()["credentials_configured"] else self.account.context_account_id()
         event["account_id"] = account_id
+        if contact_restriction(self.store, row["platform"], account_id, row["platform_user_id"], "comments"):
+            return
         if account_id and (str(row["platform_user_id"]) == str(account_id) or operator_reply(
             self._thread_sources(row["video_id"], row["thread_id"], row["platform"]),
             {"bvid": row["video_id"], "root": row["thread_id"], "parent": row["comment_id"]},
@@ -306,6 +310,8 @@ class CommentsDrafterMixin:
                         check.setdefault("output", {})["needs_review"] = True
                     if reply is None:
                         break
+                    if row["platform"] == "bilibili":
+                        review_output(check, comment_review(self.store, account_id, row["video_id"], reply.spoken_text))
                     if materials:
                         check["comment_materials"] = materials
                     if candidate:

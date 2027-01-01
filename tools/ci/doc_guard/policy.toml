@@ -47,9 +47,70 @@ paths = ["*/operations/*", "*/agent/social/*", "*/persona/interaction*.py"]
 skills = ["tuber-social-replay"]
 owners = ["docs/specs/operations/social-interactions.md", "docs/guides/operations.md"]
 
+# Native social source facts also constrain later active consumers outside social modules.
+[[rule]]
+paths = [
+    "*/core/comment_lifecycle.py", "*/agent/goals/comment_events.py", "*/agent/goals/event_continuation.py",
+    "*/agent/tasks/edition_sources.py", "*/agent/tasks/history.py", "*/agent/chat/executions.py",
+    "*/agent/chat/delivery.py", "*/agent/chat/lookup/workshop_lookup.py", "*/persona/memory/daily/visibility.py",
+    "*/persona/memory/recall.py", "*/persona/memory/episodic_sources.py", "*/persona/memory/facts.py",
+    "*/persona/memory/account_feedback.py", "*/agent/observations/bilibili_sightings.py",
+    "*/agent/skills/creation/audience.py", "*/operations/kernel/closeout_material.py",
+]
+skills = ["tuber-social-replay"]
+owners = ["docs/specs/operations/comment-operations.md"]
+
+[[rule]]
+paths = ["*/core/comment_lifecycle.py"]
+owners = ["docs/specs/foundation/agent-runtime.md", "docs/specs/foundation/memory.md"]
+
+[[rule]]
+paths = [
+    "frontend/src/features/operations/VideoStudioPage.tsx",
+    "frontend/src/features/operations/VideoSceneEditor.tsx", "frontend/src/features/operations/VideoMotionEditor.tsx", "frontend/src/features/operations/VideoStudioPage.test.tsx",
+    "frontend/src/features/operations/videoStudioTypes.ts", "*/app/routes/video_production.py",
+    "*/agent/skills/remotion_*.py", "*/agent/skills/creation/audience.py",
+]
+owners = ["docs/specs/operations/video-production.md"]
+
+[[rule]]
+paths = ["*/agent/skills/creation/audience.py"]
+owners = ["docs/specs/operations/articles.md"]
+
+[[rule]]
+paths = [
+    "*/agent/skills/remotion_*.py", "*/agent/skills/video_activity.py", "*/agent/skills/video_plugins/*",
+    "*/core/video_creation.py", "*/core/video_plugins.py", "*/app/routes/video_production.py", "*/app/routes/video_evolution.py",
+    "*/operations/campaigns.py", "*/infra/platforms/bilibili/campaigns.py",
+    "*/infra/platforms/bilibili/public_activity_catalog.py", "*/infra/platforms/bilibili/video_activity_rules.json",
+    "*/infra/platforms/bilibili/video_upload.py", "*/infra/platforms/bilibili/video_feedback.py",
+    "frontend/src/features/operations/Video*.tsx", "frontend/src/features/operations/videoStudioTypes.ts",
+    "remotion-studio/*", "tests/agent/test_*remotion*.py", "tests/agent/test_video_activity.py",
+    "tests/app/test_video_production*.py", "tests/app/test_video_evolution.py", "tests/app/test_video_packaging.py",
+    "tests/browser/video_packaging_acceptance.py", "tests/support/video_production.py",
+]
+optional_skills = ["managing-project-docs"]
+owners = ["docs/specs/operations/video-production.md", "docs/guides/operations.md"]
+
 [[rule]]
 paths = ["*/persona/context/*", "*/persona/memory/*", "*/agent/chat/*"]
 owners = ["docs/specs/foundation/context-and-compaction.md", "docs/specs/foundation/memory.md"]
+
+[[rule]]
+paths = ["*/operations/channels/dynamics/*", "*/operations/kernel/closeout_material.py", "*/operations/kernel/life_evidence.py"]
+owners = ["docs/specs/operations/dynamic-operations.md"]
+
+[[rule]]
+paths = ["*/operations/channels/attachments/*", "*/persona/assets/*", "*/infra/media/image_backends/*", "*/agent/chat/pictures.py"]
+owners = ["docs/specs/operations/generated-images.md", "docs/specs/operations/memes.md"]
+
+[[rule]]
+paths = ["*/agent/social/*", "*/core/social.py", "*/infra/platforms/qq/*", "*/infra/platforms/telegram/*", "*/infra/platforms/weixin/*"]
+owners = ["docs/specs/operations/social-transports.md"]
+
+[[rule]]
+paths = ["*/agent/chat/*", "*/agent/tasks/*", "*/agent/goals/*"]
+owners = ["docs/specs/foundation/agent-runtime.md"]
 
 [[rule]]
 paths = ["deploy/*", "tools/deployment/*", "docs/handoff.md", "docs/guides/deployment.md", "*/app/backup*"]

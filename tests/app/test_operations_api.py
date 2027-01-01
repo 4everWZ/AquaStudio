@@ -54,6 +54,170 @@ async def test_dynamic_frequency_and_channel_image_permissions_in_browser(settin
             await browser.close()
 
 
+@pytest.mark.skipif(os.getenv("TUBER_TEST_CHROMIUM") != "1", reason="requires a local Chromium browser")
+async def test_late_chat_consents_are_independent_from_workbench(settings):
+    from playwright.async_api import async_playwright, expect
+
+    from evaluations.agent.creative_browser import server
+
+    app = create_app(settings, ReadOnlyPlatform())
+    app.state.runtime.browsing.discovery.remember_account("100")
+    async with server(app) as origin, async_playwright() as pw:
+        browser = await pw.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
+        try:
+            page = await browser.new_page()
+            await page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
+            await page.goto(origin + "/#dynamic-policy-settings")
+            social = page.get_by_label("允许动态感想使用已核验社交渠道的本人晚聊匿名事实")
+            workbench = page.get_by_label("允许动态感想使用工作台私聊的本人晚聊匿名事实")
+            await expect(social).not_to_be_checked()
+            await expect(workbench).not_to_be_checked()
+            await workbench.check()
+            async with page.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith("/api/v1/operations/dynamics/policy")) as saved:
+                await page.get_by_role("button", name="保存动态设置").click()
+            assert (await saved.value).ok
+            await page.reload()
+            await expect(workbench).to_be_checked()
+            await expect(social).not_to_be_checked()
+            await workbench.uncheck()
+            async with page.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith("/api/v1/operations/dynamics/policy")) as saved:
+                await page.get_by_role("button", name="保存动态设置").click()
+            assert (await saved.value).ok
+            assert not app.state.browsing.dynamics.base_policy()["share_workbench_late_chat_fact"]
+        finally:
+            await browser.close()
+
+
+@pytest.mark.skipif(os.getenv("TUBER_TEST_CHROMIUM") != "1", reason="requires local Edge")
+def test_dynamic_consent_scope_switch_keeps_both_settings_entries_current(settings, monkeypatch):
+    import asyncio
+    import threading
+
+    from playwright.sync_api import expect, sync_playwright
+
+    from tests.support.agenda_browser import run_browser_studio
+    from tests.support.fake_comment_assignment import Channel, bind_studio
+
+    adapter = Channel()
+    api = "/api/v1/operations/dynamics/policy"
+    handle = {}
+
+    async def prepare(runtime):
+        runtime.browsing.discovery.remember_account(adapter.account)
+        await runtime.heartbeat.close()
+        handle.update(loop=asyncio.get_running_loop(), runtime=runtime)
+
+    def switch(account):
+        changed = threading.Event()
+
+        def commit():
+            adapter.account = account
+            handle["runtime"].browsing.discovery.remember_account(account)
+            changed.set()
+
+        handle["loop"].call_soon_threadsafe(commit)
+        assert changed.wait(5)
+
+    def check(origin, token):
+        with sync_playwright() as manager:
+            browser = manager.chromium.launch(channel="msedge", args=["--disable-background-networking"])
+            try:
+                page = browser.new_page()
+                page.set_default_timeout(14000)
+                hold = {"next": False, "pending": None}
+
+                def route(request_route):
+                    url = request_route.request.url
+                    if not url.startswith(origin + "/"):
+                        request_route.abort()
+                        return
+                    if hold["next"] and url.endswith(api) and request_route.request.method == "GET":
+                        hold["next"] = False
+                        # Capture the actual old-scope server response, but deliver
+                        # it after a subsequent genuine B response.
+                        hold["pending"] = (request_route, request_route.fetch())
+                        return
+                    request_route.continue_()
+
+                page.route("**/*", route)
+                page.goto(origin)
+                page.locator("#token").fill(token)
+                page.locator("#login-form button").click()
+                page.locator("#operator-chat-input").wait_for()
+                social = page.get_by_label("允许动态感想使用已核验社交渠道的本人晚聊匿名事实")
+                workbench = page.get_by_label("允许动态感想使用工作台私聊的本人晚聊匿名事实")
+                save = page.locator("#save-dynamic-policy")
+                minimum = page.locator("#dynamic-min-post-interval")
+
+                def read():
+                    return page.request.get(origin + api).json()
+
+                def change_policy(shown, patch):
+                    return page.request.put(origin + api, data=patch | {
+                        "consent_scope_token": shown["consent_scope_token"],
+                    })
+
+                def refresh(entry):
+                    if entry == "dynamics":
+                        page.get_by_role("button", name="刷新列表", exact=True).click()
+                    else:
+                        # This is the existing trusted control-update event used
+                        # by the actual application after settings/account changes.
+                        page.evaluate("window.dispatchEvent(new CustomEvent('tuber:control-sync',{detail:{domains:['operations']}}))")
+
+                for entry in ("dynamics", "dynamic-policy-settings"):
+                    switch("100")
+                    assert change_policy(read(), {"share_late_chat_fact": True, "share_workbench_late_chat_fact": True}).ok
+                    page.evaluate("(entry) => location.hash=entry", entry)
+                    expect(social).to_be_checked()
+                    expect(workbench).to_be_checked()
+                    old = read()
+                    initial = str(old["base"]["min_post_interval_seconds"])
+                    minimum.fill(str(int(initial) + 1))
+                    expect(save).to_be_enabled()
+                    hold["next"] = True
+                    refresh(entry)
+                    page.wait_for_function("() => true")
+                    # Playwright dispatches the captured request while waiting.
+                    for _ in range(25):
+                        if hold["pending"]:
+                            break
+                        page.wait_for_timeout(100)
+                    assert hold["pending"], "old real policy response was not captured"
+                    captured = hold["pending"][1].json()
+                    assert captured["base"]["share_late_chat_fact"] and captured["base"]["share_workbench_late_chat_fact"]
+                    assert captured["consent_scope_token"] == old["consent_scope_token"]
+                    switch("200")
+                    with page.expect_response(lambda r: r.url.endswith(api) and r.request.method == "GET") as latest:
+                        refresh(entry)
+                    payload = latest.value.json()
+                    assert not payload["base"]["share_late_chat_fact"] and not payload["base"]["share_workbench_late_chat_fact"]
+                    expect(social).not_to_be_checked()
+                    expect(workbench).not_to_be_checked()
+                    expect(minimum).to_have_value(initial)
+                    old_route, old_response = hold["pending"]
+                    hold["pending"] = None
+                    with page.expect_response(lambda r: r.url.endswith(api) and r.request.method == "GET"):
+                        old_route.fulfill(response=old_response)
+                    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+                    expect(social).not_to_be_checked()
+                    expect(workbench).not_to_be_checked()
+                    assert change_policy(old, {"share_late_chat_fact": True, "share_workbench_late_chat_fact": True}).status == 409
+                    assert not read()["base"]["share_late_chat_fact"] and not read()["base"]["share_workbench_late_chat_fact"]
+                    # An ordinary field is saved without copying either consent.
+                    minimum.fill(str(int(initial) + 2))
+                    with page.expect_response(lambda r: r.url.endswith(api) and r.request.method == "PUT") as write:
+                        save.click()
+                    assert write.value.ok
+                    body = write.value.request.post_data_json
+                    assert "share_late_chat_fact" not in body and "share_workbench_late_chat_fact" not in body
+                    assert not read()["base"]["share_late_chat_fact"] and not read()["base"]["share_workbench_late_chat_fact"]
+            finally:
+                browser.close()
+
+    run_browser_studio(settings, monkeypatch, adapter, check, prepare=prepare, bind=bind_studio)
+
+
 def test_dynamic_routes_require_admin_and_overlay_does_not_grant_access(settings, monkeypatch):
     app = create_app(settings, ReadOnlyPlatform())
 

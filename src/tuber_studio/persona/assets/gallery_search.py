@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import time
@@ -97,7 +98,15 @@ def _fts_field_text(raw: str) -> str:
 
 
 def _description_with_interaction(asset: Mapping[str, Any]) -> str:
-    return " ".join(str(asset.get(field) or "") for field in ("description", *INTERACTION_FIELDS))
+    # Negative examples guide the decision, but must never attract a candidate.
+    positive = ("description", "action_description", "emotion_progression", "interaction_direction",
+                "relationship_context", "action_group", "meme_reference")
+    return " ".join(str(asset.get(field) or "") for field in positive)
+
+
+def _action_group(asset):
+    value = _normalize(str(asset.get("action_group") or "")).strip()
+    return value if value not in {"", "未知", "不明确", "无", "other", "unknown"} else ""
 
 
 def _build_gallery_match_query(query_text: str, omit: set[str] | frozenset[str] = OMIT) -> str:
@@ -300,21 +309,77 @@ def _cooldown_state(
     # even when the original has since been disabled or deleted.
     if (excluded or channel_counts) and store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meme_assets'"):
         # A private duplicate must not affect the ranking of shared images in another conversation.
-        visible = "SELECT asset_id,sha256,dhash FROM meme_assets"
+        has_labels = bool(store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meme_labels'"))
+        visible = ("SELECT a.asset_id,a.sha256,a.dhash,l.interaction_labels FROM meme_assets a "
+                   "LEFT JOIN meme_labels l USING(asset_id)") if has_labels else "SELECT asset_id,sha256,dhash FROM meme_assets"
         if store.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meme_grants'"):
             visible += " WHERE asset_id NOT IN (SELECT asset_id FROM meme_grants WHERE audience<>'')"
-        hashes = {row["asset_id"]: (row["sha256"], row["dhash"] or "") for row in store.all(visible)}
+        hashes = {row["asset_id"]: (
+            row["sha256"], row["dhash"] or "", _action_group(json.loads(row.get("interaction_labels") or "{}"))
+        ) for row in store.all(visible)}
         recent = (excluded | channel_counts.keys()) & hashes.keys()
         expanded_excluded, expanded_counts = set(excluded), dict(channel_counts)
-        for aid, (digest, dhash) in hashes.items():
+        for aid, (digest, dhash, group) in hashes.items():
+            # The actual gallery contains unrelated actions with near-identical
+            # silhouettes. Reviewed distinct action groups override perceptual
+            # similarity for cooldown, never exact-byte identity.
             similar = {other for other in recent if aid == other or digest == hashes[other][0]
-                       or dhash_matches(dhash, hashes[other][1])}
+                       or (group and group == hashes[other][2])
+                       or (not (group and hashes[other][2]) and dhash_matches(dhash, hashes[other][1]))}
             if similar & excluded:
                 expanded_excluded.add(aid)
             if similar:
                 expanded_counts[aid] = sum(channel_counts.get(other, 0) for other in similar)
         excluded, channel_counts = expanded_excluded, expanded_counts
     return excluded, channel_counts
+
+
+def _short_action_signal(group: str, text: str) -> float:
+    """Low-weight cue for short Chinese action phrases with reordered/inserted words."""
+    if not re.fullmatch(r"[\u3400-\u9fff]{2,4}", group) or group in text:
+        return 0.0
+    chars = set(group)
+    if len(chars) != len(group):
+        return 0.0
+    width = len(group) + 4
+    return 2.5 if any(chars <= set(text[i:i + width]) for i, ch in enumerate(text) if ch in chars) else 0.0
+
+
+def semantic_cue(
+    asset: Mapping[str, Any],
+    text: str,
+    *,
+    omit: set[str] | frozenset[str] = OMIT,
+    exact_names: set[str] | frozenset[str] = frozenset(),
+) -> bool:
+    """A retrieval candidate needs a positive use/action cue, not incidental prose overlap.
+
+    Individual descriptions or FTS character matches help rank already eligible
+    images; they do not establish that an image is appropriate. Preserve partial
+    matches inside a positive phrase and short local reordered action cues.
+    """
+    normalized = _normalize(text)
+    terms = _terms(normalized, omit=omit)
+    positive = (
+        asset.get("title"), asset.get("caption_text"), _action_group(asset),
+        *(asset.get("tags") or ()), *(asset.get("usage_triggers") or ()),
+    )
+    for phrase in positive:
+        if not isinstance(phrase, str):
+            continue
+        phrase = _normalize(phrase).strip()
+        phrase_terms = _terms(phrase, omit=omit)
+        if not phrase_terms or phrase in exact_names or phrase in omit:
+            continue
+        overlap = phrase_terms & terms
+        if (overlap and phrase in normalized) or len(overlap) >= 2:
+            return True
+    return bool(_short_action_signal(_action_group(asset), normalized))
+
+
+def draft_semantic_cue(asset: Mapping[str, Any], draft: str, character: Mapping[str, Any] | None = None) -> bool:
+    names, char_terms = _character_filter_terms(character)
+    return semantic_cue(asset, draft, omit=OMIT | char_terms, exact_names=names)
 
 
 def _score(
@@ -362,6 +427,7 @@ def _score(
             + 4.0 * bool(title and title not in exact_names and title in text)
             + 2.0 * min(5, len(title_terms & terms))
             + min(5, len(description_terms & terms))
+            + _short_action_signal(_action_group(asset), text)
             + sum(any(word in text for word in EMOTIONS.get(emotion, ())) for emotion in asset.get("emotions", ()))
         )
     return lexical + (bm25_score * 3.0)
@@ -393,6 +459,7 @@ def shortlist(
         dict(asset)
         for asset in items
         if asset.get("enabled", True) and not asset.get("missing", False)
+        and semantic_cue(asset, body_text + " " + content_text, omit=omit, exact_names=exact_names)
     ]
 
     excluded_ids, channel_counts = _cooldown_state(
@@ -432,10 +499,23 @@ def shortlist(
         ranked.append((asset, decayed, repeat_cnt))
 
     ranked.sort(key=lambda match: (-match[1], match[2]))
+    def diversify(pool, limit):
+        selected, groups = [], set()
+        for asset in pool:
+            group = _action_group(asset)
+            if group and group in groups:
+                continue
+            if group:
+                groups.add(group)
+            selected.append(asset)
+            if len(selected) >= limit:
+                break
+        return selected
+
     matches = [asset for asset, score, _ in ranked if score > 0]
-    # Old entries can have only an English emotion label or a filename-like
-    # title. Keep a small fallback pool and let the model also choose text.
-    return matches[:GALLERY_CHOICES] or [asset for asset, _, _ in ranked[:4]]
+    # Keep one representative of the same known action. No positive cue or
+    # no candidate outside the cooldown is a valid empty recommendation.
+    return diversify(matches, GALLERY_CHOICES)
 
 
 def model_fields(asset: Mapping[str, Any]) -> dict[str, Any]:

@@ -7,7 +7,7 @@ from ...core.store import dump
 from . import facts
 from .association import associate
 from .daily import MemoryChanged
-from .saved_visibility import quarantined_saved_ids
+from .saved_visibility import native_withdrawn_saved_ids, quarantined_saved_ids
 
 
 @dataclass(frozen=True)
@@ -100,8 +100,13 @@ def automatic_public_memory(runtime, scope, channel, *, limit=15, cues=None, sea
 
 
 def validate_memory_projection(runtime, audit, *, historical=False):
+    if historical and audit and (owner_saved := audit.get("owner_saved")):
+        if set(owner_saved.get("ids", [])) & native_withdrawn_saved_ids(
+            runtime.store, "owner", account_id=owner_saved.get("account_id"),
+        ):
+            raise MemoryChanged("生成使用的记忆来源已撤回，请重试")
     if not audit or not (audit.get("organized_memory") or "memory_preference_revision" in audit or
-                         audit.get("public_saved") or audit.get("handoff") is True):
+                         audit.get("public_saved") or audit.get("daily_highlights") or audit.get("handoff") is True):
         return
     scope_value = audit.get("memory_scope")
     if not isinstance(scope_value, (tuple, list)) or len(scope_value) != 3 or not audit.get("memory_channel"):
@@ -122,11 +127,16 @@ def validate_memory_projection(runtime, audit, *, historical=False):
         store = runtime.unified_memory
         if set(saved["items"]) & quarantined_saved_ids(store.store):
             raise MemoryChanged("生成使用的记忆来源正在隔离核验，请重试")
+        if historical and set(saved["items"]) & native_withdrawn_saved_ids(
+            store.store, "public", account_id=scope[0],
+        ):
+            raise MemoryChanged("生成使用的公开记忆来源已撤回，请重试")
     if saved and not historical:
-        excluded = store.unavailable_ids("public") | facts.foreign_ids(store.store, scope[0])
+        excluded = store.unavailable_ids("public", account_id=scope[0]) | facts.foreign_ids(store.store, scope[0])
         for identity, stamp in saved["items"].items():
             item = store.get(identity)
             if (not item or identity in excluded or not item["active"] or item["scope"] != "public"
                     or item["character_id"] not in ("", scope[1]) or content_hash(item) != stamp):
                 raise MemoryChanged("生成使用的公开记忆已变更，请重试")
+    daily.validate_current_highlights(scope, audit.get("daily_highlights", []))
     daily.validate_organized(scope, audit["memory_channel"], audit.get("organized_memory", []))

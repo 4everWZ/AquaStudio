@@ -2,11 +2,12 @@
 
 import hashlib
 import re
+import secrets
 import time
 from dataclasses import asdict
 
 from .checks import POLICY
-from .review import Snapshot, cache, confirmed, load, route, save
+from .review import Snapshot, cache, confirmed, load, route, save, session_file
 
 
 def output(event, skills):
@@ -24,34 +25,42 @@ def output(event, skills):
 
 def hook(root, payload):
     event = payload.get("hook_event_name")
-    if event not in {"UserPromptSubmit", "PostToolUse", "Stop"} or not payload.get("session_id"):
+    session = payload.get("session_id")
+    if event not in {"UserPromptSubmit", "PostToolUse", "Stop"} or not session or payload.get("agent_id"):
         return {}
     folder = cache(root)
-    session = hashlib.sha256(payload["session_id"].encode()).hexdigest()
-    path = folder / (session + ".turn")
-    turn = payload.get("turn_id")
-    data = load(path)
+    pointer = session_file(folder, session)
+    turn = hashlib.sha256(payload["turn_id"].encode()).hexdigest() if payload.get("turn_id") else None
+    active = load(pointer)
+    task = active.get("task")
+    if task and not re.fullmatch(r"[0-9a-f]{20}", task):
+        raise ValueError("Invalid active review task.")
+    data = load(folder / (task + ".task")) if task else {}
     if event == "UserPromptSubmit":
-        for stale in folder.glob("*.turn"):
+        for stale in folder.iterdir():
+            if stale.suffix not in {".turn", ".task", ".review"}:
+                continue
             try:
                 if stale.stat().st_mtime < time.time() - 7 * 86400:
                     stale.unlink(missing_ok=True)
             except FileNotFoundError:
-                continue  # Another session finished.
-        if not data or not turn or turn != data.get("turn"):
-            data = {"turn": turn, "start": asdict(Snapshot.capture(root)), "notified": []}
+                continue
+        if not data or data.get("done") or active.get("turn") != turn:
+            task = secrets.token_hex(10)
+            data = {"start": asdict(Snapshot.capture(root)), "notified": []}
+        # The pointer is only advanced by prompts. A concurrent Stop can finish only its own task.
+        path = folder / (task + ".task")
         # Only explicit repository paths. Do not classify natural language or persist the prompt.
         prompt = payload.get("prompt", "").replace("\\", "/").replace(root.as_posix() + "/", "")
         mentioned = re.findall(r"[a-zA-Z0-9_./-]+\.[a-zA-Z0-9]+", prompt)
         skills, _ = route([p.removeprefix("./") for p in mentioned if "/" in p or (root / p).is_file()])
         new = sorted(set(skills) - set(data["notified"]))
         save(path, data | {"notified": data["notified"] + new})
+        save(pointer, {"task": task, "turn": turn})
         return output(event, new)
-    if data and turn and data.get("turn") and data["turn"] != turn:
+    if not data or data.get("done") or active.get("turn") != turn or payload.get("stop_hook_active"):
         return {}
-    if not data or payload.get("stop_hook_active"):
-        path.unlink(missing_ok=True)
-        return {}
+    path = folder / (task + ".task")
     initial = Snapshot(**data["start"])
     final = Snapshot.capture(root)
     skills, _ = route(final.since(root, initial))
@@ -60,13 +69,13 @@ def hook(root, payload):
         if new:
             save(path, data | {"notified": data["notified"] + new})
         return output(event, new)
-    path.unlink(missing_ok=True)
-    if not skills or confirmed(root, initial, final):
+    save(path, {"done": True})
+    if not skills or confirmed(root, initial, final, task):
         return {}
     return {
         "decision": "block",
         "reason": "本轮有尚未复核的改动。请由主 Agent 按 $"
         + POLICY["review"]["skill"]
-        + f" 运行 uv run --locked python -m tools.ci.doc_guard review --base {initial.head}，"
+        + f" 运行 uv run --locked python -m tools.ci.doc_guard review --base {initial.head} --task {task}，"
         "核对最终差异和验收证据后按输出确认。保留他人修改，无法确认时报告缺口。",
     }

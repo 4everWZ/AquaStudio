@@ -157,7 +157,106 @@ def test_feedback_rejects_wrong_author_deduplicates_and_informs_next_pitch(studi
     assert len(client.post(url).json()["feedback"]) == 2
     leads = [t for t in client.get(ROOT).json()["opportunities"] if t["kind"] == "feedback"]
     assert len(leads) == 1 and "更薄" in leads[0]["topic"]
+    assert not any(t.kind == "feedback" for t in rt.video_evolution.opportunities(unused=True))
     assert select(client, leads[0])["plan"]["sources"][0]["source_id"] == leads[0]["id"]
+
+
+def test_verified_inbox_feedback_keeps_public_work_lineage_across_card_revisions(studio):
+    import asyncio
+
+    from tuber_studio.operations.channels.comments.timeline import observe_thread
+
+    client, rt = studio
+    skill = rt.remotion_skill
+    base = ready(rt, select(client, add(client, "旧版工坊作品"))["id"])
+    old_version = base["character_version"]
+    original = "BV1000000001"
+    account_work = "BV1000000002"
+    skill._update_job(base["id"], status="published", platform_state="public_visible",
+                      receipt_json=dump({"bvid": original, "aid": 42}))
+    rt.store.save_character(rt.character)
+    assert rt.character["version"] != old_version
+    scope = {"account_id": "100", "character_id": rt.character["id"], "round_id": "public-inbox"}
+
+    def observed(bvid, cid, text, *, author="200", resource_owner="100", via="own_comment", row=scope):
+        observe_thread(
+            rt.store, row, bvid,
+            [{"comment_id": cid, "thread_id": cid, "platform_user_id": author,
+              "content": text, "parent_verified": True}],
+            via=via, resource_author_uid=resource_owner,
+        )
+
+    # Real anonymized account-publication comments sampled from the existing
+    # production inbox; IDs and account labels are deliberately substituted.
+    reactions = [
+        "迪噗！！",
+        "好肥美的大尾巴呀~",
+        "已三连，\n  娶不到这样的就不死了，我做的可爱肥鱼动态壁纸，投稿自取，求关注三连[doge][打call][打call][打call]",
+    ]
+    for index, text in enumerate(reactions, start=51):
+        observed(account_work, str(index), text)
+    current = rt.video_evolution.opportunities()
+    audience = [t for t in current if t.kind == "feedback"]
+    assert len(audience) == 3
+    assert all("未绑定工坊制片回执" in t.source_label for t in audience)
+    assert asyncio.run(rt.video_evolution.choose(audience)) is None
+
+    # Constructive follow-up fixture on the historical verified public cut.
+    question = "字幕太小，希望下次可以展示清楚完整的页面"
+    observed(original, "61", question)
+    observed(original, "62", "同账号的回复", author="100")
+    observed("BV1000000003", "63", "外人作品不应成为自己的反馈", resource_owner="200")
+    observed("BV1000000004", "64", "普通外部楼内提及", via="mention")
+    observed("dynamic:100", "67", "动态不是视频创作反馈")
+    observed(original, "65", "不同账号私有扫描范围", row=scope | {"account_id": "300"}, resource_owner="300")
+    observed(original, "66", "另一个角色的扫描范围", row=scope | {"character_id": "other"})
+    leads = [t for t in client.get(ROOT).json()["opportunities"] if t["kind"] == "feedback"]
+    assert len(leads) == 4
+    item = next(t for t in leads if t["topic"] == question)
+    assert "工坊投稿《旧版工坊作品》" in item["source_label"]
+    url = f"https://www.bilibili.com/video/{original}#reply61"
+    assert url in item["source_label"]
+    assert "feedback_binding" not in item
+    import time
+
+    from tuber_studio.agent.observations.bilibili_sightings import BilibiliSightingsPlugin
+    from tuber_studio.core.observations import ObservationContext
+
+    # The same three historical account reactions and the workshop-linked cut
+    # reach the observation surface with different provenance, never an invented creator.
+    sightings = BilibiliSightingsPlugin(store=rt.store, browsing_provider=rt.browsing)
+    observations = asyncio.run(sightings.collect(ObservationContext(
+        character_id=scope["character_id"], account_id=scope["account_id"], now_ts=time.time(),
+    )))
+    by_comment = {o.evidence["comment_id"]: o for o in observations if o.kind == "own_post_followup"}
+    assert all(by_comment[str(cid)].evidence["publication_origin"] == "account_publication" for cid in range(51, 54))
+    assert by_comment["61"].evidence["publication_origin"] == "workshop_recorded"
+    assert "我的视频" not in by_comment["61"].plain_fact
+    assert all(cid not in by_comment for cid in ("62", "63", "65", "66"))
+    # Re-observing the same original floor does not manufacture a second pitch.
+    observed(original, "61", question)
+    assert len([t for t in rt.video_evolution.opportunities() if t.kind == "feedback"]) == 4
+    # A new follow-up draft cannot silently inherit unrelated autopublish grants.
+    skill.configure_policy({"publish_mode": "auto_publish", "auto_publish_enabled": True})
+    followup = select(client, item)
+    assert followup["publish_mode"] == "preview_review"
+    assert skill.policy().auto_publish_enabled
+    assert followup["plan"]["sources"][0]["url"] == url
+    assert followup["plan"]["sources"][0]["source_id"] == item["id"]
+    assert followup["status"] == "script_planned"
+    assert followup["receipt"] is None
+    assert item["id"] not in {t.id for t in rt.video_evolution.opportunities(unused=True)}
+    # Same original comment edited: a new creative question is available but
+    # an earlier draft cannot continue to use the previous text.
+    updated = "补充：页面应该展示完整流程"
+    observed(original, "61", updated)
+    rejected = client.post(ROOT + "/" + followup["id"] + "/generate", json={})
+    assert rejected.status_code == 400 and "原楼、作者或作品归属" in rejected.text
+    assert updated in {t.topic for t in rt.video_evolution.opportunities(unused=True)}
+    observed(original, "61", question)
+    # A later persona card does not revive this already-used comment.
+    rt.store.save_character(rt.character)
+    assert item["id"] not in {t.id for t in rt.video_evolution.opportunities(unused=True)}
 
 
 async def test_agenda_selects_independent_topic_and_contains_source_failure(runtime, monkeypatch):

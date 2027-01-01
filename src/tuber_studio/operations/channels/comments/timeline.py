@@ -7,6 +7,10 @@ import time
 from datetime import datetime
 from functools import partial
 
+from ....core.comment_lifecycle import comment_withdrawn, remember_withdrawal, withdrawn_comments
+from ....core.contact_restrictions import contact_restriction
+from ....core.errors import NativeCommentWithdrawn
+from ....core.identity import operation_author_origin, verified_operation_origin
 from ....core.models import content_hash
 from ....infra.platforms.bilibili.urls import COMMENT_ID, VIDEO_ID, comment_href, public_discussion_url
 from ...kernel.inputs import bind_response_actors
@@ -38,13 +42,19 @@ __all__ = [
 
 async def read_scoped_thread(store, reader, target, scope, *, invoke=None):
     call = partial(invoke, reader) if invoke else reader
-    if "checkpoint" not in inspect.signature(reader).parameters:
-        return await call(target)
     resource = scope.get("oid") or scope.get("bvid")
     key = "browsing_thread_scan:" + content_hash([
         scope.get("account_id"), scope.get("resource_type"), resource, scope.get("root"), scope.get("parent"),
     ])
-    result = await call(target, resume=store.get(key), checkpoint=lambda value: store.set(key, value))
+    try:
+        if "checkpoint" not in inspect.signature(reader).parameters:
+            return await call(target)
+        result = await call(target, resume=store.get(key), checkpoint=lambda value: store.set(key, value))
+    except NativeCommentWithdrawn as error:
+        resource_known = not (scope.get("type") == 11 and not scope.get("dynamic_id"))
+        if resource_known and str(scope.get("account_id")) == error.account_id and str(scope.get("root")) == error.comment_id:
+            record_withdrawal(store, scope, error.comment_id, error.account_id, scope.get("root"))
+        raise
     store.execute("DELETE FROM kv WHERE key=?", (key,))
     return result
 
@@ -59,17 +69,65 @@ def comment_source(item):
     }
 
 
+def record_withdrawal(store, target, comment_id, account, root):
+    resource, root, comment_id = resource_key(target), _id(root), _id(comment_id)
+    if not (_id(account) and resource and root and comment_id):
+        return False
+    return remember_withdrawal(store, account, resource, root, comment_id)
+
+
+def record_visibility_withdrawal(store, row, target, receipt, result):
+    """Only an authenticated exact deletion receipt from the native adapter may withdraw."""
+    evidence = result.get("native_withdrawal")
+    comment = _id(receipt.get("rpid"))
+    if not isinstance(evidence, dict) or not comment or result.get("status") != "not_found":
+        return False
+    if (evidence.get("code") != 12022 or str(evidence.get("comment_id")) != comment
+            or str(evidence.get("account_id")) != str(row.get("account_id"))):
+        return False
+    if any(str(receipt[key]) != str(target[key]) for key in ("oid", "type", "root", "parent")
+           if receipt.get(key) is not None and target.get(key) is not None):
+        return False
+    root = _id(target.get("root")) or comment
+    return record_withdrawal(store, target, comment, row["account_id"], root)
+
+
+def comment_target_stopped(store, account, target, author):
+    return (comment_withdrawn(store, account, resource_key(target), target.get("root"), target.get("parent"))
+            or bool(contact_restriction(store, "bilibili", account, author, "comments")))
+
+
+def assert_active_comment_target(store, account, target):
+    root = str(target.get("root") or "")
+    withdrawn = withdrawn_comments(store, account, resource_key(target), root)
+    if root in withdrawn or str(target.get("parent") or "") in withdrawn:
+        raise ValueError("原评论楼或回复目标已确认删除")
+
+
+def assert_no_current_reply(store, account, character, target):
+    assert_active_comment_target(store, account, target)
+    if operator_reply([], target, account, store=store, character_id=character):
+        raise ValueError("当前原楼已有同账号回复，未提交迟到草稿")
+
+
 def _account_observation(store, account, character, resource, root, *, comment=None, parent=None):
     if not (store and account and character and resource and _id(root) and _id(comment or parent)):
         return None
     if not _table(store, "browsing_comment_timeline"):
         return None
     column = "comment_id" if comment else "parent_comment_id"
+    withdrawal_filter = ""
+    if _table(store, "comment_withdrawals"):
+        withdrawal_filter = (
+            "AND NOT EXISTS(SELECT 1 FROM comment_withdrawals w "
+            "WHERE w.account_id=t.account_id AND w.resource=t.resource AND w.root_id=t.root_id "
+            "AND w.comment_id IN (t.root_id,t.comment_id)) "
+        )
     return store.one(
         "SELECT comment_id,root_id AS thread_id,parent_comment_id,author_uid AS platform_user_id,"
-        "author_name AS display_name,text,created_at FROM browsing_comment_timeline "
+        "author_name AS display_name,text,created_at FROM browsing_comment_timeline t "
         f"WHERE account_id=? AND character_id=? AND resource=? AND root_id=? AND author_uid=? AND {column}=? "
-        "ORDER BY created_at DESC,comment_id DESC LIMIT 1",
+        + withdrawal_filter + "ORDER BY created_at DESC,comment_id DESC LIMIT 1",
         (str(account), character, resource, root, str(account), comment or parent),
     )
 
@@ -77,8 +135,12 @@ def _account_observation(store, account, character, resource, root, *, comment=N
 def operator_reply(items, target, account, *, store=None, character_id=None):
     """Only an observed same-account reply addressed directly to this source counts."""
     root, parent = str(target["root"]), str(target["parent"])
+    withdrawn = withdrawn_comments(store, account, resource_key(target), root)
+    if root in withdrawn or parent in withdrawn:
+        return None
     match = next((item for item in items if (
-        str(item.get("thread_id")) == root
+        str(item.get("comment_id")) not in withdrawn
+        and str(item.get("thread_id")) == root
         and str(item.get("parent_comment_id")) == parent
         and item.get("parent_verified") is not False
         and comment_source(item)["author_uid"] == str(account)
@@ -107,7 +169,12 @@ def scoped_thread_context(store, row, item, items, target, *, resource_author_ui
     """Recover only previously observed account speech linked by a verified parent edge."""
     account, character = row.get("account_id"), row.get("character_id")
     resource, root = resource_key(target), str(target["root"])
-    confirmed = confirmed_bot_comment_ids(store, account, character, resource, root)
+    assert_active_comment_target(store, account, target)
+    withdrawn = withdrawn_comments(store, account, resource, root)
+    items = [row for row in items if str(row.get("comment_id")) not in withdrawn]
+    receipts = list(_receipts(store, resource, root, account, character))
+    confirmed = {entry["comment_id"] for entry in receipts if entry.get("publication") == "confirmed"}
+    provenance = {entry["comment_id"]: entry.get("author_origin", "unknown") for entry in receipts}
     by_id = {str(r["comment_id"]): r for r in items
              if r.get("comment_id") and str(r.get("thread_id") or r["comment_id"]) == root}
     source = by_id.get(str(item["comment_id"]), item)
@@ -120,7 +187,10 @@ def scoped_thread_context(store, row, item, items, target, *, resource_author_ui
             items = [*items[:position], previous | {"previously_observed": True}, *items[position:]]
     context = comment_thread_context(
         item, items, target, account_id=account, resource_author_uid=resource_author_uid, confirmed_ids=confirmed,
+        provenance=provenance,
     )
+    if context.get("parent") and context["parent"]["comment_id"] in withdrawn:
+        context["parent"]["withdrawn"] = True
     # Only a native UID on the actual source counts, regardless of who wrote it.
     if account and any(
         isinstance(m, dict) and str(m.get("uid") or "") == str(account)
@@ -139,6 +209,7 @@ def comment_thread_context(
     resource_author_uid=None,
     confirmed_ids=(),
     character_name=None,
+    provenance=None,
 ):
     comment_id, root_id = str(item["comment_id"]), str(target["root"])
     timeline = [row for row in items if str(row.get("thread_id") or row.get("comment_id")) == root_id]
@@ -153,12 +224,18 @@ def comment_thread_context(
         parent = row.get("parent_comment_id")
         return str(parent) if parent not in (None, "", 0, "0") else None
 
+    def author_origin(cid):
+        return verified_operation_origin((provenance or {}).get(cid), cid in confirmed_set)
+
     def speaker_role(row):
         uid = str(comment_source(row)["author_uid"] or "")
         cid = str(row.get("comment_id") or "")
         if account_id and uid == str(account_id):
-            if cid in confirmed_set:
+            origin = author_origin(cid)
+            if origin == "autonomous":
                 return resolved_role_name
+            if origin == "owner_manual":
+                return "同账号发言（号主手动提交）"
             return "同账号发言（执笔人未确认）"
         if resource_author_uid and uid == str(resource_author_uid):
             return "UP主"
@@ -174,6 +251,9 @@ def comment_thread_context(
             "parent_verified": row.get("parent_verified", "parent_comment_id" in row or str(row["comment_id"]) == root_id),
             "mentions": list(row.get("mentions") or []),
             "available": not row.get("previously_observed"),
+            "speaker_role": speaker_role(row),
+            **({"persona_account": resolved_role_name, "author_origin": author_origin(str(row["comment_id"]))}
+               if account_id and str(comment_source(row)["author_uid"]) == str(account_id) else {}),
         }
 
     parent_id = parent_of(actual)
@@ -204,7 +284,6 @@ def comment_thread_context(
         "timeline": [present(row, str(row["comment_id"])) | {
             "is_root": str(row["comment_id"]) == root_id,
             "is_target": str(row["comment_id"]) == comment_id,
-            "speaker_role": speaker_role(row),
         } for row in window],
         "items": [row for row in timeline if not row.get("previously_observed")],
         **({"grouped_comments": [present(row, str(row["comment_id"])) for row in item["grouped_comments"]]}
@@ -441,7 +520,15 @@ def comment_thread(store, resource, root_id, *, account_id=None, character_id=No
         for item in comments.values():
             if item["author_uid"] == str(account_id) and not item["publication"]:
                 item["publication"] = "same_account"
+            if item["author_uid"] == str(account_id):
+                item.setdefault("author_origin", "unknown")
     result["root_author_uid"] = comments.get(root_id, {}).get("author_uid")
+    withdrawn = withdrawn_comments(store, account_id, resource, root_id)
+    for item in comments.values():
+        if root_id in withdrawn or item["comment_id"] in withdrawn:
+            # Historical readback can show exactly what was sent and why it is
+            # retained. Current projections and action guards exclude it.
+            item["withdrawn"] = True
     result["comments"] = sorted(comments.values(), key=lambda item: (
         item["created_at"] is None, item["created_at"] or 0, int(item["comment_id"]),
     ))
@@ -449,7 +536,7 @@ def comment_thread(store, resource, root_id, *, account_id=None, character_id=No
 
 
 def _receipts(store, resource, root, account, character, schema=None):
-    if not account or not character:
+    if not (account and character and resource):
         return
     if schema is None:
         schema = thread_schema(store)
@@ -460,6 +547,8 @@ def _receipts(store, resource, root, account, character, schema=None):
         # Keep the two indexed lookups separate. A combined OR makes SQLite scan
         # every intent for this account and character once per observed floor.
         fields = "SELECT id,round_id,text,receipt,target,status,updated_at" + vis_sel
+        fields += ",source_pipeline" if "source_pipeline" in intent_cols else ",NULL AS source_pipeline"
+        fields += ",auto_authorized" if "auto_authorized" in intent_cols else ",NULL AS auto_authorized"
         select = fields + " FROM browsing_intents WHERE account_id=? AND character_id=? AND "
         scope = (str(account), character)
         rows = store.all(
@@ -539,11 +628,13 @@ def _reply(row, target, account):
                     "author_uid": str(account), "author_name": identity.get("account_display_name"),
                     "text": row["text"], "round_id": row.get("round_id"),
                     "created_at": publication_time(receipt, row["updated_at"]), "publication": "confirmed",
-                    "visibility": row.get("visibility")}
+                    "visibility": row.get("visibility"),
+                    "author_origin": operation_author_origin(row.get("source_pipeline"), row.get("auto_authorized"))}
     if row["status"] == "operator_replied" and _id(observed.get("comment_id")) and str(observed.get("author_uid")) == str(account):
         return {"comment_id": observed["comment_id"], "parent_comment_id": _id(target.get("parent")),
                 "author_uid": str(account), "author_name": observed.get("author_name"), "text": observed.get("text"),
-                "created_at": _timestamp(observed.get("created_at")), "publication": "same_account"}
+                "created_at": _timestamp(observed.get("created_at")), "publication": "same_account",
+                "author_origin": "unknown"}
 
 
 def _extract_timestamp(item):

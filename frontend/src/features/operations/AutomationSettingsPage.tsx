@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useUnsavedGuard } from "@/shared";
 import { apiGet, apiPost, apiPut } from "@/shared/api/client";
 import { emitNotice, errorMessage, safeMessage } from "@/shared/lib/errors";
@@ -64,6 +64,8 @@ export function AutomationSettingsPage() {
   const [previewPending, setPreviewPending] = useState(false);
 
   const [dynamicPolicy, setDynamicPolicy] = useState<DynamicPolicy | null>(null);
+  const dynamicPolicySeq = useRef(0);
+  const dynamicScopeKey = `${control.status?.character?.id || ""}:${control.status?.character?.version ?? ""}:${control.status?.account_id || ""}`;
   const [dynamicPolicyError, setDynamicPolicyError] = useState<string | null>(null);
   const [messagePolicy, setMessagePolicy] = useState<MessagePolicyState | null>(null);
   const [messagePolicyError, setMessagePolicyError] = useState<string | null>(null);
@@ -71,13 +73,16 @@ export function AutomationSettingsPage() {
   useUnsavedGuard("automation-round-settings", roundDirty);
 
   const loadDynamicPolicy = useCallback(async () => {
+    const seq = ++dynamicPolicySeq.current;
     try {
       const next = await apiGet<"/api/v1/operations/dynamics/policy", DynamicPolicy>(
         "/api/v1/operations/dynamics/policy"
       );
+      if (seq !== dynamicPolicySeq.current) return;
       setDynamicPolicy(next);
       setDynamicPolicyError(null);
     } catch (err) {
+      if (seq !== dynamicPolicySeq.current) return;
       setDynamicPolicyError(errorMessage(err, "动态策略读取失败。"));
     }
   }, []);
@@ -110,8 +115,9 @@ export function AutomationSettingsPage() {
   }, [loadExtraPolicies]);
 
   useEffect(() => {
+    setDynamicPolicy(null);
     void refreshAll();
-  }, [refreshAll]);
+  }, [refreshAll, dynamicScopeKey]);
 
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
@@ -609,6 +615,7 @@ export function AutomationSettingsPage() {
 
       {/* Dynamic Policy */}
       <DynamicPolicyForm
+        key={dynamicScopeKey}
         policy={dynamicPolicy}
         character={status?.character}
         loadError={dynamicPolicyError}

@@ -17,6 +17,7 @@ from ..channels.comments.scanner import category, low_context_skip_reason
 from ..channels.comments.timeline import (
     comment_is_third_party,
     comment_source,
+    comment_target_stopped,
     observe_thread,
     operator_reply,
     read_scoped_thread,
@@ -333,6 +334,11 @@ async def decide_event(browsing, event_row, row, metrics, event, thread, slots):
             if event_row["kind"] == "own_comment"
             else thread.get("resource_author_uid"),
         )
+    if comment_target_stopped(browsing.store, row["account_id"], target, source["author_uid"]):
+        browsing.store.execute("UPDATE browsing_events SET status='skipped',error='原回复对象已确认撤回或阻断联系' WHERE id=?",
+                               (event_row["id"],))
+        settle_aliases(browsing, event_row, row, target, source)
+        return None
     existing = browsing.publication.source_intent(row, canonical)
     scope = {"store": browsing.store, "character_id": row["character_id"]}
     matched = operator_reply(items_list, target, row["account_id"], **scope)

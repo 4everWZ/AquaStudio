@@ -12,6 +12,7 @@ import { VideoOpportunities } from "./VideoOpportunities";
 import { ArticleWorkspace } from "./ArticleWorkspace";
 import { VideoSceneEditor } from "./VideoSceneEditor";
 import { VideoHumanReviewCard, type VideoReviewSubmission } from "./VideoHumanReviewCard";
+import { VideoPackagingEditor } from "./VideoPackagingEditor";
 import { VideoEvolutionTab } from "./VideoEvolutionTab";
 import {
   CHANNEL_META,
@@ -110,6 +111,7 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedJobId, setSelectedJobId] = useState<string | null>(route.routeKind || null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>(route.routeId === "edit" ? "script" : "preview");
+  const [exportingProject,setExportingProject]=useState(false);
   const [editingScenes, setEditingScenes] = useState(route.routeId === "edit");
   const [codeTab, setCodeTab] = useState<CodeArtifactTab>("props");
   const [codeArtifacts, setCodeArtifacts] = useState<Record<string, string>>({});
@@ -132,6 +134,7 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
   const [ttsMode, setTtsMode] = useState<"omni_speech" | "dry_run">("omni_speech");
   const [includeAvatar, setIncludeAvatar] = useState(true);
   const [bgmEnabled, setBgmEnabled] = useState(true);
+  const [audioPack,setAudioPack] = useState("");
   const [pinnedMemes, setPinnedMemes] = useState<MemeAsset[]>([]);
   const [composerUploads, setComposerUploads] = useState<ComposerUploadItem[]>([]);
   const [memePickerTarget, setMemePickerTarget] = useState<MemePickerTarget | null>(null);
@@ -149,10 +152,6 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
   const [policyChanges, setPolicyChanges] = useState<Partial<VideoPolicy>>({});
   const policyDraft = policy ? { ...policy, ...policyChanges } : null;
 
-  // Metadata editor for selected job
-  const [editTitle, setEditTitle] = useState("");
-  const [editSummary, setEditSummary] = useState("");
-  const [editTags, setEditTags] = useState("");
   const prevSelectedIdRef = useRef<string | null>(null);
   const composerFileInputRef = useRef<HTMLInputElement | null>(null);
   const jobFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -217,9 +216,6 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
   useEffect(() => {
     if (selectedJob && prevSelectedIdRef.current !== selectedJob.id) {
       prevSelectedIdRef.current = selectedJob.id;
-      setEditTitle(selectedJob.plan?.title || selectedJob.title || "");
-      setEditSummary(selectedJob.plan?.summary || "");
-      setEditTags((selectedJob.plan?.tags || []).join(", "));
       setCodeArtifacts({});
       setActionError("");
     } else if (!selectedJob) {
@@ -360,6 +356,7 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
           fps,
           include_avatar: includeAvatar,
           bgm_enabled: bgmEnabled,
+          audio_pack_id: audioPack || null,
           max_scenes: maxScenes,
           ...(pinnedMemes.length > 0 ? { pinned_meme_ids: pinnedMemes.map((m) => m.asset_id) } : {}),
           ...(composerUploads.length > 0
@@ -380,7 +377,7 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
       if (resolution === "1280x720") {
         await videoRequest(`/api/v1/operations/videos/${encodeURIComponent(jobId)}/plan`, {
           method: "PATCH",
-          body: { width: 1280, height: 720 },
+          body: { expected_revision: planned.job?.revision, width: 1280, height: 720 },
         });
       }
       setSelectedJobId(jobId);
@@ -486,7 +483,7 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
       );
       await videoRequest(`/api/v1/operations/videos/${encodeURIComponent(job.id)}/plan`, {
         method: "PATCH",
-        body: { scenes: updatedScenes },
+        body: { expected_revision: job.revision, scenes: updatedScenes },
       });
       emitNotice(memeAssetId ? `已更新分镜表情：${memeAssetId}` : "已清除该分镜的表情配图。");
       await fetchOverview(true);
@@ -636,7 +633,7 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
       });
       await videoRequest(`/api/v1/operations/videos/${encodeURIComponent(job.id)}/plan`, {
         method: "PATCH",
-        body: { scenes: updatedScenes },
+        body: { expected_revision: job.revision, scenes: updatedScenes },
       });
       emitNotice(
         targetSceneId
@@ -687,38 +684,6 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
         },
       });
       emitNotice(dryRun ? "已提交干跑渲染校验。" : "已启动 Remotion 渲染，完成后将自动执行 FFprobe 质检。");
-      await fetchOverview(true);
-    } catch (err) {
-      const msg = errorMessage(err);
-      setActionError(msg);
-      emitNotice(msg, true);
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handleSaveMetadata(job: VideoJobRecord) {
-    const tags = editTags
-      .split(/[,，\n]/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 10);
-    if (!editTitle.trim() || !editSummary.trim() || tags.length === 0) {
-      setActionError("标题、简介和至少一个标签不能为空。");
-      return;
-    }
-    setBusyAction("save_meta");
-    setActionError("");
-    try {
-      await videoRequest(`/api/v1/operations/videos/${encodeURIComponent(job.id)}/plan`, {
-        method: "PATCH",
-        body: {
-          title: editTitle.trim(),
-          summary: editSummary.trim(),
-          tags,
-        },
-      });
-      emitNotice("视频标题、简介与标签已更新。");
       await fetchOverview(true);
     } catch (err) {
       const msg = errorMessage(err);
@@ -794,12 +759,12 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
     }
   }
 
-  async function handleSaveScenes(job: VideoJobRecord, scenes: VideoSceneSpec[]) {
+  async function handleSaveScenes(job: VideoJobRecord, scenes: VideoSceneSpec[],audio:{bgm_enabled?:boolean;audio_pack_id?:string|null}) {
     setBusyAction("save_scenes");
     setActionError("");
     try {
       const result = await videoRequest<{ affected_scenes?: string[] }>(`/api/v1/operations/videos/${encodeURIComponent(job.id)}/plan`, {
-        method: "PATCH", body: { scenes },
+        method: "PATCH", body: { expected_revision: job.revision, scenes,...audio },
       });
       setAffectedByJobId((current) => ({
         ...current, [job.id]: [...new Set([...(current[job.id] || []), ...(result.affected_scenes || [])])],
@@ -1298,8 +1263,9 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
                 checked={bgmEnabled}
                 onChange={(e) => setBgmEnabled(e.target.checked)}
               />
-              <span className="hint">浅海 BGM 与转场音效</span>
+              <span className="hint">BGM 与转场音效</span>
             </label>
+            <label>本地音轨包<select aria-label="本地音轨包" disabled={!bgmEnabled} value={audioPack} onChange={e=>setAudioPack(e.target.value)}><option value="">默认音轨</option>{(environment?.audio_packs??[]).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
 
             <div className="actions" style={{ marginLeft: "auto" }}>
               <button
@@ -1674,6 +1640,8 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
                         <a href={studioPath(selectedJob.media.video)} download={`${selectedJob.id}.mp4`}>
                           下载 MP4 成片
                         </a>
+                        {selectedJob.media.timeline&&<a href={studioPath(selectedJob.media.timeline)} download="timeline.json">下载分轨时间轴</a>}
+                        {selectedJob.media.timeline&&<button type="button" disabled={exportingProject} onClick={()=>{setExportingProject(true);void videoRequest(`/api/v1/operations/videos/${selectedJob.id}/export-editable`,{method:"POST"}).then(()=>{window.location.href=studioPath(`/api/v1/operations/videos/${selectedJob.id}/media/editable`);}).catch(err=>emitNotice(errorMessage(err),true)).finally(()=>setExportingProject(false));}}>导出可编辑工程</button>}
                         {selectedJob.media.subtitles && (
                           <a href={studioPath(selectedJob.media.subtitles)} download={`${selectedJob.id}.srt`}>
                             下载 SRT 字幕
@@ -2026,42 +1994,10 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
 
                   {!hasPublication && (
                     <div className="panel">
-                      <strong>稿件元数据（发布前可微调）</strong>
+                      <VideoPackagingEditor key={selectedJob.id} job={selectedJob}
+                        disabled={busyAction !== null} onSaved={() => fetchOverview(true)} />
                       <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
-                        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                          <span className="hint">标题（≤80 字）</span>
-                          <input
-                            type="text"
-                            value={editTitle}
-                            maxLength={80}
-                            onChange={(e) => setEditTitle(e.target.value)}
-                          />
-                        </label>
-                        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                          <span className="hint">简介</span>
-                          <textarea
-                            rows={3}
-                            value={editSummary}
-                            maxLength={1000}
-                            onChange={(e) => setEditSummary(e.target.value)}
-                          />
-                        </label>
-                        <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                          <span className="hint">标签（逗号分隔）</span>
-                          <input
-                            type="text"
-                            value={editTags}
-                            onChange={(e) => setEditTags(e.target.value)}
-                          />
-                        </label>
                         <div className="actions">
-                          <button
-                            type="button"
-                            disabled={busyAction !== null}
-                            onClick={() => void handleSaveMetadata(selectedJob)}
-                          >
-                            保存元数据
-                          </button>
                           {selectedJob.qc_report?.passed && !selectedJob.qc_report.dry_run && (
                             <>
                               <button
@@ -2108,7 +2044,7 @@ export function VideoStudioPage({ route }: { route: ParsedRoute }) {
                   </div>
                   {editingScenes ? <VideoSceneEditor key={`${selectedJob.id}:${selectedJob.updated_at}`}
                     job={selectedJob} busy={busyAction !== null} affected={affectedByJobId[selectedJob.id] || []}
-                    onSave={(scenes) => handleSaveScenes(selectedJob, scenes)} /> :
+                    audioPacks={environment?.audio_packs??[]} onSave={(scenes,audio) => handleSaveScenes(selectedJob, scenes,audio)} /> :
                   <VideoStoryboardTab
                   job={selectedJob}
                   busy={busyAction !== null}

@@ -560,7 +560,7 @@ export function OperationsActivityFeed({
             const isDetailsOpen = expandedKeys.has(rowKey);
             const visMeta =
               itemKind === "comment"
-                ? getVisibilityMeta(item.visibility) ||
+                ? getVisibilityMeta(item.current_reply_withdrawn ? "withdrawn" : item.visibility) ||
                   (item.sent_href ? getVisibilityMeta("not_checked") : null)
                 : null;
             const visDetailText =
@@ -628,7 +628,7 @@ export function OperationsActivityFeed({
                       {kind === "videos" &&
                         (item.replies || []).map((reply, idx) => {
                           const outcome = STATUS_LABELS[reply.status] || reply.status;
-                          const replyVis = getVisibilityMeta(reply.visibility);
+                          const replyVis = getVisibilityMeta(reply.current_reply_withdrawn ? "withdrawn" : reply.visibility);
                           const target =
                             reply.recipient_name ||
                             (reply.kind === "top_level" ? "视频评论区" : "原评论作者");
@@ -670,11 +670,11 @@ export function OperationsActivityFeed({
                               <a
                                 href={item.sent_href}
                                 className="win-link-btn"
-                                data-sent-link-visibility={item.visibility || "not_checked"}
+                                data-sent-link-visibility={item.current_reply_withdrawn ? "withdrawn" : item.visibility || "not_checked"}
                                 target="_blank"
                                 rel="noreferrer"
                               >
-                                {sentLinkLabel(item.visibility)}
+                                {sentLinkLabel(item.current_reply_withdrawn ? "withdrawn" : item.visibility)}
                               </a>
                             </>
                           )}

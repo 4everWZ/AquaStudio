@@ -74,6 +74,7 @@ export interface ActivityVideoReply {
   recipient_name?: string;
   status: string;
   text?: string;
+  current_reply_withdrawn?: boolean;
   visibility?: string | null;
   visibility_checked_at?: number | null;
   visibility_detail?: VisibilityDetail | null;
@@ -101,6 +102,7 @@ export interface ActivityItem {
   comment_kind?: "top_level" | "reply" | string | null;
   reply_kind?: "top_level" | "reply" | string | null;
   comment_outcome?: string | null;
+  current_reply_withdrawn?: boolean;
   visibility?: string | null;
   visibility_checked_at?: number | null;
   visibility_detail?: VisibilityDetail | null;

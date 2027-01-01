@@ -2,6 +2,7 @@
 
 import time
 
+import httpx
 import pytest
 
 from tests.support.fake_comment_assignment import Channel, bind_studio
@@ -109,6 +110,81 @@ async def test_world_gaps_distinguish_runtime_activity_and_current_owner_history
         assert "自主浏览或运营送达为4天" in world.owner_context(char, account).text_context()
         write_record("recent", now - 22 * 3600)
         assert "上次记录到自主浏览" not in world.owner_context(char, account).text_context()
+    finally:
+        await runtime.close()
+        await channel.close()
+        runtime.store.close()
+
+
+async def test_activity_state_clock_uses_the_same_current_owner_contact_as_world(settings, monkeypatch):
+    channel = Channel()
+    app = create_app(settings, adapter=channel)
+    state, runtime = app.state, app.state.runtime
+    bind_studio(state, channel, monkeypatch)
+    char, account = runtime.character, channel.account
+    principal, now = runtime.tasks.identity.principal, time.time()
+    real_at = now - 5 * 86400
+
+    def record(identity, when, *, version=None, message="私聊原文", **result):
+        payload = {"account_id": account, "owner_source": principal, "private": True,
+                   "conversation_id": char["id"]} | result
+        runtime.store.execute("INSERT INTO operator_chat_turns VALUES(?,?,?,?,?,?)", (
+            identity, char["id"], version or char["version"], message, dump(payload), when,
+        ))
+
+    record("actual-owner", real_at)
+    record("previous-role", now - 70, version=char["version"] + 99)
+    record("previous-owner", now - 60, owner_source="former-owner")
+    record("previous-conversation", now - 50, conversation_id="other")
+    record("assistant-only", now - 40, assistant_only=True)
+    record("not-private", now - 30, private=False)
+    record("call-handoff", now - 20, call_origin={"call_id": "unrelated"})
+    record("different-account", now - 10, account_id="other")
+    headers = {"Authorization": "Bearer " + settings.admin_token}
+
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://127.0.0.1") as client:
+            async def clock(scope="owner"):
+                response = await client.get("/api/v1/persona/activity-state", headers=headers, params={
+                    "character_id": char["id"], "account_id": account, "scope": scope,
+                })
+                return response.raise_for_status().json()
+
+            snapshot = await clock()
+            assert snapshot["operation_clock"]["last_owner_interaction_at"] == real_at
+            context = runtime.world_state.owner_context(char, account)
+            assert context.audit["owner_gaps"]["contact"]["at"] == real_at
+            assert "最近收到号主私聊" not in context.activity  # no unaudited duplicate in model input
+            assert "收到搭档发言为5天" in context.text_context()
+            assert "私聊原文" not in snapshot["summary"]
+            assert "last_owner_interaction_at" not in (await clock("public"))["operation_clock"]
+
+            memory = runtime.daily_memory
+            memory.private_owner = "replacement-owner"
+            assert (await clock())["operation_clock"]["last_owner_interaction_at"] is None
+            assert "收到搭档发言" not in runtime.world_state.owner_context(char, account).text_context()
+            memory.private_owner = principal
+            assert (await clock())["operation_clock"]["last_owner_interaction_at"] == real_at
+            history_preference(runtime, False)
+            assert (await clock())["operation_clock"]["last_owner_interaction_at"] is None
+            assert "收到搭档发言" not in runtime.world_state.owner_context(char, account).text_context()
+            history_preference(runtime, True)
+            memory.set_preference((account, char["id"], char["version"]), False)
+            assert (await clock())["operation_clock"]["last_owner_interaction_at"] is None
+            memory.set_preference((account, char["id"], char["version"]), True)
+            assert (await clock())["operation_clock"]["last_owner_interaction_at"] == real_at
+            runtime.episodic_fts.delete_by_source("owner_chat_turn", "actual-owner", tombstone=True)
+            assert (await clock())["operation_clock"]["last_owner_interaction_at"] is None
+            with pytest.raises(MemoryChanged):
+                runtime.validate_memory_delivery(context.audit)
+
+            # A real new role version must not inherit contact times of older versions.
+            new_role = runtime.store.save_character(char)
+            assert new_role["version"] != char["version"]
+            assert (await clock())["operation_clock"]["last_owner_interaction_at"] is None
+            new_at = now - 86400
+            record("new-current-contact", new_at, version=new_role["version"])
+            assert (await clock())["operation_clock"]["last_owner_interaction_at"] == new_at
     finally:
         await runtime.close()
         await channel.close()

@@ -276,6 +276,7 @@ export function HomePanel({scopeKey}: {scopeKey: string}) {
     return () => window.removeEventListener("hashchange", deepLink);
   }, []);
   return <section id="home" className={styles.panel} aria-label="互动家园">
+    <a href="#social/teahouse" className="win-link-btn">去工坊茶水间 · 看留言板</a>
     <button className={styles.heading} aria-expanded={open} onClick={() => {
       if (!open) prepareRoom();
       setOpen(!open);

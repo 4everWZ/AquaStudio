@@ -64,6 +64,7 @@ from .editorial import (
 from .editorial import (
     dynamic_decision_messages as dynamic_decision_messages,
 )
+from .life_sources import drafting_materials, topic_catalog
 from .materials import (
     _inline_urls,
     default_link_source_ids,
@@ -113,7 +114,7 @@ def dynamic_activity_summary(service, character_id, account_id, tz_name):
         return ""
     activity = getattr(service.runtime, "activity_state", None) or AlwaysOnActivityService(service.store)
     return activity.prompt_summary(character_id, scope="public", account_id=str(account_id or ""), tz_name=tz_name,
-                                   allowed_watch_ids=set())
+                                   allowed_watch_ids=set(), include_window_gap=False)
 
 
 _CLOSEOUT_EVENT_LABELS = {
@@ -296,7 +297,7 @@ def _is_public_interaction(source: dict[str, Any]) -> bool:
 
 
 def _requires_binding(source):
-    return source.get("type") in {"calendar_opportunity", "closeout_event"} or _is_public_interaction(source)
+    return source.get("type") in {"calendar_opportunity", "closeout_event", "autonomy_return", "public_life_event"} or _is_public_interaction(source)
 
 
 def _source_evidence_text(source: dict[str, Any]) -> list[str]:
@@ -358,7 +359,7 @@ def unbound_source_review(content, sources, source_ids):
 def _verify_draft_sources(arguments: dict, text: str, candidates: dict[str, dict]) -> list[DynamicSourceEvidence]:
     # Malformed invitations should not erase an independently verified citation.
     try:
-        submitted = CitedDraft.model_validate({k: v for k, v in arguments.items() if k != "invitations"})
+        submitted = CitedDraft.from_checkpoint(arguments)
     except ValidationError as error:
         raise ValueError("动态素材回执格式无效") from error
     for claim in submitted.sources:
@@ -593,7 +594,7 @@ async def evaluate_native_dynamic(
     else:
         tree, branch, rendered = build_native_dynamic_input(
             char,
-            public_sources=public_sources,
+            public_sources=topic_catalog(public_sources) if run_editorial_gate else public_sources,
             current_time=current_time,
             evaluation_account=evaluation_account,
             snapshot=snapshot,
@@ -642,7 +643,7 @@ async def evaluate_native_dynamic(
         except ValidationError:
             return {"ok": False, "reason": "invalid_recall_query", "items": []}
         if previous is None:
-            direct = search_public(service, query, timezone=tz_name)["items"]
+            direct = search_public(service, query, timezone=tz_name, purpose="dynamic")["items"]
             history = recall_history(
                 service.store, query=request.query, scope="public", character_id=char["id"],
                 account_id=str(evaluation_account or ""), days=request.days, limit=request.limit,
@@ -650,7 +651,7 @@ async def evaluate_native_dynamic(
             )
             ids = [identifier for hit in history["items"] for identifier in recalled_source_ids(hit)]
             found = {}
-            for source in service._sources(bound_ids=ids) if ids else ():
+            for source in service._sources(bound_ids=ids, purpose='dynamic') if ids else ():
                 found[source["id"]] = source
                 found.setdefault(canonical_id(source), source)
             sources = list({
@@ -660,7 +661,7 @@ async def evaluate_native_dynamic(
         else:
             check_story_generation(service.store, previous["items"])
             ids = [item["id"] for item in previous["items"]]
-            current = {item["id"]: item for item in service._sources(bound_ids=ids)}
+            current = {item["id"]: item for item in service._sources(bound_ids=ids, purpose='dynamic')}
             if any(item not in current for item in ids):
                 raise ValueError("回查过的公开来源已失效")
             sources = [current[item] for item in ids]
@@ -737,7 +738,7 @@ async def evaluate_native_dynamic(
                 editorial_plan = gate["editorial"]
                 stage2_tree, stage2_branch, _ = build_native_dynamic_input(
                     char,
-                    public_sources=public_sources,
+                    public_sources=drafting_materials(public_sources, editorial_plan),
                     current_time=current_time,
                     evaluation_account=evaluation_account,
                     snapshot=snapshot,
@@ -826,6 +827,7 @@ async def evaluate_native_dynamic(
         candidates.update({item["id"]: item for item in payload.get("read_materials", ())})
         review = payload.get("terminal_issue") or ""
         evidence = []
+        card_source_ids = None
         disposition = "post"
         if (arguments := payload.get("terminal_arguments")) is not None:
             if not isinstance(arguments, dict):
@@ -843,8 +845,9 @@ async def evaluate_native_dynamic(
             if topic and disposition == "post":
                 source_ids.extend(key for key in candidates if key.startswith("operator-topic:") and key not in source_ids)
             review = review or unbound_source_review(text, candidates.values(), source_ids) or ""
-            link_ids = default_link_source_ids(candidates.values(), source_ids)
-            illustration = "comment_card" if any(_is_public_interaction(candidates[key]) for key in source_ids) else "none"
+            card_source_ids = list(dict.fromkeys(item.source_id for item in evidence if item.public_reference))
+            link_ids = default_link_source_ids(candidates.values(), card_source_ids)
+            illustration = "comment_card" if any(_is_public_interaction(candidates[key]) for key in card_source_ids) else "none"
         else:
             source_ids, link_ids, illustration = _match_grounded_sources(text, list(candidates.values()), topic=topic)
             if any(_requires_binding(source) for source in candidates.values()):
@@ -879,6 +882,7 @@ async def evaluate_native_dynamic(
             "source_ids": source_ids,
             "points": [{"text": item.caption_excerpt, "source_ids": [item.source_id]} for item in evidence],
             "link_source_ids": link_ids,
+            "card_source_ids": card_source_ids,
             "mentions": mentions,
             "invitations": invitations,
             "mention_review": mention_review,

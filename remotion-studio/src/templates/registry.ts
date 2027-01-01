@@ -11,6 +11,7 @@ import { SocialThreadCard } from "./SocialThreadCard";
 import { TimelineSummary } from "./TimelineSummary";
 import { TitleCard } from "./TitleCard";
 import { UIShowcase } from "./UIShowcase";
+import { MotionScene } from "./MotionScene";
 import { UpdateSpotlight } from "./UpdateSpotlight";
 
 export const TEMPLATE_REGISTRY: Record<string, React.FC<SceneTemplateProps>> = {
@@ -26,6 +27,7 @@ export const TEMPLATE_REGISTRY: Record<string, React.FC<SceneTemplateProps>> = {
   KineticStatement,
   SocialThreadCard,
   UpdateSpotlight,
+  MotionScene,
 };
 
 export function getTemplateComponent(id: string | undefined): React.FC<SceneTemplateProps> {

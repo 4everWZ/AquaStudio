@@ -24,6 +24,7 @@ from .delivery import (
     evidence_index,
     previous_frame_items,
     primary_frame,
+    render_comment_reply,
     render_private_delivery,
 )
 from .public_sources import restriction_messages
@@ -39,20 +40,21 @@ _VIDEO_PRODUCTION_TOOLS = (
     "plan_video_script",
     "generate_remotion_project",
     "render_remotion_video",
+    "prepare_video_metadata", "save_video_metadata",
     "stage_or_publish_bilibili_video",
+    "video_workspace",
 )
 TASK_TOOL_PROFILES: dict[str, tuple[str, ...]] = {
     "article_creation": ("article_workspace",),
     "meme_harvest": ("meme_harvester_status", "sync_meme_sources"),
     "video_production": (
-        "plan_video_script",
-        "generate_remotion_project",
-        "render_remotion_video",
-        "stage_or_publish_bilibili_video",
+        *_VIDEO_PRODUCTION_TOOLS,
         "workshop_lookup",
         "web_page",
     ),
     "media_inspection": ("inspect_video", "web_search", "web_page", "workshop_lookup", "delegate_text"),
+    # This private draft is a separate action from sending a reply.
+    "comment_reply_draft": ("workshop_lookup", "web_search", "web_page"),
     "general_research": (
         "web_search",
         "web_page",
@@ -71,6 +73,8 @@ TASK_TOOL_PROFILES: dict[str, tuple[str, ...]] = {
 _VIDEO_PRODUCTION_HINTS = (
     "remotion",
     "code-as-video",
+    "code2video",
+    "code to video",
     "做视频",
     "制作视频",
     "生成视频",
@@ -95,7 +99,7 @@ def _wants_video_production(task) -> bool:
         )
         if part
     ).casefold()
-    return any(token in haystack for token in _VIDEO_PRODUCTION_HINTS)
+    return (brief or {}).get("profile") == "video_production" or any(token in haystack for token in _VIDEO_PRODUCTION_HINTS)
 
 
 def uses_responses(task):
@@ -115,12 +119,15 @@ def visible_steps(runtime, task):
     bound = video_binding(task)
     limited_reads = (task["plan"].get("delegation_brief") or {}).get("read_tools")
     context = []
+    if event_grant(task) and getattr(runtime, "event_material", None):
+        if material := runtime.event_material(task):
+            context.append(material)
     for step in active_goal_steps(task):
         if step.get("invalid_call"):
             if step["revision"] == task["revision"]:
                 context.append(step)
             continue
-        if step["tool"] in {"owner_attachment", "owner_code_grant", "authorized_inbox_text"}:
+        if step["tool"] in {"owner_attachment", "owner_code_grant", "authorized_inbox_text", "authorized_comment_text"}:
             context.append(step)
             continue
         if step["revision"] != task["revision"]:
@@ -147,10 +154,27 @@ def visible_steps(runtime, task):
     return context
 
 
+def event_grant(task):
+    plan = task.get("plan")
+    return plan.get("event_grant") if isinstance(plan, dict) else None
+
+
+def carry_event_grant(task, changes):
+    if uses_responses(task) and (grant := event_grant(task)) and changes.get("plan"):
+        changes["plan"]["event_grant"] = grant
+
+
+def check_event_transition(task, changes):
+    return (task["status"] not in {"completed", "failed", "cancelled"} and "revision" not in changes
+            and changes.get("status") not in {"failed", "cancelled"})
+
+
 def allowed_task_tools(runtime, task, context=None):
     """The same existing tool profile is used by the parent and its child grants."""
     source = visible_steps(runtime, task) if context is None and isinstance(task.get("plan"), dict) else (context or [])
     available = private_tools(runtime.tools, source)
+    if event_grant(task):
+        return {name: tool for name, tool in available.items() if name == 'delegate_text'}
     brief = (task.get("plan") or {}).get("delegation_brief", {}) if isinstance(task.get("plan"), dict) else {}
     profile, read_tools = brief.get("profile"), brief.get("read_tools")
     if profile in TASK_TOOL_PROFILES:
@@ -178,8 +202,8 @@ def model_input(task, context):
         "inspect_video 采用左闭右开区间，按交付时长分别取短片，end=start+所需秒数。"
     ) if video_binding(task) else ""
     video_prod_guidance = (
-        "制作 Remotion 视频时按顺序推进：plan_video_script -> generate_remotion_project -> "
-        "render_remotion_video -> stage_or_publish_bilibili_video（默认 preview_review 仅暂存预览审核，不直接投稿）。"
+        "视频制片先按当前目标选择：video_workspace 查询可用能力和动效参考；新片从 plan_video_script 或显式结构化 plan 生成，修改已有工程先 inspect 精确任务与 revision，再 edit，之后重新 generate_remotion_project。"
+        "需要成片才 render_remotion_video；需要可编辑工程执行 video_workspace(export)，取得实际下载回执。按需 prepare_video_metadata，号主选定后 save_video_metadata。仅当需要送审时才 stage_or_publish_bilibili_video（只留审，不投稿）；不要仅凭能力宣称作品已完成。"
     ) if _wants_video_production(task) else ""
     brief = task["plan"].get("delegation_brief") if isinstance(task.get("plan"), dict) else None
     meme_guidance = (
@@ -194,6 +218,9 @@ def model_input(task, context):
         + video_guidance
         + video_prod_guidance
         + meme_guidance
+        + ("拟可直接贴回原楼的私有回复；rationale 写回复正文，sources 引用原楼和实际读过的资料。"
+           "未能确定原作者用的资料就说清楚；可核对的补充参考不等于作者的出处。不要发布。"
+           if (brief or {}).get("profile") == "comment_reply_draft" else "")
     )}, {"role": "user", "content": dump({"prior_goals": task["plan"]["prior_goals"], "goal": task["goal"],
                                            **({"delegation_brief": task["plan"]["delegation_brief"]}
                                               if task["plan"].get("delegation_brief") else {}),
@@ -413,7 +440,11 @@ async def _advance_impl(runtime, task):
             raise
         if runtime.scope() != task["scope"]:
             return
-        verified, delivery = render_private_delivery(product, evidence)
+        brief = task["plan"].get("delegation_brief") or {}
+        if brief.get("profile") == "comment_reply_draft":
+            verified, delivery = render_comment_reply(product, evidence, context, brief["materials"][0])
+        else:
+            verified, delivery = render_private_delivery(product, evidence)
         for item in product.items:
             item.primary_frame = primary_frame(item, evidence)
         plan = task["plan"] | {"selected": product.model_dump()}
@@ -524,7 +555,7 @@ async def _advance_impl(runtime, task):
                 tool["parameters"]["properties"]["sources"]["items"]["enum"] = list(evidence)
     tools.extend([submission, function("ask_owner", "向对方询问完成任务还缺少的资料。", Clarification)])
     coordinator = getattr(runtime, "subagents", None)
-    if coordinator and coordinator.spawn_available(task) and not browser:
+    if coordinator and not event_grant(task) and coordinator.spawn_available(task) and not browser:
         tool = function("spawn_subagents", "从父任务已获准的总预算中分派独立、公开只读的子任务。子任务会交回结论和证据，不对外发送。", ChildBatch)
         fields = tool["parameters"]["properties"]["children"]["items"]["properties"]
         if tool_names := sorted(coordinator.eligible_tools(task)):

@@ -20,6 +20,7 @@ from ..core.control_plane import (
 )
 from ..core.models import StrictModel, canonical_voice_id
 from ..core.store import editable_character
+from .assets.harvester import summarize_source_revisions
 from .assets.meme_harvester import HARVESTER_CONFIG_KEY, HarvesterConfigUpdate
 from .characters.embodiment import (
     DEFAULT_VISUAL_SELF_ANCHOR_ENABLED,
@@ -776,7 +777,7 @@ class PersonaControlProvider:
                 "error_count": err_count,
                 "total_sources": len(sources),
                 "queued": int(queue_res.get("queued", 0) or 0) if isinstance(queue_res, dict) else 0,
-            }
+            } | summarize_source_revisions(sources)
 
         field_name = op.target.split(".", 2)[2]
         harvester = getattr(runtime, "meme_harvester", None)

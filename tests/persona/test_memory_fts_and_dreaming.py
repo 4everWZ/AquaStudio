@@ -425,9 +425,15 @@ def test_recall_history_fts_and_sql_fallback_cross_session_live_and_game(store):
     owner_all = recall_history(store, query="星露谷", scope="owner", character_id="whale", account_id="100", limit=10)
     assert {"operator_chat", "game_milestone", "dynamic_post"} <= {item["origin"] for item in owner_all["items"]}
 
+    # Recorded publication provenance is internal; previous records without it remain unknown.
+    store.execute("ALTER TABLE browsing_intents ADD COLUMN source_pipeline TEXT")
+    store.execute("ALTER TABLE browsing_intents ADD COLUMN auto_authorized INTEGER")
+    store.execute("UPDATE browsing_intents SET source_pipeline='manual', auto_authorized=0 WHERE status='published'")
+    index.rebuild_from_store()
     # BV resource filter returns watched_video + public comments/replies for that BV
     bv_recall = recall_history(store, query="", scope="public", character_id="whale", account_id="100", resource="BV1xx411c7mD", limit=10)
     assert {"watched_video", "public_comment", "published_reply"} <= {item["origin"] for item in bv_recall["items"]}
+    assert next(item for item in bv_recall["items"] if item["origin"] == "published_reply")["author_origin"] == "owner_manual"
 
 
 async def test_memory_dreaming_service_security_precedence_and_cursor_idempotency(store):

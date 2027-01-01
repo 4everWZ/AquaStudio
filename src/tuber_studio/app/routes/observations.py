@@ -22,6 +22,7 @@ from ...core.observations import (
     is_desktop_observation,
 )
 from ...operations.facade import promote_observation_to_dynamic_draft
+from ...persona.memory.account_feedback import current_feedback_scope
 from ...persona.memory.observations import ObservationLedger, observation_policy
 from .desktop_perception import current_desktop_scope, register_desktop_perception_route
 from .system import ERROR_RESPONSES
@@ -78,11 +79,6 @@ def _resolve_scope(runtime: Any, store: Any, browsing: Any) -> tuple[str, str]:
             acct_id = str(browsing.discovery.history_scope()[0] or "")
         except Exception:
             acct_id = ""
-    if not acct_id:
-        hb = getattr(runtime, "heartbeat", None)
-        snap = getattr(hb, "_last_snapshot", None) if hb is not None else None
-        if isinstance(snap, dict):
-            acct_id = str(snap.get("account_id") or "")
     return char_id, acct_id
 
 
@@ -306,6 +302,10 @@ def register_observation_routes(app, runtime, store, browsing, dynamics, require
         if (is_desktop_observation(item) or item.get("scope") != "public"
                 or item.get("fictional") or item.get("kind") == "fictional_story"):
             raise HTTPException(403, "仅公开非虚构观察记录可转为视频选题")
+        if not current_feedback_scope(item, acct_id, char_id):
+            raise HTTPException(403, "账号观众反馈需绑定当前账号与角色")
+        if item["kind"] == "own_post_followup" and not item["evidence"].get("account_feedback_verified"):
+            raise HTTPException(403, "账号观众反馈的原楼尚未核实")
         if item.get("character_id") and char_id and item["character_id"] != char_id:
             raise HTTPException(400, "观察记录不属于当前角色")
         if item.get("account_id") and acct_id and item["account_id"] != acct_id:

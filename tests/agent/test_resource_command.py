@@ -249,3 +249,16 @@ def test_direct_chat_discussion_and_reported_speech_cannot_grant_a_review(instru
     )
     parsed = parse_request(instruction, cap)
     assert parsed is None or parsed.action == "design" and parsed.suggestion
+
+
+def test_home_exact_command_returns_resource_preview_without_model(settings):
+    adapter = ControlledPlatform()
+    app = create_app(settings, adapter=adapter)
+    with TestClient(app) as client:
+        _login(client, settings)
+        data = _message("请把家园布置的琥珀台灯改成「床头柜」")
+        result = client.post(CHAT, json=data).raise_for_status().json()
+        preview = _data(result)
+        assert preview["plugin_id"] == "home_layout" and preview["status"] == "pending"
+        assert preview["changes"][0]["path"] == "lamp"
+        assert not adapter.sent

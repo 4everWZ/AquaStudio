@@ -246,6 +246,8 @@ async def test_live_status_reports_native_program_separately_in_tasks_and_chat(s
         assert result["card"]["data"]["state"] == "stopped"
         assert result["card"]["data"]["native_program"] == {"state": "publishing"}
         assert result["reply_text"] == "直播间当前未开播。Omni 原生节目正在发布。"
+        historical = (await owner.get(f"/api/v1/agent/chat/turns/{result['request_id']}")).raise_for_status().json()
+        assert "native_program" not in historical["card"]["data"]
         for bridge_state in ("idle", "unexpected", None):
             status = await live_tool.run(None, StrictModel())
             assert status["state"] == "stopped"

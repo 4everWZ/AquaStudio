@@ -8,7 +8,7 @@ from ...live.facade import REPLAY_CONTROL_SPECS
 from ..agenda.control_specs import AGENDA_CONTROL_SPECS
 from ..heartbeat.control_specs import HEARTBEAT_CONTROL_SPECS
 from ..skills.control_specs import ARTICLE_CONTROL_SPECS, VIDEO_CONTROL_SPECS
-from ..social.control_specs import SOCIAL_CONTROL_SPECS
+from ..social.control_specs import SOCIAL_CONTROL_SPECS, TEA_CONTROL_SPECS
 from ..voice.control_specs import PRIVATE_CALL_CONTROL_SPECS
 
 POLICIES = {
@@ -16,6 +16,7 @@ POLICIES = {
     "agenda": AGENDA_CONTROL_SPECS,
     "replays": REPLAY_CONTROL_SPECS,
     "social": SOCIAL_CONTROL_SPECS,
+    "teahouse": TEA_CONTROL_SPECS,
     "heartbeat": HEARTBEAT_CONTROL_SPECS,
     "private_call": PRIVATE_CALL_CONTROL_SPECS,
     "cache": CACHE_CONTROL_SPECS,

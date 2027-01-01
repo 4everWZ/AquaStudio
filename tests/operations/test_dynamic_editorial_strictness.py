@@ -182,7 +182,8 @@ async def test_stage1_rejects_malformed_mixed_plaintext_and_legacy_outputs(brows
 async def test_single_recovery_consistency_structured_and_legacy_checkpoint(browsing, monkeypatch):
     dynamics, char = _configure(browsing, auto_publish=False)
     excerpt = "潮汐叶片在退潮时反向转动"
-    _seed_video(dynamics.store, char["id"], BV1, "潮汐叶片", excerpt)
+    from tests.support.builders import public_memory
+    sid = f"memory:{public_memory(dynamics, excerpt)}"
 
     # 1. Structured Stage 1 succeeds -> Stage 2 drops -> resume calls Stage 2 ONLY (never re-runs Stage 1).
     monkeypatch.setattr(dynamics.runtime, "operation_responses", None, raising=False)
@@ -196,7 +197,7 @@ async def test_single_recovery_consistency_structured_and_legacy_checkpoint(brow
             return {
                 "decision": "draft",
                 "reason": "反向转动的物理反差有意思",
-                "source_ids": [f"video:{BV1}"],
+                "source_ids": [sid],
                 "angle": "单写退潮时反向转动",
                 "opening_approach": "direct_detail",
                 "next_evaluation_seconds": 1800,
@@ -207,8 +208,8 @@ async def test_single_recovery_consistency_structured_and_legacy_checkpoint(brow
             "action": "post",
             "reason": "分享近期经历与互动",
             "content": "退潮时叶片反向转动照样发电，双向借力的设计很利落。",
-            "source_ids": [f"video:{BV1}"],
-            "points": [{"text": "退潮时叶片反向转动", "source_ids": [f"video:{BV1}"]}],
+            "source_ids": [sid],
+            "points": [{"text": "退潮时叶片反向转动", "source_ids": [sid]}],
             "next_evaluation_seconds": 1800,
         }
 
@@ -237,7 +238,7 @@ async def test_single_recovery_consistency_structured_and_legacy_checkpoint(brow
                         "decide_dynamic_editorial",
                         decision="draft",
                         reason="先进入起草",
-                        source_ids=[f"video:{BV1}"],
+                        source_ids=[sid],
                         angle="单写反向转动",
                         opening_approach="",
                         next_evaluation_seconds=1800,
@@ -254,7 +255,7 @@ async def test_single_recovery_consistency_structured_and_legacy_checkpoint(brow
                     "submit_dynamic_draft",
                     disposition="post",
                     content="退潮时叶片反向转动照样稳稳发电。",
-                    sources=[{"source_id": f"video:{BV1}", "source_excerpt": excerpt, "caption_excerpt": "反向转动"}],
+                    sources=[{"source_id": sid, "source_excerpt": excerpt, "caption_excerpt": "反向转动"}],
                 )
             ]
         )

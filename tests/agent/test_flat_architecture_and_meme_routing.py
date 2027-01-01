@@ -57,6 +57,8 @@ class _FakeHarvester:
                     "last_status": "ok" if i == 0 else "not_modified",
                     "last_synced_at": 1760000000.0 + i,
                     "last_error": "",
+                    "revision_delta": {"added": 2, "changed": 1, "withdrawn": 3, "tracked": 20,
+                                       "permission_unverified": 1} if i == 0 else {},
                     "secret_blob": b"RAW_IMAGE_BYTES",
                 }
                 for i in range(self.source_count)
@@ -83,6 +85,8 @@ class _FakeHarvester:
             "auto_approved": 1,
             "discarded": 2,
             "errors": [],
+            "sources": [{"source_id": "sub_0", "status": "ok", "permission_unverified": 1,
+                         "revision_delta": {"added": 2, "changed": 1, "withdrawn": 3, "revoked_assets": 2}}],
             "raw_bytes": b"SHOULD_NOT_LEAK",
         }
 
@@ -112,6 +116,7 @@ def test_router_exposes_profile_enum_and_meme_gallery_status(settings):
         "article_creation",
         "media_inspection",
         "general_research",
+        "comment_reply_draft",
     ]
     instant = next(item for item in tools if item["name"] == "instant_read")
     assert "meme_gallery_status" in instant["parameters"]["properties"]["action"]["enum"]
@@ -208,6 +213,8 @@ async def test_bidirectional_meme_routing_instant_read_vs_delegate_profile(setti
         assert len(summary["sources"]) == 20
         assert "secret_blob" not in json.dumps(summary, ensure_ascii=False)
         assert "待审箱现有 3 张待审新图" in body1["reply_text"]
+        assert summary["sources"][0]["revision_delta"]["tracked"] == 20
+        assert "许可未确认 1 项" in body1["reply_text"]
         assert not create_calls
         assert not harvester.sync_calls
 
@@ -250,6 +257,8 @@ async def test_bidirectional_meme_routing_instant_read_vs_delegate_profile(setti
         assert res["discarded"] == 2
         assert res["pending_vision"] == 1
         assert res["errors"] == []
+        assert res["revision_delta"] == {"added": 2, "changed": 1, "withdrawn": 3, "revoked_assets": 2}
+        assert res["permission_unverified"] == 1
         assert "raw_bytes" not in json.dumps(res, ensure_ascii=False)
         assert harvester.sync_calls == [None]
         assert harvester.queue_calls == 1
@@ -265,6 +274,7 @@ async def test_bidirectional_meme_routing_instant_read_vs_delegate_profile(setti
                 "generate_remotion_project",
                 "render_remotion_video",
                 "stage_or_publish_bilibili_video",
+                "video_workspace",
                 "workshop_lookup",
             },
         ),

@@ -31,7 +31,7 @@ from ....core.validation import linked
 from ....infra.platforms.bilibili.account import space_uid
 from ....infra.web_client.fetch import MAX_URL, public_https_address, public_ip
 from ..meme_dhash import compute_dhash
-from ..meme_policy import has_license
+from ..meme_policy import admission, has_license
 from ..memes import (
     INTERACTION_LABEL_FIELDS,
     MAX_BYTES,
@@ -39,7 +39,7 @@ from ..memes import (
     MAX_PIXELS,
     MemeInteractionLabels,
     MemeLabels,
-    MemeLicense,
+    MemeSource,
     UsageScope,
 )
 
@@ -142,7 +142,9 @@ def _normalize_labels(
         usage_triggers=_normalize_usage_triggers(usage_triggers),
         meme_style=_normalize_meme_style(meme_style),
         **{field: re.sub(r"[\x00-\x1f\x7f]+", " ", str((interaction_data or {}).get(field) or "")).strip()[:200]
-           for field in INTERACTION_LABEL_FIELDS},
+           for field in INTERACTION_LABEL_FIELDS if field != "standalone_response"},
+        standalone_response=(interaction_data or {}).get("standalone_response")
+        if (interaction_data or {}).get("standalone_response") in ("yes", "no", "unknown") else "",
     )
 
 
@@ -187,7 +189,13 @@ def _sample_frames_bounded(
                 dur = img.info.get("duration", 100)
                 timestamp += max(10, dur if type(dur) is int else 100)
             count = min(max_frames, len(frames_meta))
-            indices = [0] if count == 1 else [i * (len(frames_meta) - 1) // (count - 1) for i in range(count)]
+            if count == 3:
+                middle_time = timestamp / 2
+                middle = max(i for i, (_, ts) in enumerate(frames_meta) if ts <= middle_time)
+                middle = max(1, min(middle, len(frames_meta) - 2))
+                indices = [0, middle, len(frames_meta) - 1]
+            else:
+                indices = [0] if count == 1 else [0, len(frames_meta) - 1]
             result = []
             for pos in indices:
                 frame_idx, ts = frames_meta[pos]
@@ -218,6 +226,7 @@ def _pragmatic_schema() -> dict[str, Any]:
             "meme_style": {"type": "string", "enum": list(get_args(MemeStyle))},
             "usage_scope": {"type": "string", "enum": ["all_channels", "interaction_only"]},
             **{key: {"type": "string", "maxLength": 200} for key in sorted(INTERACTION_LABEL_FIELDS)},
+            "standalone_response": {"type": "string", "enum": ["yes", "no", "unknown"]},
         },
     }
 
@@ -251,6 +260,11 @@ async def _invoke_pragmatic_api(
                 "action_description 概括按时间发生的真实动作；emotion_progression 标记从开始到结束的情绪变化，静图描述当前情绪；"
                 "interaction_direction 描述是谁向谁示意（自娱、对方、双向或不明确）；"
                 "relationship_context 描述适用的关系亲疏及表情分寸，不把猜测的关系写成事实；"
+                "action_group 是可观察的具体动作短语（不同服装或画风的同一动作尽量使用同一短语，如护住尾巴、挥手道别；"
+                "动作方向或对象变化时不要归为同组；不同动作不可只因基础表情相同归成一类，不确定留空）；"
+                "meme_reference 是画面实际有依据的梗或典故，不确定填未知，无明确梗填无；"
+                "avoid_context 是不应使用该图的对话，如认真求助、哀悼、陌生人越界互动；"
+                "standalone_response 是单图能否独立传达该图主要语用意图 yes/no/unknown；"
                 "usage_scope 判断是全渠道可用 all_channels 还是仅互动回复 interaction_only。"
             ),
         },
@@ -365,7 +379,7 @@ async def classify_meme_with_vlm(
     labels = _normalize_labels(
         merged_tags, vlm_desc, caption_text=str(raw.get("caption_text") or ""),
         usage_triggers=raw.get("usage_triggers") or (), meme_style=style,
-        interaction_data=raw,
+        interaction_data={**raw, "standalone_response": raw.get("standalone_response") or "unknown"},
     )
     return {
         "clean_ok": clean_ok, "confidence": confidence,
@@ -393,6 +407,19 @@ def labels_from_manifest_entry(entry: dict[str, Any], *, animated: bool = False)
         interaction_data=entry,
     )
     return title, emotions, labels
+
+
+def _needs_gallery_retag(asset: dict) -> bool:
+    locked = set(asset.get("manual_fields") or ())
+    if asset.get("retagged_at"):
+        # Upgrade the earlier retag schema once; do not repeat legacy VLM
+        # responses which explicitly recorded that independent expression is unknown.
+        return not asset.get("standalone_response") and "standalone_response" not in locked
+    required = ("usage_triggers", "action_description", "emotion_progression", "interaction_direction",
+                "relationship_context", "meme_reference", "avoid_context", "standalone_response")
+    # A visually reviewed complete manifest or owner edit already supplies the
+    # current semantics. An unclassified action group may deliberately be empty.
+    return any(not asset.get(field) and field not in locked for field in required)
 
 
 async def retag_existing_gallery(
@@ -429,8 +456,7 @@ async def retag_existing_gallery(
         if not asset.get("missing") and (selected_ids is None or asset["asset_id"] in selected_ids)
         and asset.get("access", {}).get("status") not in {"revoked", "blocked"}
         and not asset.get("access", {}).get("private")
-        and (not only_missing or not asset.get("retagged_at") and (
-            not asset.get("usage_triggers") or not all(asset.get(field) for field in INTERACTION_LABEL_FIELDS)))
+        and (not only_missing or _needs_gallery_retag(asset))
     ]
     processed = updated = skipped = failed = 0
     updated_ids: list[str] = []
@@ -608,6 +634,11 @@ def ensure_harvester_tables(store: Any) -> None:
             last_status TEXT NOT NULL DEFAULT 'idle', last_error TEXT NOT NULL DEFAULT '',
             created_at REAL NOT NULL, updated_at REAL NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS meme_source_items(
+            source_id TEXT NOT NULL, item_key TEXT NOT NULL, revision TEXT NOT NULL,
+            asset_id TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL DEFAULT 'new',
+            PRIMARY KEY(source_id,item_key)
+        );
         CREATE TABLE IF NOT EXISTS meme_harvest_queue(
             queue_id TEXT PRIMARY KEY, channel TEXT NOT NULL, image_url TEXT NOT NULL,
             cached_blob TEXT NOT NULL DEFAULT '', source TEXT NOT NULL, license TEXT NOT NULL,
@@ -625,7 +656,14 @@ def ensure_harvester_tables(store: Any) -> None:
             "options": "TEXT NOT NULL DEFAULT '{}'", "sha256": "TEXT NOT NULL DEFAULT ''",
             "dhash": "TEXT NOT NULL DEFAULT ''",
         },
-        "meme_subscriptions": {"auth_revision": "INTEGER NOT NULL DEFAULT 0"},
+        "meme_subscriptions": {
+            "auth_revision": "INTEGER NOT NULL DEFAULT 0",
+            "last_inventory": "TEXT NOT NULL DEFAULT ''",
+            "inventory_delta": "TEXT NOT NULL DEFAULT '{}'",
+            "revision_delta": "TEXT NOT NULL DEFAULT '{}'",
+            "tag_mode": "TEXT NOT NULL DEFAULT 'vlm_overwrite'",
+            "source_author": "TEXT NOT NULL DEFAULT ''",
+        },
     }
     with store.db:
         for table, columns in migrations.items():
@@ -646,40 +684,32 @@ def ensure_harvester_tables(store: Any) -> None:
 
 
 async def promote_generated_artifact(
-    harvester: Any, *, artifact_id: str | None = None, content: bytes | None = None, title: str = "",
+    harvester: Any, *, read_original, verify_owner, license: dict, character_id: str,
+    usage_scope: Literal["all_channels", "interaction_only"], title: str = "",
     emotions: list[str] | None = None, tags: list[str] | None = None, description: str = "",
     caption_text: str = "", usage_triggers: list[str] | None = None, meme_style: MemeStyle = "scene_art",
-    usage_scope: Literal["all_channels", "interaction_only"] = "all_channels",
-    character_id: str | None = None, auto_tag: bool = True, enabled: bool = True,
+    auto_tag: bool = True, enabled: bool = True,
 ) -> dict[str, Any]:
+    """Accept only the service-proven origin and a separately granted gallery use."""
     target_char_id = harvester._resolved_character_id(character_id)
-    model_name, revision, note, prompt_hint = "workstation_image", "", "工作室生成作品转入图库", ""
-    if artifact_id is not None:
-        row = harvester.store.one(
-            "SELECT a.*, j.brief FROM operation_image_artifacts a "
-            "LEFT JOIN operation_image_jobs j ON j.job_id = a.job_id WHERE a.artifact_id=?",
-            (artifact_id,),
-        )
-        if row is None:
-            raise LookupError("未找到对应的生成配图工件")
-        raw_content = bytes(row["content"])
-        model_name = str(row.get("model") or "workstation_image")[:300]
-        revision = str(row.get("revision") or "")[:200]
-        note = f"artifact_id={artifact_id}; job_id={row.get('job_id') or ''}"[:3000]
-        if row.get("brief"):
-            try:
-                prompt_hint = str(json.loads(row["brief"]).get("prompt") or "")[:300]
-            except ValueError:
-                pass
-    elif content is not None:
-        raw_content = bytes(content)
-    else:
-        raise ValueError("请提供 artifact_id 或图片字节")
+    verify_owner()
+    grant, reason = admission(origin="owner", authorized=True, usage_scope=usage_scope,
+                              license_name=license["name"])
+    if grant is None:
+        raise ValueError(reason)
+    original = read_original()
+    raw_content = original["content"]
+    note = f"artifact_id={original['artifact_id']}; job_id={original['job_id']}"
 
-    if not raw_content:
-        raise ValueError("生成图片内容不能为空")
+    def verify():
+        verify_owner()
+        current = read_original()
+        if (current["artifact_id"], current["sha256"]) != (original["artifact_id"], original["sha256"]):
+            raise ValueError("原稿工件已变化")
+
     info = await harvester.catalog.inspector.inspect(raw_content)
     sha256, dhash = hashlib.sha256(raw_content).hexdigest(), compute_dhash(raw_content)
+    verify()
     if dup := harvester.catalog.find_duplicate(sha256, dhash):
         visible = dup if not dup.get("access", {}).get("private") else None
         return {"promoted": False, "duplicate": True, "reason": "duplicate_catalog", "asset": visible}
@@ -687,7 +717,7 @@ async def promote_generated_artifact(
     final_title = _clean_title(title, fallback="")
     final_emotions = emotions
     final_tags = list(tags) if tags is not None else []
-    final_desc = description or prompt_hint
+    final_desc = description
     final_caption = caption_text
     final_triggers = list(usage_triggers) if usage_triggers is not None else []
     final_style = _normalize_meme_style(meme_style, animated=bool(info.get("animated")))
@@ -695,7 +725,7 @@ async def promote_generated_artifact(
 
     if auto_tag and harvester.visual_provider is not None and (not final_title or not final_triggers):
         vlm_res, _ = await classify_meme_with_vlm(
-            harvester.visual_provider, raw_content, context_hint=prompt_hint,
+            harvester.visual_provider, raw_content, context_hint="",
             character=harvester._active_character_card(target_char_id) or None, runtime=harvester.runtime,
             tag_mode="vlm_enrich" if (final_tags or final_desc) else "vlm_overwrite",
             source_title=final_title, source_tags=final_tags, source_description=final_desc,
@@ -715,8 +745,8 @@ async def promote_generated_artifact(
     asset = await harvester.catalog.register(
         target_char_id, raw_content, title=final_title or "生成配图",
         emotions=_normalize_emotions(final_emotions) if final_emotions else ["idle"],
-        source={"kind": "generated", "author": model_name, "revision": revision, "note": note},
-        license={"name": "工作室自有生成作品", "note": note}, enabled=enabled, tags=final_tags,
+        source={"kind": "generated", "author": original["model"], "revision": original["revision"], "note": note},
+        license=license, grant=grant, verify=verify, enabled=enabled, tags=final_tags,
         description=final_desc[:400], caption_text=final_caption[:240],
         usage_triggers=final_triggers[:8], meme_style=final_style, usage_scope=usage_scope, dhash=dhash,
         interaction_labels=final_interaction,
@@ -728,12 +758,17 @@ def format_source_row(row: dict) -> dict[str, Any]:
     return {
         "source_id": row["source_id"], "kind": row["kind"], "target_kind": row["target_kind"],
         "name": row["name"], "url": row["url"], "enabled": bool(row["enabled"]),
-        "auto_approve": bool(row["auto_approve"]), "sync_interval_hours": int(row["sync_interval_hours"]),
+        "auto_approve": bool(row["auto_approve"]) and not row.get("last_inventory"), "sync_interval_hours": int(row["sync_interval_hours"]),
         "license_name": row["license_name"], "license_url": row["license_url"],
         "license_note": row["license_note"], "last_etag": row["last_etag"],
         "last_cursor": row["last_cursor"], "last_synced_at": row["last_synced_at"],
         "last_status": row["last_status"], "last_error": row["last_error"],
         "created_at": row["created_at"], "updated_at": row["updated_at"],
+        "metadata_only": bool(row.get("last_inventory")),
+        "indexed_count": len(json.loads(row["last_inventory"])) if row.get("last_inventory") else 0,
+        "inventory_delta": json.loads(row.get("inventory_delta") or "{}"),
+        "revision_delta": json.loads(row.get("revision_delta") or "{}"), "tag_mode":row.get("tag_mode") or "vlm_overwrite",
+        "source_author":row.get("source_author") or "",
     }
 
 
@@ -783,15 +818,22 @@ def validate_subscription_create(data: dict, default_sync_hours: int) -> dict[st
             space_uid(raw_url)
         elif target_kind == "readlist" and not RL_RE.fullmatch(raw_url):
             raise ValueError("文集链接须为 rl{id} 或 bilibili.com/read/readlist/rl{id}")
+    tag_mode=data.get("tag_mode") or "vlm_overwrite"
+    if tag_mode not in ("vlm_overwrite","vlm_enrich","trust_manifest"):
+        raise ValueError("不支持的图库打标方式")
     auto_approve = bool(data.get("auto_approve", False))
+    metadata_only = bool(data.get("metadata_only", False))
+    if metadata_only and (kind != "remote_feed" or target_kind != "manifest" or auto_approve):
+        raise ValueError("仅索引订阅须为公开远程清单，不允许自动入库")
     license_url = str(data.get("license_url") or "").strip()
     if license_url:
-        MemeLicense.provenance_url(license_url)
+        MemeSource.provenance_url(license_url)
     return {
         "kind": kind, "target_kind": target_kind, "name": name, "url": raw_url,
         "enabled": int(bool(data.get("enabled", True))), "auto_approve": int(auto_approve),
-        "sync_interval_hours": sync_hours, "license_name": str(data.get("license_name") or "")[:300],
+        "sync_interval_hours": sync_hours, "last_inventory": "{}" if metadata_only else "", "license_name": str(data.get("license_name") or "")[:300],
         "license_url": license_url[:2048], "license_note": str(data.get("license_note") or "")[:3000],
+        "tag_mode":tag_mode, "source_author":str(data.get("source_author") or "")[:300],
     }
 
 
@@ -805,17 +847,23 @@ def validate_subscription_patch(row: dict, patch: dict, now: float) -> dict[str,
             raise ValueError("订阅名称不能为空")
         updates["name"] = name
     if "auto_approve" in patch and patch["auto_approve"] is not None:
+        if patch["auto_approve"] is True and row.get("last_inventory"):
+            raise ValueError("仅索引的社区清单不可改成自动入库来源")
         updates["auto_approve"] = int(bool(patch["auto_approve"]))
     if "sync_interval_hours" in patch and patch["sync_interval_hours"] is not None:
         hours = patch["sync_interval_hours"]
         if type(hours) is not int or not 1 <= hours <= 168:
             raise ValueError("同步周期须为 1 到 168 小时")
         updates["sync_interval_hours"] = hours
-    for field in ("license_name", "license_url", "license_note"):
+    if "tag_mode" in patch and patch["tag_mode"] is not None:
+        if patch["tag_mode"] not in ("vlm_overwrite","vlm_enrich","trust_manifest"):
+            raise ValueError("不支持的图库打标方式")
+        updates["tag_mode"]=patch["tag_mode"]
+    for field in ("license_name", "license_url", "license_note", "source_author"):
         if field in patch and patch[field] is not None:
             val = str(patch[field]).strip()
             if field == "license_url" and val:
-                MemeLicense.provenance_url(val)
+                MemeSource.provenance_url(val)
             updates[field] = val
     return updates
 

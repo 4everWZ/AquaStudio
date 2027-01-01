@@ -389,5 +389,5 @@ def test_http_routes_large_plan_and_upload_payloads_and_interaction_only_rejecti
         # PATCH /plan with interaction_only meme_asset_id returns 400
         scenes = ok_plan.json()["plan"]["scenes"]
         scenes[0]["visual_props"]["meme_asset_id"] = interact_id
-        patch_resp = client.patch(f"/api/v1/operations/videos/{job_id}/plan", json={"scenes": scenes})
+        patch_resp = client.patch(f"/api/v1/operations/videos/{job_id}/plan", json={"expected_revision": client.get(f"/api/v1/operations/videos/{job_id}").json()["job"]["revision"], "scenes": scenes})
         assert patch_resp.status_code == 400

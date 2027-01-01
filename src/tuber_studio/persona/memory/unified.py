@@ -189,8 +189,8 @@ class UnifiedMemoryStore:
         row = self.get(memory_id)
         return MemoryItem.from_dict(row) if row is not None else None
 
-    def unavailable_ids(self, scope):
-        return unavailable_saved_ids(self.store, str(parse_memory_scope(scope)))
+    def unavailable_ids(self, scope, *, account_id=None):
+        return unavailable_saved_ids(self.store, str(parse_memory_scope(scope)), account_id=account_id)
 
     def count_memories(
         self,
@@ -438,7 +438,7 @@ class UnifiedMemoryStore:
         """Return active memories strictly confined to `scope` (`owner` or `public`)."""
         scope_str = str(parse_memory_scope(scope))
         char = str(character_id or "").strip()
-        excluded = self.unavailable_ids(scope_str)
+        excluded = self.unavailable_ids(scope_str, account_id=account_id)
         if account_id is not None:
             excluded |= facts.foreign_ids(self.store, account_id)
         private_source_filter = "AND id NOT IN (SELECT value FROM json_each(?)) " if excluded else ""

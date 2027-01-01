@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from tests.support.agent_helpers import studio as studio
 from tests.support.operations_helpers import ControlledPlatform
 from tuber_studio.agent.heartbeat import HeartbeatService
 from tuber_studio.agent.heartbeat.digest import (
@@ -182,6 +183,11 @@ async def test_observation_hook_isolates_plugins_respects_policy_and_blocks_sile
         def health(self) -> PluginHealth:
             return PluginHealth(plugin_id=self.meta.id, domain="observation", enabled=True, status="ready")
 
+    store.execute(
+        "INSERT INTO browsing_comment_timeline(account_id,character_id,resource,root_id,comment_id,author_uid,author_name,text,created_at,resource_author_uid) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?)",
+        ("900", char_id, "dynamic:112233", "998877", "998877", "901", "海盐", "今天这个浅海配色太好看了！", clock_now[0], "900"),
+    )
     registry.register(_SilentAndProactivePlugin())
     registry.register(_BrokenObsPlugin())
 
@@ -267,6 +273,10 @@ def test_dual_track_daily_digest_isolates_owner_and_persists_idempotently(settin
 
     now_ts = _ts_taipei(2026, 12, 14, 9, 15)
     y_ts = _ts_taipei(2026, 12, 13, 15, 0)
+    store.execute(
+        "INSERT INTO browsing_comment_timeline(account_id,character_id,resource,root_id,comment_id,author_uid,author_name,text,created_at,resource_author_uid) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        ("900", char_id, "dynamic:889900", "556677", "556677", "901", "小墨", "这套配色很有海洋感！", y_ts + 30, "900"),
+    )
 
     ledger.record_many([
         _obs_item(
@@ -556,3 +566,68 @@ async def test_observation_and_digest_http_routes(settings, monkeypatch):
         assert validated_ref.source_id == f"obs:{pub_id}"
         assert validated_ref.kind == "web_research"
         assert validated_brief.reference_urls == ["https://github.com/example/video-tool"]
+
+
+async def test_account_feedback_requires_current_scope_in_digest_and_both_promotions(studio):
+    import time
+
+    from tuber_studio.agent.heartbeat.digest import _select_window_highlights
+    from tuber_studio.agent.observations.bilibili_sightings import BilibiliSightingsPlugin
+    from tuber_studio.agent.skills.remotion_sources import check_observations
+    from tuber_studio.operations.channels.comments.timeline import observe_thread
+    from tuber_studio.operations.channels.dynamics.life_sources import life_seed
+    from tuber_studio.operations.channels.dynamics.observation_sources import public_observation_sources
+
+    runtime, client = studio
+    await runtime.heartbeat.close()
+    store, account, char = runtime.store, "1001", runtime.character["id"]
+    dynamics, now = runtime.browsing.dynamics, time.time()
+    assert dynamics._source_account() == ""
+    observe_thread(store, {"account_id": account, "character_id": char, "round_id": "scope-probe"}, "BV1xx411c7mD",
+                   [{"comment_id": "55010", "thread_id": "55010", "platform_user_id": "77001", "content": "原楼配色好看",
+                     "parent_verified": True}], via="own_comment", resource_author_uid=account)
+    plugin = BilibiliSightingsPlugin(store=store, browsing_provider=runtime.browsing)
+    (item,) = [i for i in await plugin.collect(ObservationContext(character_id=char, account_id=account, now_ts=time.time()))
+               if i.kind == "own_post_followup"]
+    runtime.observation_ledger.record(item)
+    sid, prefix = "obs:" + item.id, "/api/v1/agent/digest/2026-12-30"
+    assert ObservationLedger.lookup(store, item.id)["plain_fact"] == item.plain_fact
+    assert not public_observation_sources(store, character_id="", account_id=account, bound_ids=[sid])
+
+    def active():
+        return [s for s in dynamics._sources(purpose="dynamic") if s.get("observation_kind") == "own_post_followup"]
+
+    runtime.heartbeat._last_snapshot = {"account_id": account}
+    for other in ("", "2002"):
+        if other:
+            runtime.browsing.discovery.remember_account(other)
+        assert dynamics._source_account() == other
+        assert active() == []
+        listed = (await client.get("/api/v1/agent/observations", params={"scope": "public", "kind": "own_post_followup"})).raise_for_status().json()
+        assert listed["items"] == []
+        digest = (await client.get("/api/v1/agent/digest/today")).raise_for_status().json()
+        assert digest["account_id"] == other and not [h for h in digest["highlights"] if h.get("kind") == "own_post_followup"]
+        assert public_observation_sources(store, character_id=char, account_id=other, bound_ids=[sid]) == []
+        assert not _select_window_highlights(store, character_id=char, account_id=other, since=now - 100, now=time.time() + 1)
+        for route in ("promote-dynamic", "promote-video"):
+            response = await client.post(f"{prefix}/{route}", json={"observation_id": item.id})
+            assert response.status_code == 403
+        assert store.one("SELECT COUNT(*) n FROM dynamic_posts")["n"] == 0
+
+    runtime.browsing.discovery.remember_account(account)
+    assert dynamics._source_account() == account
+    (source,) = active()
+    assert life_seed(source)
+    assert _select_window_highlights(store, character_id=char, account_id=account, since=now - 100, now=time.time() + 1)
+    result = (await client.post(prefix + "/promote-dynamic", json={"observation_id": item.id})).raise_for_status().json()
+    assert result["status"] == "pending_review" and store.one("SELECT account_id FROM dynamic_posts")["account_id"] == account
+    video = (await client.post(prefix + "/promote-video", json={"observation_id": item.id})).raise_for_status().json()
+    src = PublicSourceRef.model_validate(video["source_ref"])
+    check_observations(store, [src], character_id=char, account_id=account)
+    for wrong in ("", "2002", None):
+        try:
+            check_observations(store, [src], character_id=char, account_id=wrong)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("account-feedback video source accepted without matching account")

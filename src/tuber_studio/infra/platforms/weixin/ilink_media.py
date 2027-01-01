@@ -13,12 +13,12 @@ import httpx
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from tuber_studio.core.social import MAX_SOCIAL_VOICE_BYTES, VoiceInput
+from tuber_studio.core.models import MAX_MEME_BYTES
+from tuber_studio.core.social import MAX_SOCIAL_VOICE_BYTES, VisualInput, VoiceInput
 
 from ..social_http import TransportError, download_media, required
 
 _CDN = "novac2c.cdn.weixin.qq.com"
-_MAX_VOICE_CIPHER = MAX_SOCIAL_VOICE_BYTES + 16
 
 
 def _upload_url(data, filekey):
@@ -91,7 +91,7 @@ async def stage_image(channel, session, message, before_send):
     }
 
 
-def _voice_url(media: dict) -> str:
+def _media_url(media: dict) -> str:
     full_url = media.get("full_url")
     param = media.get("encrypt_query_param")
     if full_url:
@@ -119,7 +119,7 @@ def _voice_url(media: dict) -> str:
     return f"https://{_CDN}/c2c/download?encrypted_query_param={quote(param, safe='')}"
 
 
-def _voice_key(value: str) -> bytes:
+def _media_key(value: str) -> bytes:
     # The official CDN accepts base64(raw 16 bytes) or base64(hex bytes).
     try:
         if not isinstance(value, str) or len(value) > 64:
@@ -131,7 +131,7 @@ def _voice_key(value: str) -> bytes:
             return bytes.fromhex(raw.decode("ascii"))
     except (TypeError, ValueError):
         pass
-    raise ValueError("微信语音密钥无效")
+    raise ValueError("微信媒体密钥无效")
 
 
 def voice_source(item: dict) -> dict:
@@ -141,9 +141,9 @@ def voice_source(item: dict) -> dict:
     media = item.get("media") or {}
     if not isinstance(media, dict):
         return {}
-    url = _voice_url(media)
+    url = _media_url(media)
     try:
-        key = _voice_key(media.get("aes_key"))
+        key = _media_key(media.get("aes_key"))
     except ValueError:
         return {}
     if not url:
@@ -173,11 +173,15 @@ async def download_voice(transport, session: dict, context: dict) -> VoiceInput:
         raise ValueError("微信语音来源无法核实") from None
     if transcript := source.get("transcript"):
         return VoiceInput(transcript=transcript)
-    url = _voice_url({"full_url": source.get("url")})
+    return VoiceInput(content=await _decrypt_media(transport, source, MAX_SOCIAL_VOICE_BYTES))
+
+
+async def _decrypt_media(transport, source, limit):
+    url = _media_url({"full_url": source.get("url")})
     if not url:
         raise ValueError("微信未提供可用语音来源")
-    key = _voice_key(source.get("aes_key"))
-    ciphertext = await download_media(transport, url, limit=_MAX_VOICE_CIPHER)
+    key = _media_key(source.get("aes_key"))
+    ciphertext = await download_media(transport, url, limit=limit + 16)
     if len(ciphertext) % 16:
         raise ValueError("微信语音密文格式不符合要求")
     decryptor = Cipher(algorithms.AES(key), modes.ECB()).decryptor()
@@ -186,6 +190,32 @@ async def download_voice(transport, session: dict, context: dict) -> VoiceInput:
         content = unpadder.update(decryptor.update(ciphertext) + decryptor.finalize()) + unpadder.finalize()
     except ValueError:
         raise ValueError("微信语音解密失败") from None
-    if not content or len(content) > MAX_SOCIAL_VOICE_BYTES:
-        raise ValueError("微信语音格式或大小不符合要求")
-    return VoiceInput(content=content)
+    if not content or len(content) > limit:
+        raise ValueError("微信媒体格式或大小不符合要求")
+    return content
+
+
+
+def visual_source(item):
+    media = item.get("media") or {}
+    if not isinstance(media, dict):
+        return {}
+    url = _media_url(media)
+    try:
+        key = _media_key(media.get("aes_key"))
+    except ValueError:
+        return {}
+    return {"url": url, "aes_key": base64.b64encode(key).decode("ascii")} if url else {}
+
+
+def visual_proof(session, context):
+    fields = [context["bot_id"], context["user_id"], context["message_id"], context["context_token"], context["visual_sources"]]
+    payload = json.dumps(fields, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
+    return hmac.new(required(session, "token").encode(), b"ilink-image-v1\0" + payload, hashlib.sha256).hexdigest()
+
+
+async def download_visual(transport, session, context, index):
+    if (context["bot_id"] != session["bot_id"] or context["user_id"] != session["user_id"]
+            or not hmac.compare_digest(required(context, "visual_proof"), visual_proof(session, context))):
+        raise ValueError("微信图片来源无法核实")
+    return VisualInput(content=await _decrypt_media(transport, context["visual_sources"][index], MAX_MEME_BYTES))

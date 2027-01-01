@@ -34,3 +34,41 @@ class CampaignChannel(ChannelPlugin, Protocol):
     async def campaign_offers(self, account_id: str) -> list[CampaignOffer]: ...
     async def participate(self, offer: CampaignOffer, *, before_send: Callable[[], None]) -> CampaignReceipt: ...
     async def reconcile_campaign(self, offer: CampaignOffer) -> CampaignReceipt: ...
+
+
+class ActivityLead(StrictModel):
+    name: str
+    url: str
+    matched: list[str]
+    listing_from: str
+    listing_until: str
+    status: Literal["rules_required"] = "rules_required"
+
+
+class RuleCheck(StrictModel):
+    criterion: str
+    outcome: Literal["pass", "fail", "check"]
+    detail: str
+
+
+class ActivityRuleCard(StrictModel):
+    name: str
+    url: str
+    reviewed: str
+    decision: Literal["manual_review", "incompatible"]
+    topic: str
+    checks: list[RuleCheck]
+
+
+class ActivityDiscovery(StrictModel):
+    status: Literal["not_requested", "available", "no_match", "unavailable", "partial"]
+    checked_at: str | None = None
+    examined: int = 0
+    leads: list[ActivityLead] = Field(default_factory=list)
+    directory: str = ""
+    rules: list[ActivityRuleCard] = Field(default_factory=list)
+
+
+@runtime_checkable
+class PublicActivityCatalog(Protocol):
+    async def public_video_activity_catalog(self, labels: list[str], *, cut: dict) -> dict: ...

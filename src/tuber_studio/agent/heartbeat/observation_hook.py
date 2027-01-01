@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from ...core.observations import ObservationContext, ObservationItem, is_desktop_observation
+from ...persona.memory.account_feedback import current_feedback_scope
 from ...persona.memory.observations import (
     ObservationLedger,
     ObservationPolicy,
@@ -105,7 +106,9 @@ async def collect_and_record_observations(
             except Exception as exc:
                 errors[pid] = f"ValidationError: {exc}"
                 continue
-            if not is_desktop_observation(item):
+            if not is_desktop_observation(item) and current_feedback_scope(
+                item.model_dump(), ctx.account_id, ctx.character_id,
+            ):
                 collected.append(item)
 
     recorded: list[dict[str, Any]] = []

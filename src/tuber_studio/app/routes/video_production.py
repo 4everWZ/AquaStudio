@@ -9,6 +9,12 @@ from fastapi import Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import Field
 
+from ...agent.skills.remotion_packaging import (
+    PackagingBrief,
+    PackagingOptions,
+    PackagingToolArgs,
+    SavePackagingArgs,
+)
 from ...agent.skills.remotion_patches import VideoPlanPatch, VideoPolicyPatch
 from ...agent.skills.remotion_video import (
     GenerateRemotionProjectArgs,
@@ -18,6 +24,8 @@ from ...agent.skills.remotion_video import (
     StageOrPublishVideoArgs,
     VideoProductionPolicy,
 )
+from ...agent.skills.remotion_workspace import job_revision
+from ...agent.skills.video_plugins.shotcraft_references import motion_references
 from ...core.models import StrictModel
 from ...operations.facade import select_video_candidates
 from .articles import register_articles
@@ -28,7 +36,7 @@ from .video_evolution import register_video_evolution_routes
 __all__ = ["register_video_production_routes"]
 
 MediaKind = Literal[
-    "video", "audio", "subtitles", "subtitles_vtt", "cover", "contact_sheet", "props", "manifest", "code"
+    "video", "audio", "subtitles", "subtitles_vtt", "cover", "contact_sheet", "props", "manifest", "code", "timeline", "editable"
 ]
 
 
@@ -102,7 +110,13 @@ def _media_urls(skill, job: dict[str, Any]) -> dict[str, str]:
         except (ValueError, FileNotFoundError):
             continue
         urls[kind] = f"{base}/{kind}"
+    if (job.get("manifest") or {}).get("timeline_digest") and job.get("status") not in {"script_planned", "rendering", "publishing"}:
+        urls["timeline"] = f"{base}/timeline"
     return urls
+
+
+class VersionedPlanPatch(VideoPlanPatch):
+    expected_revision: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 def register_video_production_routes(app, runtime, store, browsing, require_admin) -> None:
@@ -122,7 +136,7 @@ def register_video_production_routes(app, runtime, store, browsing, require_admi
         # Strip raw local paths from API view while keeping relative media URLs.
         sanitized = {k: v for k, v in job.items() if k not in {"project_dir", "output_path", "cover_path"}}
         return sanitized | {
-            "render_active": running,
+            "render_active": running, "revision": job_revision(job),
             "media": _media_urls(skill, job),
             "uploads": skill.list_job_uploads(job),
             "review": skill.review_state(job),
@@ -155,6 +169,10 @@ def register_video_production_routes(app, runtime, store, browsing, require_admi
             return _skill().pitch_video_ideas(brief_hint=body.brief_hint, max_ideas=body.max_ideas)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
+
+    @app.get(prefix + "/motion-references", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
+    async def list_motion_references():
+        return motion_references()
 
     @app.get(prefix + "/{job_id}", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
     async def get_video_job(job_id: str):
@@ -189,14 +207,33 @@ def register_video_production_routes(app, runtime, store, browsing, require_admi
         job = skill.get_job(result["job_id"])
         return result | ({"job": _present_job(job)} if job else {})
 
-    @app.patch(prefix + "/{job_id}/plan", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
-    async def edit_video_plan(job_id: str, body: VideoPlanPatch):
-        skill = _skill()
-        patch = body.model_dump(exclude_none=True)
+    @app.post(prefix + "/{job_id}/publication-brief", dependencies=deps, response_model=PackagingBrief,
+              responses=ERROR_RESPONSES, tags=["operations"])
+    async def publication_brief(job_id: str, body: PackagingOptions):
         try:
-            result = skill.update_job_plan(job_id, patch)
+            return await _skill().prepare_video_metadata(PackagingToolArgs(job_id=job_id, **body.model_dump()))
+        except ValueError as error:
+            raise HTTPException(404 if "找不到" in str(error) else 409, str(error)) from None
+
+    @app.put(prefix + "/{job_id}/publication-metadata", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
+    async def save_publication_metadata(job_id: str, body: SavePackagingArgs):
+        if job_id != body.job_id:
+            raise HTTPException(409, "稿件任务不匹配")
+        try:
+            return await _skill().save_video_metadata(body)
+        except ValueError as error:
+            raise HTTPException(404 if "找不到" in str(error) else 409, str(error)) from None
+
+    @app.patch(prefix + "/{job_id}/plan", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
+    async def edit_video_plan(job_id: str, body: VersionedPlanPatch):
+        skill = _skill()
+        patch = body.model_dump(exclude_none=True, exclude={"expected_revision"})
+        if "audio_pack_id" in body.model_fields_set:
+            patch["audio_pack_id"] = body.audio_pack_id
+        try:
+            result = skill.update_job_plan(job_id, patch, expected_revision=body.expected_revision)
         except ValueError as exc:
-            status_code = 404 if "找不到" in str(exc) else 409 if "不允许" in str(exc) else 400
+            status_code = 404 if "找不到" in str(exc) else 409 if "不允许" in str(exc) or "版本冲突" in str(exc) else 400
             raise HTTPException(status_code, str(exc)) from None
         return {
             "ok": True,
@@ -328,6 +365,13 @@ def register_video_production_routes(app, runtime, store, browsing, require_admi
             status_code = 404 if "找不到" in str(exc) else 409
             raise HTTPException(status_code, str(exc)) from None
 
+    @app.post(prefix + "/{job_id}/export-editable", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
+    async def export_editable(job_id: str):
+        try:
+            return await asyncio.to_thread(_skill().export_editable_project, job_id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+
     @app.get(
         prefix + "/{job_id}/media/{kind}", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"]
     )
@@ -336,7 +380,7 @@ def register_video_production_routes(app, runtime, store, browsing, require_admi
             path, media_type = _skill().resolve_job_media(job_id, kind)
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(404, str(exc)) from None
-        return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, no-store"})
+        return FileResponse(path, media_type=media_type, filename="editable-project.zip" if kind == "editable" else None, headers={"Cache-Control": "private, no-store"})
 
     @app.post(prefix + "/{job_id}/uploads", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
     async def upload_video_image(job_id: str, body: VideoUploadBody):

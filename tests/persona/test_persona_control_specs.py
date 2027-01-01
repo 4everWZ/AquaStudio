@@ -423,7 +423,8 @@ async def test_memes_harvester_fields_and_sync_sources(runtime, monkeypatch):
 
     # memes.sync_sources succeeds and sanitizes upstream errors without leaking raw exceptions
     async def fake_sync_all():
-        return {"sources": [{"source_id": "s1", "status": "ok"}], "queue": {"queued": 3}}
+        return {"sources": [{"source_id": "s1", "status": "ok", "permission_unverified": 1,
+                             "revision_delta": {"added": 2, "changed": 1, "withdrawn": 3, "revoked_assets": 2}}], "queue": {"queued": 3}}
 
     monkeypatch.setattr(runtime.meme_harvester, "sync_all", fake_sync_all)
     sync_ok = await engine.commit_batch(
@@ -437,6 +438,8 @@ async def test_memes_harvester_fields_and_sync_sources(runtime, monkeypatch):
         "error_count": 0,
         "total_sources": 1,
         "queued": 3,
+        "permission_unverified": 1,
+        "revision_delta": {"added": 2, "changed": 1, "withdrawn": 3, "revoked_assets": 2},
     }
 
     async def fake_sync_boom(source_id: str):

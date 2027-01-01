@@ -1,8 +1,10 @@
 """Visibility of saved memories whose original audience cannot be established."""
 
+import json
 import time
 
 from . import facts
+from .daily.visibility import row_withdrawn
 from .live_receipts import private_live_memory_ids
 from .sources import has_table, memory_transaction
 
@@ -58,16 +60,45 @@ def quarantined_saved_ids(store):
     return excluded
 
 
-def unavailable_saved_ids(store, scope):
-    excluded = quarantined_saved_ids(store) | facts.unavailable(store)
+def unavailable_legacy_highlights(store, scope, *, account_id=None, native_only=False):
+    excluded = set()
+    if has_table(store.db, "daily_highlights") and has_table(store.db, "memories"):
+        # This migration copied text but retained the original daily row ID.
+        # Derive visibility from the source rather than mutating the copy.
+        for row in store.all(
+            "SELECT h.*,m.id AS saved_id FROM memories m JOIN daily_highlights h "
+            "ON m.source_key='mig:dh:'||h.id WHERE m.source='legacy_daily_highlights' AND m.scope=?",
+            (scope,),
+        ):
+            try:
+                proof = json.loads(row.get("source_evidence") or "{}")
+            except (TypeError, ValueError):
+                proof = {}
+            proof = proof if isinstance(proof, dict) else {}
+            bound = proof.get("operation_account_id")
+            if ((not native_only and bound and account_id and str(bound) != str(account_id))
+                    or row_withdrawn(store, account_id, row, proof)):
+                excluded.add(row["saved_id"])
+    return excluded
+
+
+def native_withdrawn_saved_ids(store, scope, *, account_id=None):
+    return facts.native_withdrawn_ids(store) | unavailable_legacy_highlights(
+        store, scope, account_id=account_id, native_only=True,
+    )
+
+
+def unavailable_saved_ids(store, scope, *, account_id=None):
+    excluded = (quarantined_saved_ids(store) | facts.unavailable(store)
+                | unavailable_legacy_highlights(store, scope, account_id=account_id))
     if scope == "public":
         excluded.update(private_live_memory_ids(store))
     return excluded
 
 
-def public_saved_source_current(store, memory_id, character_id, text):
+def public_saved_source_current(store, memory_id, character_id, text, *, account_id=None):
     """Revalidate a concrete dependency without exposing quarantined content."""
-    if memory_id in unavailable_saved_ids(store, "public"):
+    if memory_id in unavailable_saved_ids(store, "public", account_id=account_id):
         return False
     row = store.one("SELECT content FROM memories WHERE id=? AND scope='public' AND active=1 "
                     "AND (character_id=? OR character_id='')", (memory_id, character_id))

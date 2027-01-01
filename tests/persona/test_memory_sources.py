@@ -193,3 +193,100 @@ def test_old_settings_edit_has_current_text_and_its_own_source_after_upgrade(sto
     assert reopened.lookup_source(A, "operator", current["source"]["key"])[0]["quote"] == "先说风险"
     assert not reopened.history_turn_available(A, "turn:old", memory.private_owner)
     assert reopened.lookup_source(A, "operator", "turn:old")[0]["quote"] == "汇报先说结论"
+
+
+def test_dated_current_preference_never_projects_later_correction_at_earlier_date(settings, monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from tuber_studio.agent.memory_organizer.recall import RecallQuery, search
+
+    app = create_app(settings)
+    with TestClient(app, headers={"Authorization": "Bearer " + settings.admin_token}):
+        rt = app.state.runtime
+        app.state.browsing.discovery.remember_account("100")
+        memory = rt.daily_memory
+        scope = rt.memory_organizer.scope()
+        owner = memory.private_owner
+        zone = ZoneInfo("Asia/Taipei")
+        entries = [
+            ("time-first", "以后每周汇报周一交。", "2026-12-24"),
+            ("time-second", "我改一下，每周汇报周二交。", "2026-12-25"),
+            ("time-third", "最终改为每周汇报周三交。", "2026-12-26"),
+        ]
+        prior = None
+        for key, quote, day in entries:
+            stamp = datetime.fromisoformat(day + "T12:00:00").replace(tzinfo=zone).timestamp()
+            with monkeypatch.context() as m:
+                m.setattr(time, "time", lambda: stamp)
+                rt.store.execute("INSERT INTO operator_chat_turns VALUES(?,?,?,?,?,?)",
+                                 (key, scope[1], scope[2], quote,
+                                  dump({"account_id": scope[0], "owner_source": owner, "private": True,
+                                        "private_owner": owner, "memory_intent": "chat"}), stamp))
+                decision = MemorySuggestion(action="add", existing_id=None, headline="每周汇报",
+                                            note=quote, tags=["汇报"])
+                source = {"key": "turn:" + key, "text": quote, "kind": "private",
+                          "private_owner": owner, "at": stamp, "owner_confirmed": True}
+                assert memory.save_organized(scope, source, decision, prior)
+                prior, = memory.organized(scope)
+        assert prior["quote"] == entries[-1][1]
+        current = search(app.state.dynamics, RecallQuery(topic="汇报"), private=True)
+        assert any(item["type"] == "private_memory" and item["text"] == entries[-1][1] for item in current["items"])
+        old_date = search(app.state.dynamics, RecallQuery(topic="汇报", start_day=entries[0][2],
+                                                           end_day=entries[0][2]), private=True)
+        assert not any(item["type"] == "private_memory" and item["text"] == entries[-1][1] for item in old_date["items"])
+        # Current date filters now use the latest actual source time; explicit history
+        # uses each authenticated original's stored timestamp, not a copied note.
+        latest_date = search(app.state.dynamics, RecallQuery(topic="汇报", start_day=entries[-1][2],
+                                                               end_day=entries[-1][2]), private=True)
+        assert any(item["text"] == entries[-1][1] for item in latest_date["items"])
+        historical = RecallQuery(topic="汇报", start_day=entries[0][2], end_day=entries[0][2],
+                                 historical_owner_statements=True)
+        assert search(app.state.dynamics, historical, private=False, allow_historical=True)["items"] == []
+        assert search(app.state.dynamics, historical, private=True)["items"] == []  # not an auto lookup
+        old, = search(app.state.dynamics, historical, private=True, allow_historical=True)["items"]
+        assert old["text"] == entries[0][1] and old["statement_state"] == "superseded"
+        history_by_id = RecallQuery(source_id=old["id"])
+        assert search(app.state.dynamics, history_by_id, private=True, allow_historical=True)["items"] == [old]
+        for (key, _quote, _day) in entries[:-1]:
+            assert not memory.history_turn_available(scope, "turn:" + key, owner)
+        assert memory.recall_organized(scope, "operator", "汇报")[0]["quote"] == entries[-1][1]
+        reopened = DailyMemoryService(rt.store)
+        reopened.private_owner = owner
+        from tuber_studio.persona.memory.recall import MaterialFilter
+        recovered = reopened.historical_owner_statements(scope, MaterialFilter(("汇报",)))
+        assert [r["quote"] for r in recovered] == [e[1] for e in reversed(entries)]
+
+        from tuber_studio.agent.memory_organizer.recall import check_sources
+        from tuber_studio.agent.tasks.history import history_preference
+        check_sources(app.state.dynamics, [old])
+        history_preference(rt, False)
+        assert search(app.state.dynamics, historical, private=True, allow_historical=True)["items"] == []
+        with pytest.raises(ValueError):
+            check_sources(app.state.dynamics, [old])
+        assert memory.recall_organized(scope, "operator", "汇报")[0]["quote"] == entries[-1][1]
+        history_preference(rt, True)
+        check_sources(app.state.dynamics, [old])
+        second_query = RecallQuery(topic="汇报", start_day=entries[1][2], end_day=entries[1][2],
+                                   historical_owner_statements=True)
+        second, = search(app.state.dynamics, second_query, private=True, allow_historical=True)["items"]
+        assert second["text"] == entries[1][1]
+        rt.store.execute("UPDATE operator_chat_turns SET result=json_set(result,'$.owner_source','forged-owner') "
+                         "WHERE request_id=?", (entries[1][0],))
+        assert search(app.state.dynamics, second_query, private=True, allow_historical=True)["items"] == []
+        rt.store.execute("UPDATE operator_chat_turns SET result=json_set(result,'$.owner_source',?) "
+                         "WHERE request_id=?", (owner, entries[1][0]))
+        check_sources(app.state.dynamics, [second])
+        rt.store.execute("INSERT INTO memory_source_tombstones VALUES(?,?,?)",
+                         (owner, scope[1], "turn:" + entries[1][0]))
+        assert search(app.state.dynamics, second_query, private=True, allow_historical=True)["items"] == []
+        with pytest.raises(ValueError):
+            check_sources(app.state.dynamics, [second])
+        rt.store.execute("INSERT INTO operator_chat_cleared_requests VALUES(?)", (entries[0][0],))
+        assert search(app.state.dynamics, historical, private=True, allow_historical=True)["items"] == []
+        with pytest.raises(ValueError):
+            check_sources(app.state.dynamics, [old])
+        # Revocation is not conflated with merely superseding an original.
+        memory.change_organized(scope, prior["id"], delete=True)
+        assert search(app.state.dynamics, RecallQuery(topic="汇报", historical_owner_statements=True),
+                      private=True, allow_historical=True)["items"] == []

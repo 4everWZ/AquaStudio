@@ -8,12 +8,14 @@ from contextlib import nullcontext
 import httpx
 
 from ....core.activity import ActivityYield
+from ....core.contact_restrictions import ContactStopped, require_contact_allowed
 from ....core.identity import owner_uids, runtime_identity
 from ....core.meter import GenerationMeter, budgeted_json, count_json_tokens
 from ....core.models import OperationReply, content_hash
 from ....core.text import operation_output_diagnostics, validate_operation_text
 from ....core.turns import model_request_guard, operation_ready_at
 from ....infra.inference.providers import public_error
+from ....persona import conversation_review
 from ....persona.assets.meme_selection import select_meme, selection_cues
 from ....persona.interaction import Interaction
 from ....persona.memory.association import RecallRequest, message_cues, with_recall
@@ -36,7 +38,7 @@ from ..attachments import (
 )
 from ..attachments.usage import message_scope
 from ..dynamics.materials import REFLECTION_INSTRUCTION, REFLECTIONS
-from .handoff import save_generated
+from .handoff import direct_waiting, save_generated
 from .media import check_direct_image, direct_profile, draft_body
 from .models import ConversationReply, MessageInputChanged
 from .outreach import (
@@ -335,6 +337,8 @@ class DirectMessagesDrafterMixin:
             draft = self.store.one("SELECT * FROM dm_drafts WHERE id=?", (identity,))
             if not draft:
                 return
+            require_contact_allowed(self.store, draft["platform"], draft["account_id"],
+                                    draft["platform_user_id"], "messages")
             if automatic and (not self.operations.policy()["enabled"] or self.operations.policy()["emergency"] or not self.policy()["enabled"]):
                 self.store.execute("UPDATE dm_drafts SET resume_pending=1 WHERE id=? AND status='queued'", (identity,))
                 return
@@ -369,6 +373,12 @@ class DirectMessagesDrafterMixin:
             )
             return
         except MessageInputChanged:
+            return
+        except ContactStopped as error:
+            self.store.execute(
+                "UPDATE dm_drafts SET status='failed',resume_pending=0,next_attempt_at=0,error=?,updated_at=? "
+                "WHERE id=? AND status IN ('queued','generating')", (str(error), time.time(), identity),
+            )
             return
         except asyncio.CancelledError:
             self.store.execute(
@@ -405,18 +415,7 @@ class DirectMessagesDrafterMixin:
             raise
 
     def _direct_waiting(self, draft):
-        if not getattr(self.runtime, "browsing", None):
-            return False
-        scope = (draft["account_id"], draft["character_id"], draft["character_version"], draft["platform_user_id"])
-        return bool(self.store.one(
-            """SELECT 1 FROM dm_drafts d WHERE account_id=? AND character_id=? AND character_version=?
-               AND platform_user_id=? AND source_kind='message'
-               AND (status='publishing' OR EXISTS (SELECT 1 FROM dm_reply_sources r WHERE r.id=d.id AND r.reply_eligible))
-               AND (status IN ('queued','generating','publishing')
-                 OR EXISTS(SELECT 1 FROM operation_send_queue q WHERE q.channel='messages'
-                           AND q.source_id=CAST(d.id AS TEXT) AND q.wake_at<=?))
-               LIMIT 1""", (*scope, time.time()),
-        ))
+        return direct_waiting(self, draft)
 
     async def _generate_owned(self, identity, automatic, *, preserve_attachments=False):
         draft = self.store.one("SELECT * FROM dm_drafts WHERE id=?", (identity,))
@@ -660,7 +659,21 @@ class DirectMessagesDrafterMixin:
                     preserve_attachments = False
                 if (signals := getattr(reply, "interaction", None)) and signals.desire is not None:
                     event.setdefault("interaction", {})["expression_desire"] = signals.desire
+                if ((managed or preserve_attachments) and reply and not shared and draft["source_kind"] == "message"
+                        and interaction.private_share_review_needed(**turn, proposed="reply", reply=reply.spoken_text,
+                                                                    signals=getattr(reply, "interaction", None))):
+                    def review_guard():
+                        if runtime_identity(self.runtime, self.runtime.character, draft["account_id"]) != snapshot:
+                            raise ValueError("私信复核期间账号或角色已变化")
+                        self._check_conversation(draft, event["conversation_sha256"], automatic=automatic)
+                    with model_request_guard(review_guard):
+                        check["private_share_review"] = await conversation_review.assess_private_share(
+                            self.runtime.operation_llm, text=turn["text"], reply=reply.spoken_text, check=review_guard,
+                        )
+                    if conversation_review.holds_private_share(check["private_share_review"]):
+                        check.setdefault("output", {})["needs_review"] = True
                 if (reply and not shared and not preserve_attachments and draft["source_kind"] == "message" and can_react
+                        and not conversation_review.holds_private_share(check.get("private_share_review"))
                         and (not workstation_image_decisions(self.runtime) or
                              interaction.decide(**turn, reply=reply.spoken_text, preview=True).action == "silence")):
                     try:
@@ -724,7 +737,7 @@ class DirectMessagesDrafterMixin:
                 if not reply:
                     return
             ref = row_ref(draft) if preserve_attachments else None
-            if not shared and not preserve_attachments and not selected and not selection_failed:
+            if not shared and not preserve_attachments and not selected and not selection_failed and not conversation_review.holds_private_share(check.get("private_share_review")):
                 ref = queue_image(self.runtime, "messages", draft,
                                   {("incoming" if draft["source_kind"] == "message" else "public_comment"): source["content"],
                                    "recipient_uid": draft["platform_user_id"],
@@ -736,7 +749,7 @@ class DirectMessagesDrafterMixin:
                 reply=reply, ref=ref, character=character, decide=decide,
             )
             draft = self.store.one("SELECT * FROM dm_drafts WHERE id=?", (identity,))
-        if not selected and not shared and not reused_proposal and reply and getattr(reply, "spoken_text", ""):
+        if not selected and not shared and not reused_proposal and reply and getattr(reply, "spoken_text", "") and not conversation_review.holds_private_share(check.get("private_share_review")):
             schedule_runtime_post_turn(
                 self.runtime,
                 channel="direct_message",
@@ -950,13 +963,14 @@ class DirectMessagesDrafterMixin:
         meme_id = candidate.get("meme_id")
         text = draft_body(candidate["text"], image_only=bool(meme_id))
         owner = f"dm-draft:{identity}"
+        draft = self.store.one("SELECT * FROM dm_drafts WHERE id=?", (identity,))
+        check = conversation_review.invalidate_private_share_check(json.loads(draft["answer_check"] or "{}"), draft["text"], text)
         if meme_id:
-            draft = self.store.one("SELECT * FROM dm_drafts WHERE id=?", (identity,))
             self.memes.pin(meme_id, prepared.character, owner, audience=message_scope(draft))
         try:
             self.store.execute(
-                "UPDATE dm_drafts SET text=?,message_kind=?,meme_id=?,status='pending_review',error=NULL,updated_at=? WHERE id=?",
-                (text, "image" if meme_id else "text", meme_id, time.time(), identity),
+                "UPDATE dm_drafts SET text=?,message_kind=?,meme_id=?,answer_check=?,status='pending_review',error=NULL,updated_at=? WHERE id=?",
+                (text, "image" if meme_id else "text", meme_id, json.dumps(check, ensure_ascii=False), time.time(), identity),
             )
         except BaseException:
             if self.memes:

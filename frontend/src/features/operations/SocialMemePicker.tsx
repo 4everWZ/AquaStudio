@@ -16,6 +16,7 @@ export function SocialMemePicker({ media, selected, locked, busy, onSelect }: {
     {image ? <>
       <img className={styles.thumb} alt={image.label} src={studioPath(image.url)} />
       <span>{image.label} · {image.mime === "image/gif" ? "GIF" : "静图"}</span>
+      {typeof image.labels.delivery_credit === "string" && <small className={styles.minor}>{image.labels.delivery_credit}</small>}
     </> : <span className={styles.warning}>这张表情已不可用，请重新选择或退回草稿。</span>}
     {!locked && <button type="button" className="win-link-btn" disabled={busy} onClick={() => onSelect("")}>移除表情</button>}
   </div>;

@@ -34,6 +34,8 @@
 
 ## 系统架构
 
+AquaStudio 采用领域导向的分层模块化单体、协议化插件宿主、持久状态机与事件／定时混合编排，接入外部推理和媒体执行服务。详见[权威架构与领域边界](docs/specs/foundation/architecture.md#当前架构定义)。
+
 ```mermaid
 flowchart LR
     UI["浏览器 / OBS（Aqua Studio React 19）<br/>内嵌 Aqua 桌宠 0.3.0 · 直播舞台"] <--> Core["tuber-core（FastAPI L0–L4）<br/>元认知 Agent · 控制面 · SQLite 业务库"]

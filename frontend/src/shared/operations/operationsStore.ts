@@ -118,6 +118,8 @@ class OperationsStoreImpl {
           inbox_enabled?: boolean;
           discovery_enabled?: boolean;
           comment_cooldown_until?: number | null;
+          platform_comment_cooldown_until?: number | null;
+          platform_comment_restricted?: boolean;
           active_schedule?: OperationScheduleItem | null;
         }
       | null
@@ -143,12 +145,16 @@ class OperationsStoreImpl {
       Boolean(prev.inbox?.enabled) !== Boolean(automation.inbox_enabled) ||
       Boolean(prev.discovery?.enabled) !== Boolean(automation.discovery_enabled) ||
       (prev.comment_cooldown_until ?? null) !== (automation.comment_cooldown_until ?? null) ||
+      (prev.platform_comment_cooldown_until ?? null) !== (automation.platform_comment_cooldown_until ?? null) ||
+      Boolean(prev.platform_comment_restricted) !== Boolean(automation.platform_comment_restricted) ||
       scheduleChanged;
     if (!changed) return;
     const next: AutomationStatus = {
       ...prev,
       state: automation.state ?? prev.state,
       comment_cooldown_until: automation.comment_cooldown_until ?? null,
+      platform_comment_cooldown_until: automation.platform_comment_cooldown_until ?? null,
+      platform_comment_restricted: Boolean(automation.platform_comment_restricted),
       active_schedule: active,
       schedules: active && scheduleChanged
         ? prev.schedules?.map((item) => item.id === active.id ? active : item)

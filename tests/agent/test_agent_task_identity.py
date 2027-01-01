@@ -4,6 +4,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from tuber_studio.agent.tasks.companion import companion_activity
 from tuber_studio.agent.tasks.identity import TaskIdentity
 from tuber_studio.agent.tasks.runtime import TaskRuntime
 from tuber_studio.core.store import Store, dump
@@ -67,6 +68,7 @@ async def test_task_history_is_not_an_execution_grant(store, switch):
     store.set("bilibili_account_last_profile", {"profile": {"uid": "first"}, "checked_at": 1})
     store.set("bilibili_account_last_profile", {"profile": {"uid": "first"}, "checked_at": 2})
     assert tasks.executable(identity)["steps"] == pending
+    assert [(row["id"], row["status"]) for row in companion_activity(tasks)["tasks"]] == [(identity, "awaiting_approval")]
     if switch.startswith("account"):
         store.set("browsing_discovery_account", {"account_id": "second"})
         if switch == "account_round_trip":
@@ -83,6 +85,7 @@ async def test_task_history_is_not_an_execution_grant(store, switch):
     assert tasks.current(identity)["steps"] == pending
     assert [item["id"] for item in tasks.activity()] == [identity]
     assert tasks.executable(identity) is None
+    assert companion_activity(tasks)["tasks"] == []
     await tasks._advance(tasks.current(identity))
     with pytest.raises(ValueError, match="授权已失效"):
         await tasks.control(identity, 1, "approve", step_id=step)
@@ -91,6 +94,7 @@ async def test_task_history_is_not_an_execution_grant(store, switch):
     assert tasks.current(identity)["status"] == "awaiting_approval"
     new_task = tasks.create(str(uuid4()), "重新交办")
     assert tasks.executable(new_task["id"]) == new_task
+    assert [row["id"] for row in companion_activity(tasks)["tasks"]] == [new_task["id"]]
     assert studio_tasks(store).executable(new_task["id"]) == new_task
 
 

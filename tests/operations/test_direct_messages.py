@@ -766,3 +766,132 @@ def test_get_messages_endpoint_compacts_heavy_internal_traces_without_mutating_s
         for rev in item["revisions"]
     )
 
+
+
+@pytest.mark.parametrize("candidate,verdict,send,calls_expected", [
+    ("diagnosis", "unverified", False, 1),
+    ("diagnosis", "unavailable", False, 1),
+    ("short", "unverified", True, 0),
+    ("observation", "supported", True, 1),
+])
+async def test_private_bili_reply_review_does_not_publish_or_close_unverified_draft(
+    messages, monkeypatch, candidate, verdict, send, calls_expected,
+):
+    from tests.support.private_share import CANDIDATE, OBSERVATION, SHORT, SIGNALS, SOURCE, install_review
+    from tuber_studio.core.models import OperationReply
+
+    runtime = messages.runtime
+    messages.operations.configure({"enabled": True}, account_id="900", character=runtime.character)
+    await messages.configure({"enabled": True, "auto_send": True})
+    reply = {"diagnosis": CANDIDATE, "short": SHORT, "observation": OBSERVATION}[candidate]
+    calls = install_review(monkeypatch, runtime.operation_llm, verdict)
+
+    async def generate(scope, character, event, *args, **kwargs):
+        return OperationReply(spoken_text=reply, interaction=SIGNALS), {
+            "output": {}, "generation_identity": runtime.identity_snapshot(character, event.get("account_id"))
+        }
+
+    monkeypatch.setattr(runtime, "generate_reply", generate)
+    source = incoming(messages, account_id="900", text=SOURCE)
+    identity = messages.enqueue("message", source, automatic=True)
+    result = await finished(messages, identity)
+    assert len(calls) == calls_expected
+    assert result["status"] == ("published" if send else "pending_review")
+    assert bool(messages.adapter.sent) is send and result["text"] == reply
+    if not send:
+        check = json.loads(result["answer_check"])
+        assert check["private_share_review"] == verdict and check["output"]["needs_review"] is True
+        assert not result["receipt"]
+    assert not messages.store.all("SELECT * FROM interaction_reviews")
+
+
+async def test_private_share_identity_regeneration_and_feedback_do_not_inherit_old_choice(messages, monkeypatch):
+    from tests.support.private_share import CANDIDATE, OBSERVATION, SIGNALS, SOURCE, install_review
+    from tuber_studio.core.models import OperationReply
+
+    runtime = messages.runtime
+    messages.operations.configure({"enabled": True}, account_id="900", character=runtime.character)
+    await messages.configure({"enabled": True, "auto_send": False})
+    calls = install_review(monkeypatch, runtime.operation_llm, "supported")
+
+    async def generate(scope, character, event, *args, **kwargs):
+        return OperationReply(spoken_text=OBSERVATION, interaction=SIGNALS), {
+            "output": {}, "generation_identity": runtime.identity_snapshot(character, event.get("account_id"))
+        }
+
+    monkeypatch.setattr(runtime, "generate_reply", generate)
+    identity = messages.enqueue("message", incoming(messages, account_id="900", text=SOURCE), schedule=False)
+    # Actual pre-send identity refresh preserves existing attachments.
+    await messages._generate_owned(identity, False, preserve_attachments=True)
+    draft = messages.store.one("SELECT * FROM dm_drafts WHERE id=?", (identity,))
+    assert draft["status"] == "pending_review" and len(calls) == 1
+    assert json.loads(draft["answer_check"])["private_share_review"] == "supported"
+    prepared = SimpleNamespace(guard=lambda: None, character=runtime.character, payload={})
+    messages._apply_revision(identity, prepared, CANDIDATE)
+    reread = messages.store.one("SELECT * FROM dm_drafts WHERE id=?", (identity,))
+    check = json.loads(reread["answer_check"])
+    assert reread["text"] == CANDIDATE and reread["status"] == "pending_review"
+    assert check["private_share_review"] == "unavailable" and check["output"]["needs_review"]
+    assert not messages.adapter.sent and not reread["receipt"]
+    await messages.configure({"enabled": True, "auto_send": True})
+    with pytest.raises(ValueError, match="正文诊断尚待审核"):
+        await messages._send_once(identity, automatic=True)
+    assert not messages.adapter.sent
+    assert messages.store.one("SELECT status,text FROM dm_drafts WHERE id=?", (identity,)) == {
+        "status": "pending_review", "text": CANDIDATE,
+    }
+
+
+async def test_verified_peer_block_stops_later_dm_but_not_other_account_or_peer(messages):
+    from tuber_studio.core.contact_restrictions import contact_restriction
+    from tuber_studio.core.errors import PlatformRejected
+
+    async def block(uid, text, *, authorized=None):
+        assert authorized is not None and authorized()
+        raise PlatformRejected(21020, "对方已将你拉黑")
+
+    identity = messages.enqueue("message", incoming(messages, account_id="900", key="blocked-first"))
+    await finished(messages, identity)
+    messages.review(identity, "approve")
+    original = messages.adapter.send
+    messages.adapter.send = block
+    with pytest.raises(PlatformRejected):
+        await messages.send(identity)
+    assert contact_restriction(messages.store, "bilibili", "900", "123", "messages") == {"reason": "blocked"}
+    assert contact_restriction(messages.store, "bilibili", "900", "123", "comments") == {"reason": "blocked"}
+    assert not contact_restriction(messages.store, "bilibili", "901", "123", "messages")
+    assert not contact_restriction(messages.store, "bilibili", "900", "124", "messages")
+    # A new message from that peer does not silently undo an explicit block.
+    later = messages.enqueue("message", incoming(messages, account_id="900", key="blocked-later"), schedule=False)
+    await messages._generate(later, False)
+    assert messages.store.one("SELECT status FROM dm_drafts WHERE id=?", (later,))["status"] == "failed"
+    with pytest.raises(ValueError, match="阻断"):
+        await messages.send(later)
+    messages.adapter.send = original
+    other = messages.enqueue("message", incoming(messages, uid="124", account_id="900", key="independent"))
+    await finished(messages, other)
+    messages.review(other, "approve")
+    assert (await messages.send(other))["status"] == "published"
+    assert [uid for uid, _ in messages.adapter.sent] == ["124"]
+
+
+async def test_contact_stop_revalidated_at_final_dm_admission(messages):
+    from tuber_studio.core.contact_restrictions import record_contact_stop
+
+    identity = messages.enqueue("message", incoming(messages, account_id="900", uid="123", key="late-block"))
+    await finished(messages, identity)
+    messages.review(identity, "approve")
+
+    async def blocked_after_preparation(uid, text, *, authorized=None):
+        # A second already-admitted native contact route supplied a block while
+        # this draft was preparing, but before its own write reservation.
+        record_contact_stop(messages.store, "bilibili", "900", uid, "comments", "blocked")
+        assert authorized is not None
+        authorized()
+        pytest.fail("A stopped contact must not reach the platform write")
+
+    messages.adapter.send = blocked_after_preparation
+    with pytest.raises(ValueError, match="阻断"):
+        await messages.send(identity)
+    assert not messages.adapter.sent
+    assert messages.store.one("SELECT status FROM dm_drafts WHERE id=?", (identity,))["status"] == "failed"

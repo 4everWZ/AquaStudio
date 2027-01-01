@@ -144,6 +144,7 @@ def test_registered_profiles_separate_bound_bot_from_personal_account():
         "image_direct",
         "gif_direct",
         "receive_voice_direct",
+        "receive_visual_direct",
     ]
     assert "group" in registry.get("weixin").social_profile().capabilities
     for channel in ("qq", "weixin", "weixin_ilink"):
@@ -597,7 +598,7 @@ def test_builtin_channel_registrations_keep_qq_onebot_telegram_and_weixin_isolat
         assert "inline_buttons" not in registry.get(non_button).social_profile().capabilities
     # iLink remains strictly reply-only for direct bound-user chat.
     ilink_caps = set(registry.get("weixin_ilink").social_profile().capabilities)
-    assert ilink_caps == {"direct", "image_direct", "gif_direct", "receive_voice_direct"}
+    assert ilink_caps == {"direct", "image_direct", "gif_direct", "receive_voice_direct", "receive_visual_direct"}
 
 
 async def test_telegram_login_poll_webhook_buttons_and_media_send():
@@ -650,7 +651,12 @@ async def test_telegram_login_poll_webhook_buttons_and_media_send():
                 ],
             })
         if method in {"sendMessage", "sendPhoto", "sendAnimation", "sendAudio"}:
-            return httpx.Response(200, json={"ok": True, "result": {"message_id": 777}})
+            result = {"message_id":777, "chat":{"id":5001}}
+            if method == "sendAnimation":
+                result["animation"]={"file_id":"animation-fixture"}
+            elif method == "sendPhoto":
+                result["photo"]=[{"file_id":"photo-fixture"}]
+            return httpx.Response(200, json={"ok":True,"result":result})
         if method == "answerCallbackQuery":
             return httpx.Response(200, json={"ok": True, "result": True})
         return httpx.Response(404, json={"ok": False})

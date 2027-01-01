@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image, ImageDraw, ImageFont
 
+from ....core.comment_lifecycle import withdrawn_comments
 from ....infra.platforms.bilibili.urls import COMMENT_ID, comment_href
 from ..comments.timeline import comment_thread
 from .materials import published_reply_resource
@@ -79,6 +80,11 @@ def comment_card(sources, *, store=None, actor=None, legacy=False, timezone="Asi
         for ref in _references(source):
             bvid, comment_id, quote = (ref.get(key) for key in ("bvid", "comment_id", "quote"))
             original = _original(store, bvid, comment_id, quote, ref.get("thread_id"))
+            root = ref.get("thread_id") or published.get("root") or original.get("thread_id")
+            root = root or original.get("parent_comment_id") or (str(comment_id) if original else None)
+            withdrawn = withdrawn_comments(store, actor.get("account_uid") or published.get("account_id"), bvid, root)
+            if str(root) in withdrawn or str(comment_id) in withdrawn or str(source.get("receipt_id")) in withdrawn:
+                continue
             captured = published.get("source_discussion") or {}
             anchor = captured.get("source") or {}
             if str(anchor.get("comment_id")) != str(comment_id) or _unescape(anchor.get("text")) != _unescape(quote):
@@ -93,10 +99,9 @@ def comment_card(sources, *, store=None, actor=None, legacy=False, timezone="Asi
             if not url:
                 continue
             links.setdefault(bvid, {"bvid": bvid, "url": url})
-            root = ref.get("thread_id") or published.get("root") or original.get("thread_id")
-            root = root or original.get("parent_comment_id") or (str(comment_id) if original else None)
             parent = captured.get("parent") or {}
-            if anchor and str(parent.get("comment_id")) == str(anchor.get("parent_comment_id")):
+            if (anchor and str(parent.get("comment_id")) not in withdrawn
+                    and str(parent.get("comment_id")) == str(anchor.get("parent_comment_id"))):
                 add(bvid, parent.get("comment_id"), parent.get("text"), author=parent.get("author_name"),
                     uid=parent.get("author_uid"), created_at=parent.get("created_at"), parent=parent.get("parent_comment_id"))
             if store is not None and root:
@@ -104,7 +109,7 @@ def comment_card(sources, *, store=None, actor=None, legacy=False, timezone="Asi
                     store, bvid, root, account_id=actor.get("account_uid") or published.get("account_id"),
                     character_id=actor.get("character_id") or published.get("character_id"),
                 )
-                known = {row["comment_id"]: row for row in thread["comments"]}
+                known = {row["comment_id"]: row for row in thread["comments"] if not row.get("withdrawn")}
                 known_anchor = known.get(str(comment_id))
                 if known_anchor and _unescape(known_anchor["text"]) == _unescape(quote):
                     item = entries[url]
@@ -116,7 +121,7 @@ def comment_card(sources, *, store=None, actor=None, legacy=False, timezone="Asi
                 selected = {str(comment_id)}
 
                 def add_ancestor(identifier):
-                    if identifier in selected:
+                    if identifier in selected or identifier in withdrawn:
                         return None
                     selected.add(identifier)
                     item = known.get(identifier)
@@ -140,7 +145,7 @@ def comment_card(sources, *, store=None, actor=None, legacy=False, timezone="Asi
                 if str(root) not in selected:
                     add_ancestor(str(root))
                 descendants = {str(comment_id)}
-                remaining = [item for item in thread["comments"] if item["text"]]
+                remaining = [item for item in known.values() if item["text"]]
                 while remaining:
                     matches = [item for item in remaining if item["parent_comment_id"] in descendants
                                and item["comment_id"] not in descendants]
@@ -149,7 +154,7 @@ def comment_card(sources, *, store=None, actor=None, legacy=False, timezone="Asi
                     descendants.update(item["comment_id"] for item in matches)
                     remaining = [item for item in remaining if item["comment_id"] not in descendants]
                 # Keep confirmed outcomes and the comments needed to understand them.
-                outcomes = [item for item in thread["comments"] if item["publication"] == "confirmed"
+                outcomes = [item for item in known.values() if item["publication"] == "confirmed"
                             and item["comment_id"] in descendants]
                 for outcome in outcomes[-2:]:
                     identifier = outcome["comment_id"]
@@ -159,7 +164,7 @@ def comment_card(sources, *, store=None, actor=None, legacy=False, timezone="Asi
                 if not outcomes:
                     identifier = str(comment_id)
                     for _ in range(3):
-                        child = next((item for item in thread["comments"] if item["parent_comment_id"] == identifier
+                        child = next((item for item in known.values() if item["parent_comment_id"] == identifier
                                       and item["comment_id"] not in selected and item["text"]), None)
                         if not child:
                             break

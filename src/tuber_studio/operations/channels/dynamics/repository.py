@@ -10,6 +10,13 @@ from pydantic import Field
 from ....core.config import operation_profile
 from ....core.models import StrictModel, content_hash
 from ....persona.memory import recall as recall_memory
+from ....persona.memory.activity_gaps import owner_conversation_key
+from ....persona.memory.life_facts import (
+    LIFE_CONSENT_FIELDS,
+    LifeConsentScopeChanged,
+    life_consent,
+    set_life_consent,
+)
 from ...kernel.feedback import FeedbackPublication, continuation_view, generation_view
 from ..attachments import decision, image_choice, row_ref, uploads
 from ..attachments.usage import record_dynamic_image
@@ -26,6 +33,8 @@ class DynamicsPolicy(StrictModel):
     enabled: bool = False
     auto_publish: bool = True
     quiet_window_enabled: bool = False
+    share_late_chat_fact: bool = False
+    share_workbench_late_chat_fact: bool = False
     evaluate_interval_seconds: int = Field(default=1800, ge=1, le=MAX_SAFE_INTEGER)
     min_post_interval_seconds: int = Field(default=21600, ge=0, le=MAX_SAFE_INTEGER)
     max_posts_per_day: int = Field(default=2, ge=0, le=MAX_SAFE_INTEGER)
@@ -193,14 +202,19 @@ class DynamicsRepositoryMixin:
                        "(SELECT CAST(id AS TEXT) FROM dynamic_posts WHERE status='deferred')")
 
     def base_policy(self):
-        return DEFAULT_POLICY | self.store.get("dynamic_policy", {})
+        base = DEFAULT_POLICY | self.store.get("dynamic_policy", {})
+        owner = getattr(getattr(self.runtime, "daily_memory", None), "private_owner", "")
+        for field in LIFE_CONSENT_FIELDS:
+            base[field] = bool(life_consent(self.store, self._character(), self._source_account(),
+                                            field=field, owner=owner).get("enabled"))
+        return base
 
     def policy(self):
         base = self.base_policy()
         ov_root = self.operations.overrides.effective_dict() if hasattr(self.operations, "overrides") else {}
         dyn_ov = ov_root.get("dynamics") if isinstance(ov_root, dict) else None
         if isinstance(dyn_ov, dict) and dyn_ov:
-            safe_ov = {k: v for k, v in dyn_ov.items() if k in DEFAULT_POLICY and k != "auto_publish"}
+            safe_ov = {k: v for k, v in dyn_ov.items() if k in DEFAULT_POLICY and k not in {"auto_publish", *LIFE_CONSENT_FIELDS}}
             effective_base = base | safe_ov
         else:
             effective_base = base
@@ -229,11 +243,33 @@ class DynamicsRepositoryMixin:
             policy["last_error"] = None
         return policy
 
-    async def set_policy(self, patch):
-        if not isinstance(patch, dict) or not set(patch) <= set(DEFAULT_POLICY):
+    def _life_consent_scope(self, session):
+        character, account = self._character(), self._source_account()
+        owner = self.runtime.daily_memory.private_owner
+        conversation = self.store.get(owner_conversation_key(owner, character["id"]), character["id"])
+        revisions = [life_consent(self.store, character, account, field=field, owner=owner).get("revision", 0)
+                     for field in LIFE_CONSENT_FIELDS]
+        token = content_hash([self.runtime.tasks.scope(), account, character["id"], character["version"],
+                              conversation, session, revisions])
+        return character, account, owner, token
+
+    async def set_policy(self, patch, *, authority_session=None):
+        if not isinstance(patch, dict):
+            raise ValueError("未知动态运营策略字段")
+        patch = dict(patch)
+        # Trusted internal control callers already carry the domain's authority.
+        # HTTP forms may only modify disclosure with the original displayed scope.
+        consent_binding = None
+        if authority_session is not None:
+            expected = patch.pop("consent_scope_token", None)
+            if expected is not None or any(field in patch for field in LIFE_CONSENT_FIELDS):
+                consent_binding = self._life_consent_scope(authority_session)
+                if expected != consent_binding[-1]:
+                    raise LifeConsentScopeChanged("当前账号、角色或晚聊授权已变化，请重新读取并确认。")
+        if not set(patch) <= set(DEFAULT_POLICY):
             raise ValueError("未知动态运营策略字段")
         data = self.base_policy() | patch
-        for name in ("enabled", "auto_publish", "quiet_window_enabled"):
+        for name in ("enabled", "auto_publish", "quiet_window_enabled", *LIFE_CONSENT_FIELDS):
             if type(data[name]) is not bool:
                 raise ValueError("运营开关须为布尔值")
         for name, minimum in (
@@ -246,6 +282,14 @@ class DynamicsRepositoryMixin:
                 raise ValueError(f"{name} 须为不小于 {minimum} 的有效整数")
         if data["enabled"] and not self.policy()["credentials_configured"]:
             raise ValueError("开启动态运营需要先配置账号登录凭证")
+        for field in LIFE_CONSENT_FIELDS:
+            if field in patch:
+                character, account, owner = (consent_binding[:3] if consent_binding else (
+                    self._character(), self._source_account(),
+                    getattr(getattr(self.runtime, "daily_memory", None), "private_owner", ""),
+                ))
+                set_life_consent(self.store, character, account, data[field], time.time(), field=field, owner=owner)
+            data.pop(field, None)
         self.store.set("dynamic_policy", data)
         self.changed.set()
         return self.policy()
@@ -459,10 +503,12 @@ class DynamicsRepositoryMixin:
     def _quota(self, *, autonomous=False):
         assert_quota(self, self.policy(), autonomous=autonomous)
 
-    def rhythm_preview(self):
+    def rhythm_preview(self, *, authority_session=None):
         policy = self.policy()
         actor = self._character()["id"]
         state = rhythm(self.store, actor, policy, account=self._source_account())
+        if authority_session is not None:
+            policy["consent_scope_token"] = self._life_consent_scope(authority_session)[-1]
         return policy | {"rhythm": state | {"character_id": actor, "account_limits": self.operations.account_limits()}}
 
     def _duplicate_delivery(self, post_id, account, delivery, text_hash):

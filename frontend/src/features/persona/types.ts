@@ -291,6 +291,7 @@ export interface DailyHighlightItem {
   status?: string;
   tags?: string[];
   public_sources?: HighlightPublicSource[];
+  source_withdrawn?: boolean;
 }
 
 export interface DailyMemoryReport {
@@ -467,6 +468,10 @@ export interface MemeInboxItem {
   emotion_progression?: string;
   interaction_direction?: string;
   relationship_context?: string;
+  action_group?: string;
+  meme_reference?: string;
+  avoid_context?: string;
+  standalone_response?: string;
   usage_scope: MemeUsageScope;
   confidence?: number;
   ai_tagged?: boolean | number;
@@ -521,6 +526,12 @@ export interface MemeSubscription {
   license_note?: string;
   last_etag?: string;
   last_cursor?: string;
+  metadata_only?: boolean;
+  indexed_count?: number;
+  inventory_delta?: { added?: number; changed?: number; withdrawn?: number };
+  revision_delta?: { added?: number; changed?: number; withdrawn?: number; revoked_assets?: number; tracked?: number; permission_unverified?: number };
+  tag_mode?: "vlm_overwrite" | "vlm_enrich" | "trust_manifest";
+  source_author?: string;
   last_synced_at?: number | null;
   last_status?: string;
   last_error?: string;

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from pydantic import Field, StrictInt
 
+from ....core.contact_restrictions import ContactStopped, explicit_peer_rejection, record_contact_stop
 from ....core.errors import (
     PlatformRejected,
     SendLimitReached,
@@ -66,12 +67,20 @@ def record_dm_send_error(store, memes, operations, identity, attempt, previous, 
         )
         return
     rejection_kind = classify_dm_rejection(error) if isinstance(error, PlatformRejected) else "other"
-    is_terminal = isinstance(error, PlatformRejected) and rejection_kind == "terminal"
+    peer_stop = explicit_peer_rejection(error) if isinstance(error, PlatformRejected) and token else None
+    is_terminal = bool(peer_stop) or isinstance(error, ContactStopped) or (
+        isinstance(error, PlatformRejected) and rejection_kind == "terminal"
+    )
     next_status = "failed" if is_terminal else previous
     err_text = public_error(error)
     # Keep the draft and the attempt together across a restart. A terminal
     # rejection must never look like an interrupted generation.
     with store.db:
+        if peer_stop and (draft := store.one(
+            "SELECT account_id,platform,platform_user_id FROM dm_drafts WHERE id=?", (identity,),
+        )):
+            record_contact_stop(store, draft["platform"], draft["account_id"], draft["platform_user_id"],
+                                "messages", peer_stop)
         store.db.execute(
             "UPDATE dm_drafts SET status=?,error=?,updated_at=? WHERE id=?",
             (next_status, err_text, time.time(), identity),

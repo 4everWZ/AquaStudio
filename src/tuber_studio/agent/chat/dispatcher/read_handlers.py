@@ -2,6 +2,8 @@
 
 import asyncio
 import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import HTTPException
@@ -115,6 +117,28 @@ async def recall_workshop(dispatcher, query, data, request_id, request, persist_
     if not query:
         return {"reply_text": "你想回查哪件事？", "card": None}
     tasks = dispatcher.ctx.runtime.tasks
+    if recall_memory.historical_query(query):
+        # Explicit original-source read. Do not ask another model to convert an
+        # outdated statement into a current preference, even if the gateway is off.
+        receipt = recall_memory.search(dispatcher.ctx.dynamics, query, private=True, allow_historical=True)
+        items = receipt["items"]
+        authority = recall_memory.read_authority(dispatcher.ctx.runtime, tasks.scope())
+        recall_memory.validate_read(dispatcher.ctx.dynamics, receipt | authority)
+        if not items:
+            return {"reply_text": "这段历史没有找到仍获准回查的原话。", "reply_format": "plain", "card": None}
+        zone = ZoneInfo(business_timezone(dispatcher.ctx.browsing))
+        lines = [
+            f"{datetime.fromtimestamp(item['observed_at'], zone):%Y-%m-%d %H:%M}（"
+            + ("已被后来约定更正" if item["statement_state"] == "superseded" else "当前仍有效的来源")
+            + f"）：{item['text']}" for item in items
+        ]
+        return {
+            "reply_text": "当时的原话：\n" + "\n".join(lines),
+            "reply_format": "plain", "card": None, "recalled_sources": items,
+            "sources": recall_memory.citations(items), "recall_audit": [], **authority,
+            "tool_receipt": {"action": "read", "group": recall_memory.NAME, "state": "ok",
+                             "values": {"source_ids": [item["id"] for item in items]}},
+        }
     client = tasks.responses_client()
     if client is None:
         recalled = recall_owner_history(
@@ -473,6 +497,14 @@ async def dispatch_read_action(dispatcher, intent, char, request_id, data, event
                 "never": "尚未同步",
             }.get(str(latest.get("last_status") or "never"), str(latest.get("last_status") or "未知"))
             reply += f"最近订阅源「{latest.get('name') or latest.get('source_id')}」上次状态：{status_label}。"
+            if delta := latest.get("revision_delta"):
+                reply += (
+                    f"最近已核对 {delta.get('tracked', 0)} 项：新增 {delta.get('added', 0)}、"
+                    f"变更 {delta.get('changed', 0)}、撤回 {delta.get('withdrawn', 0)}，"
+                    f"许可未确认 {delta.get('permission_unverified', 0)} 项。"
+                )
+            elif latest.get("metadata_only"):
+                reply += f"仅索引 {latest.get('indexed_count', 0)} 项，并未下载原图。"
             if latest.get("last_error"):
                 reply += f"（错误：{str(latest['last_error'])[:80]}）"
         return {

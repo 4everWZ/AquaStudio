@@ -2,6 +2,14 @@
 
 本文档维护 Tuber Studio 全仓库（后端 `src/tuber_studio/`、前端 `frontend/`、测试 `tests/`、评测 `evaluations/`）的分层边界、API/OpenAPI 契约与自动化架构守卫规范。核心架构选择的背景与权衡见[分层架构决策记录](../../design/2026-11-22-layered-architecture-design.md)。
 
+## 当前架构定义
+
+AquaStudio 是**领域导向的分层模块化单体（modular monolith）**，采用协议化插件宿主、持久状态机和事件／定时混合编排，并接入独立的推理与媒体执行服务。英文：A layered, domain-oriented modular monolith with a protocol-based plugin host, persistent state machines, and event/timer-driven orchestration, backed by external inference and media execution services.
+
+- FastAPI 的 L4 装配与路由把 L0 共享契约／存储、L1 基础设施适配器、L2 角色与记忆、L3 Agent／Operations／Live 领域服务连接起来。业务事实、授权、任务、作品、回执和状态迁移归各领域，统一持久业务库；前端 React 通过 API/SSE 读取同一状态与投影。具体模块与允许依赖见下文。
+- 插件协议和 Registry/Hub 承担可扩展能力的注册、启停、健康与隔离，领域核心持有业务规则；并非把每项内部功能都拆成插件或独立微服务。任务驱动既有状态机和领域调度器，不将事件通知当成真实副作用回执。
+- 本定义以当前实现及已核实的运行边界为准。边界、状态归属、共享契约、装配或运行模式确实演变时，在同一改动的[文档复核](../../guides/documentation.md)更新本页；普通局部修复只维护实际受影响的领域规范。先从本页定位领域，再按[文档索引](../../README.md)与技能路由深入所需模块。
+
 ## 验收现状
 
 后端五层单向 DAG、`/api/v1/*` 契约与 `{code, message, details}` 错误信封、独立 React 19 `frontend/` 构建及 CI/AST 架构守卫已落地。早期全量验收对应当时版本，最近改动的验证范围见[当前交接](../../handoff.md)。历史记录见[分层与双管线验收记录](../../../evaluations/results/20261122-layered-refactor-dual-pipeline-acceptance.md)。
@@ -99,6 +107,7 @@ flowchart TD
 | --- | --- | --- |
 | Python AST 与文件行数守卫 | `tests/architecture/test_layer_boundaries.py` | 根目录洁净度、DAG 分层、域/双管线隔离、凭据边界、无环依赖、测试零互导、`L3/L4 < 1000` 行 |
 | Everything Plugin 边界与全仓行数守卫 | `tests/architecture/test_plugin_boundaries.py` | 核心编排器禁止直导具体插件实现、`L0`–`L4` 禁止新增 `> 1000` 行文件、Remotion 模板/Manifest/TS 注册表一致性 |
+| 插件运行时契约 | `tests/app/test_plugin_routes.py`、`tests/core/test_domain_plugin_contracts.py` | 装配后的渠道协议、替换及启停、视觉消费者选择、异常降级和控制面读回；其他域扩展沿用各自真实消费者及现有回执测试。 |
 | 控制面覆盖守卫 | `tests/architecture/test_control_plane_coverage.py` | 四域核心 Pydantic 配置 100% 注册至 `control_specs.py` 或声明豁免、`*_auto_publish`/`auto_send` 固定 `T2` |
 | OpenAPI 契约漂移 | `tools/ci/export_openapi.py --check` / `pnpm --dir frontend run check:openapi` | `/api/v1/*` 域名白名单、`ErrorEnvelope`、前端 `schema.d.ts` 一致性 |
 | 代码与脱敏规范 | `tools/ci/check_style.py` / `tools/check_release_privacy.py` | Ruff lint/format 与零私网 IP/主机名/个人路径/UID 泄漏 |
@@ -128,6 +137,8 @@ flowchart TD
 | `live` | `LivePlugin`（`core/live_plugins.py`） | `live/plugins/*` 直播游戏、互动节目与共存能力 |
 
 平台可通过 `PublicShareChannel.public_share_target` 和 `public_share_target` 能力标签提供公开分享对象。渠道必须声明操作、公开身份查询与回执核验。原生提及还需 `structured_mentions`。其他平台可声明独立分享动作，通过同一渠道预检、发送和核对协议处理。不得从私聊终端反推公开账号。各渠道的公开发现按渠道和资源标识隔离，保留原有 BV 冷却记录。参见[原生分享对照](../../../tests/infra/test_video_comment_channel.py)。
+
+**领域优先、协议化模块：** 领域持有权威状态、规则、权限校验和执行回执；Chat、UI、定时任务和渠道通过同一领域服务执行、从同一状态源读回。可独立替换、停用或扩展的能力使用对应协议和注册表，私有类型、计算算法和领域内普通调用保持简单模块。对注册表的变更以真实消费者重新选择实现及领域状态为准，描述可用能力的元数据不等于已启用或已授权。
 
 **去耦合与隔离铁律：**
 

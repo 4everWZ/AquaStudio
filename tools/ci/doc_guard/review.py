@@ -3,6 +3,8 @@
 import hashlib
 import json
 import os
+import re
+import secrets
 import subprocess
 import tempfile
 from dataclasses import asdict, dataclass
@@ -63,10 +65,15 @@ def content(path):
 class Snapshot:
     head: str
     changes: dict[str, str]
+    branch: str
+    checkout: str
 
     @classmethod
     def capture(cls, root):
         head = revision(root, "HEAD")
+        branch = git(root, "rev-parse", "--symbolic-full-name", "HEAD").strip()
+        git_dir = git(root, "rev-parse", "--absolute-git-dir").strip()
+        checkout = hashlib.sha256(os.fsencode(git_dir)).hexdigest()
         names = diff(root, head) | paths(root, "ls-files", "-o", "--exclude-standard", "-z")
         staged = diff(root, head, "--cached")
         # Detect a staged version which differs from the working copy, even after a partial restore.
@@ -83,8 +90,10 @@ class Snapshot:
                 name: content(root / name)
                 + (":staged:" + index.get(name, "deleted") if name in staged else "")
                 for name in names | staged
-                if matches(name, POLICY["review"]["include"])
+                if name in staged or matches(name, POLICY["review"]["include"])
             },
+            branch,
+            checkout,
         )
 
     def since(self, root, previous):
@@ -95,9 +104,9 @@ class Snapshot:
             if self.changes.get(name) != previous.changes.get(name)
         }
 
-    def ticket(self, base):
-        data = json.dumps([base, asdict(self)], sort_keys=True)
-        return hashlib.sha256(data.encode()).hexdigest()[:20]
+    def ticket(self, base, task):
+        data = json.dumps([task, base, asdict(self)], sort_keys=True)
+        return task + "-" + hashlib.sha256(data.encode()).hexdigest()[:20]
 
 
 def cache(root):
@@ -133,15 +142,33 @@ def linked_work(root, changed):
                 yield f"{path}:{line} {row[0]}" + (f" ({row[1]})" if len(row) == 4 else "")
 
 
-def report(root, base, state):
+def session_file(folder, session):
+    return folder / (hashlib.sha256(session.encode()).hexdigest() + ".turn")
+
+
+def current_task(root, requested=None):
+    session = os.environ.get("CODEX_THREAD_ID")
+    active = load(session_file(cache(root), session)).get("task") if session else None
+    if active and requested and active != requested:
+        raise ValueError("This ticket belongs to another session or task. Review the active task.")
+    task = requested or active or secrets.token_hex(10)
+    if not re.fullmatch(r"[0-9a-f]{20}", task):
+        raise ValueError("Invalid review task.")
+    if session and task != active and (cache(root) / (task + ".task")).exists():
+        raise ValueError("This task is not active for the current session.")
+    return task
+
+
+def report(root, base, state, *, task=None):
+    task = current_task(root, task)
     changed = diff(root, base, state.head) | state.changes.keys()
     skills, owners = route(changed)
     print(f"Review {base[:10]}..{state.head[:10]} + working tree ({len(changed)} paths)")
     print("Skills:", ", ".join(skills))
     for owner in owners:
         print("  ", "changed" if owner in changed else "inspect", owner)
-    for task in linked_work(root, changed):
-        print("  verify scope", task)
+    for item in linked_work(root, changed):
+        print("  verify scope", item)
     for prefix in ("src/", "frontend/", "docs/", ".agents/", "tests/", "evaluations/results/"):
         names = sorted(n for n in changed if n.startswith(prefix))
         if names:
@@ -151,23 +178,25 @@ def report(root, base, state):
         raise ValueError("Staged and working versions differ: " + ", ".join(sorted(overlap)))
     if state != Snapshot.capture(root):
         raise ValueError("The tree changed during validation. Review again.")
-    ticket = state.ticket(base)
-    save(cache(root) / "review.json", {"base": base, "ticket": ticket, "confirmed": False})
+    ticket = state.ticket(base, task)
+    save(cache(root) / (task + ".review"), {"base": base, "ticket": ticket, "confirmed": False})
     print("Compare scope, actual evidence and outstanding work before confirming.")
     print("uv run --locked python -m tools.ci.doc_guard confirm", ticket)
+    return ticket
 
 
 def confirm(root, ticket):
-    path = cache(root) / "review.json"
+    task = current_task(root, ticket.partition("-")[0])
+    path = cache(root) / (task + ".review")
     result = load(path)
-    if result.get("ticket") != ticket or Snapshot.capture(root).ticket(result["base"]) != ticket:
+    if result.get("ticket") != ticket or Snapshot.capture(root).ticket(result["base"], task) != ticket:
         raise ValueError("No matching review for this tree. Run review again.")
     save(path, result | {"confirmed": True})
 
 
-def confirmed(root, initial, final):
-    result = load(cache(root) / "review.json")
-    if not result.get("confirmed") or final.ticket(result["base"]) != result["ticket"]:
+def confirmed(root, initial, final, task):
+    result = load(cache(root) / (task + ".review"))
+    if not result.get("confirmed") or final.ticket(result["base"], task) != result["ticket"]:
         return False
     return (
         subprocess.run(

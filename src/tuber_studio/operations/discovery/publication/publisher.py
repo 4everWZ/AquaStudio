@@ -26,11 +26,14 @@ from ...channels.comments.materials import (
 )
 from ...channels.comments.owner_share import validate_owner_share, verify_owner_share
 from ...channels.comments.timeline import (
+    assert_active_comment_target,
+    assert_no_current_reply,
     comment_source,
     comment_thread_context,
     observe_thread,
     operator_reply,
     read_scoped_thread,
+    record_visibility_withdrawal,
     resource_key,
 )
 from ...channels.mentions import rebase_mentions, revision_payload
@@ -72,6 +75,9 @@ PUBLICATION_CHANNELS = {
     "operator_reply": operator_reply,
     "queue_image": queue_image,
     "read_scoped_thread": read_scoped_thread,
+    "assert_active_comment_target": assert_active_comment_target,
+    "assert_no_current_reply": assert_no_current_reply,
+    "record_visibility_withdrawal": record_visibility_withdrawal,
     "rebase_mentions": rebase_mentions,
     "rebind_image": rebind_image,
     "record_upload": record_upload,

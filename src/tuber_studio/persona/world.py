@@ -102,11 +102,12 @@ class WorldState:
         if any(current.get(key) != stamp for key, stamp in binding["sources"].items()):
             raise MemoryChanged("系统体验依据已变更，请重新生成")
 
-    def _activity(self, character_id, account_id, now):
+    def _activity(self, character_id, account_id, now, *, include_owner_contact=True):
         if not always_on_activity_enabled(self.store):
             return ""
         return self.activity.prompt_summary(
             character_id, account_id=account_id, scope="owner", tz_name=self.timezone(), now=now,
+            include_owner_contact=include_owner_contact,
         )
 
     def owner_context(self, character, account_id, *, temporary=False, focused=False, cues=None, contact_request_id=None):
@@ -157,7 +158,9 @@ class WorldState:
         saved = self._saved(character, account, cues=cues) if relation.scope else ()
         if saved:
             audit = (audit or {}) | {"owner_saved": {"account_id": account, "ids": [item["id"] for item in saved], "stamp": content_hash(saved)}}
-        return OwnerContext(relation, self._activity(character["id"], account, now), "\n".join(lines), audit, saved)
+        # Model-facing contact time is represented only through the audited gap above.
+        activity = self._activity(character["id"], account, now, include_owner_contact=False)
+        return OwnerContext(relation, activity, "\n".join(lines), audit, saved)
 
     def _saved(self, character, account, *, cues=None, ids=None):
         from .memory.association import associate

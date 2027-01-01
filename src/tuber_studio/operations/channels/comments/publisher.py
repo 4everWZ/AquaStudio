@@ -6,6 +6,12 @@ import math
 import re
 import time
 
+from ....core.contact_restrictions import (
+    ContactStopped,
+    explicit_peer_rejection,
+    record_contact_stop,
+    require_contact_allowed,
+)
 from ....core.errors import (
     PlatformRejected,
     SendLimitReached,
@@ -21,6 +27,7 @@ from ....infra.inference.providers import public_error
 from ....infra.platforms.bilibili.account import record_comment_capability_restriction
 from ....infra.platforms.bilibili.client import BilibiliAdapter, PublishUncertain
 from ....persona.interaction import Interaction
+from ...kernel.comment_review import REVIEW_REASON, comment_review, review_output
 from ...kernel.control import OperationsControl, canonical_intent
 from ...kernel.draft_governance import protect_draft
 from ...kernel.feedback import FeedbackPublication, PublicationContext, generation_view, publication_binding
@@ -35,11 +42,13 @@ from .materials import validate_comment_material_sources
 from .repository import CommentsRepositoryMixin
 from .scanner import CommentsScannerMixin
 from .timeline import (
+    assert_no_current_reply,
     comment_source,
     comment_thread,
     comment_thread_context,
     operator_reply,
     read_scoped_thread,
+    record_visibility_withdrawal,
 )
 
 
@@ -546,6 +555,13 @@ class Comments(CommentsRepositoryMixin, CommentsScannerMixin, CommentsDrafterMix
             account_id = await self.account.account_id()
             if row["account_id"] and row["account_id"] != account_id:
                 raise ValueError("该草稿属于其他账号，不能由当前账号发送")
+            if automatic and row["platform"] == "bilibili":
+                risk = comment_review(self.store, account_id, row["video_id"], row["text"], draft_id=draft_id)
+                if risk["flagged"]:
+                    check = review_output(json.loads(row["answer_check"] or "{}"), risk)
+                    self.store.execute("UPDATE drafts SET answer_check=?,error=?,updated_at=? WHERE id=?",
+                                       (dump(check), REVIEW_REASON, time.time(), draft_id))
+                    raise ValueError(REVIEW_REASON)
             adapter, credential = self.account.adapter, dict(self.account.credentials)
             if submission and not hasattr(adapter, "read_video_thread"):
                 raise ValueError("当前适配器无法核验原评论和号主回复")
@@ -659,6 +675,10 @@ class Comments(CommentsRepositoryMixin, CommentsScannerMixin, CommentsDrafterMix
                 if automatic and browsing:
                     current_draft = self.store.one("SELECT input_summary FROM drafts WHERE id=?", (draft_id,))
                     browsing.assert_comment_evidence(json.loads(current_draft["input_summary"] or "{}"))
+                assert_no_current_reply(self.store, account_id, character["id"], {
+                    "bvid": row["video_id"], "root": row["thread_id"], "parent": row["platform_comment_id"],
+                })
+                require_contact_allowed(self.store, "bilibili", account_id, row["platform_user_id"], "comments")
                 self.operations.assert_allowed(
                     automatic=automatic,
                     channel="comments",
@@ -760,11 +780,14 @@ class Comments(CommentsRepositoryMixin, CommentsScannerMixin, CommentsDrafterMix
                 raise UnknownPublication(message, token) from None
             except ValueError as error:
                 if token:
-                    self.operations.finish(token, "rejected")
+                    self.operations.finish(token, "rejected", platform_error=error)
                 message = public_error(error)
-                next_status = previous
+                next_status = "rejected_by_platform" if isinstance(error, ContactStopped) else previous
                 if isinstance(error, PlatformRejected):
-                    if is_media_permission_rejection(error.code):
+                    if token and (peer_stop := explicit_peer_rejection(error)):
+                        record_contact_stop(self.store, "bilibili", account_id, row["platform_user_id"], "comments", peer_stop)
+                        next_status = "rejected_by_platform"
+                    elif is_media_permission_rejection(error.code):
                         record_comment_capability_restriction(
                             self.store,
                             row["account_id"],
@@ -917,6 +940,8 @@ class Comments(CommentsRepositoryMixin, CommentsScannerMixin, CommentsDrafterMix
                 result = {"status": "check_failed", "checked_at": time.time(), "reason": "可见性返回格式无效"}
         except Exception as error:
             result = {"status": "check_failed", "checked_at": time.time(), "reason": public_error(error)}
+        if result.get("native_withdrawal") and not record_visibility_withdrawal(self.store, row, target, receipt, result):
+            result = {"status": "check_failed", "reason": "原生删除回包与原账号或回执不匹配，未核实删除"}
         status = str(result.get("status") or "check_failed")
         checked_at = float(result.get("checked_at") or time.time())
         self.store.execute(

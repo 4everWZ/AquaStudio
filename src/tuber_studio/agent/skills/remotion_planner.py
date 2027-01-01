@@ -23,6 +23,7 @@ from ...core.models import StrictModel, content_hash, resident_character_profile
 from ...core.store import dump
 from . import remotion_assets as _ra
 from .video_plugins import VideoPluginHub, get_video_plugin_hub
+from .video_plugins.shotcraft_references import relevant_motion_references
 
 SceneTheme = Literal["dark_tech", "aqua_light", "cinema"]
 SceneTransition = Literal["cut", "fade", "slide_left", "wipe_right", "zoom_punch", "flash"]
@@ -149,7 +150,7 @@ def _clear_template_defaults(scene: dict[str, Any], old_tpl: str, hub: VideoPlug
 
 def _enforce_template_diversity(scenes: list[Any], *, hub: VideoPluginHub) -> None:
     """Prevent template collapse: allow TitleCard at scene 1 only, forbid adjacent duplicates, and require >=4 distinct templates when len>=6."""
-    dict_indices = [i for i, sc in enumerate(scenes) if isinstance(sc, dict)]
+    dict_indices = [i for i, sc in enumerate(scenes) if isinstance(sc, dict) and not hub.template_supports(str(sc.get("template") or ""), "composable_motion")]
     if not dict_indices:
         return
 
@@ -485,6 +486,7 @@ async def plan_cinematic_script_two_stage(
         "uploaded_image_files": list(uploaded_image_files), "uploaded_video_files": list(uploaded_video_files),
         "available_templates": list(video_hub.template_ids()),
         "template_manifests": video_hub.list_template_manifests(),
+        "motion_references": relevant_motion_references(" ".join((args.topic, args.style_note, args.brief_text[:3000]))),
         "available_avatar_cues": ["idle", "cheerful", "curious", "proud", "thinking", "surprised", "calm"],
         "available_memes": [{"id": m["id"], "title": m["title"], "emotions": m["emotions"], "tags": m["tags"], "description": m.get("description", "")} for m in available_memes],
         "public_candidates": list(candidates)[:6], "public_memories": [{"id": m["id"], "content": m["content"]} for m in list(public_memories)[:6]],
@@ -509,7 +511,7 @@ async def plan_cinematic_script_two_stage(
             slot = runtime.offline_generation("background") if runtime is not None and callable(getattr(runtime, "offline_generation", None)) else asyncio.Lock()
             async with asyncio.timeout(120), slot:
                 with without_model_identity():
-                    stage_a_msgs = [sys_msg, {"role": "user", "content": dump(packet | {"director_stage": "A_outline", "director_rules": ["相邻分镜禁止相同 template", "多章节使用 ChapterBumper", "流程用 ArchitectureFlow，截图/视频用 UIShowcase", "交替使用 dark_tech / aqua_light / cinema 主题"]})}]
+                    stage_a_msgs = [sys_msg, {"role": "user", "content": dump(packet | {"director_stage": "A_outline", "director_rules": ["相邻分镜避免同一表达，MotionScene可连续使用不同层/关键帧；motion_references仅是构思参考，实际需创作可编辑scene graph，不加载上游代码/素材", "多章节使用 ChapterBumper", "流程用 ArchitectureFlow，截图/视频用 UIShowcase", "交替使用 dark_tech / aqua_light / cinema 主题"]})}]
                     raw_a = await op_llm.generate_json(stage_a_msgs, schema, max_tokens=6144)
                     if isinstance(raw_a, dict) and isinstance(raw_a.get("scenes"), list) and raw_a["scenes"]:
                         raw_a.setdefault("duration_preset", duration_preset)
@@ -518,7 +520,7 @@ async def plan_cinematic_script_two_stage(
                         raw_a.setdefault("height", height)
                         return normalize_cinematic_scene_defaults(raw_a, hub=video_hub), "llm", None
                     outline = VideoOutlinePlan.model_validate(raw_a)
-                    stage_b_msgs = [sys_msg, {"role": "user", "content": dump({"director_stage": "B_scenes", "outline": outline.model_dump(mode="json"), "research_facts": packet["research_facts"], "uploaded_image_files": packet["uploaded_image_files"], "uploaded_video_files": packet["uploaded_video_files"], "pinned_meme_ids": packet["pinned_meme_ids"], "available_memes": packet["available_memes"][:12]})}]
+                    stage_b_msgs = [sys_msg, {"role": "user", "content": dump({"director_stage": "B_scenes", "outline": outline.model_dump(mode="json"), "research_facts": packet["research_facts"], "uploaded_image_files": packet["uploaded_image_files"], "uploaded_video_files": packet["uploaded_video_files"], "pinned_meme_ids": packet["pinned_meme_ids"], "available_memes": packet["available_memes"][:12], "motion_references": packet["motion_references"]})}]
                     raw_b = await op_llm.generate_json(stage_b_msgs, schema, max_tokens=6144)
                     if isinstance(raw_b, dict) and isinstance(raw_b.get("scenes"), list) and raw_b["scenes"]:
                         assembled = {

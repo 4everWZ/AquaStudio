@@ -5,10 +5,13 @@ import json
 import time
 from uuid import uuid4
 
+from ...core.contact_restrictions import contact_restriction, record_contact_stop, require_contact_allowed
 from ...core.models import content_hash
 from ...core.social import Delivery, Outbound, SessionExpired
 from ...core.store import dump
+from ...persona.conversation_review import holds_private_share
 from ...persona.interaction import Interaction
+from ..heartbeat.contact_rules import is_control_or_approval_text
 from .accounts import caps
 from .threads import require_scope
 
@@ -24,6 +27,8 @@ class Outbox:
         if self.guard_key(t, a) != self.guard_key(fresh, a):
             raise ValueError("会话状态已变化")
         require_scope(fresh, a)
+        if fresh["scope"] == "direct":
+            require_contact_allowed(self.store, a["platform"], a["account_id"], fresh["peer"], a["channel"])
         if self.runtime.operations.policy()["emergency"]:
             raise ValueError("紧急停止中，不能发送或执行委派")
         if self.store.get("browsing_review_session", {}).get("state") in {"starting", "running"}:
@@ -42,7 +47,7 @@ class Outbox:
         if (
             m["thread"] != t["id"]
             or m["direction"] != "in"
-            or not m["text"]
+            or not (m["text"] or json.loads(m["audit"] or "{}").get("visuals"))
             or m["grant"] != self.guard_key(t, a)
             or m["state"] in {"discarded", "blocked"}
             or m["source_kind"] not in {"user", "group"}
@@ -54,7 +59,7 @@ class Outbox:
         if not m:
             return
         fresh = self.source(t, a, m["id"])
-        if any(fresh[k] != m[k] for k in ("state", "wire_id", "sender", "context", "text")):
+        if any(fresh[k] != m[k] for k in ("state", "wire_id", "sender", "context", "text", "audit")):
             raise ValueError("原消息已变化，请刷新")
         if fresh["state"] == "command" and not (
             owner_approval_dispatch
@@ -91,7 +96,7 @@ class Outbox:
         ):
             raise ValueError("草稿过期、已处理或与会话不符")
         audit = json.loads(draft["audit"])
-        if audit.get("meme_id", "") != body.meme_id:
+        if audit.get("meme_id", "") != body.meme_id or audit.get("artifact_id", "") != body.artifact_id:
             raise ValueError("草稿图片已变化，请重新起草")
         self.check_audit(t, a, audit)
         return draft
@@ -104,6 +109,7 @@ class Outbox:
             if a["owner"] and a["binding"] and caps(a).mode == "auto"
             and owners.get((a["platform"], a["owner"])) == a["binding"]
             and "proactive_direct" in caps(a).capabilities
+            and not contact_restriction(self.store, a["platform"], a["account_id"], a["owner"], a["channel"])
         }
 
     async def notify_owner(self, channel, grant, text, request_id):
@@ -143,7 +149,7 @@ class Outbox:
                     raise ValueError("私人通知授权已变化")
                 if proactive_grant is not None:
                     expected_binding, expected_epoch, expires_at = proactive_grant
-                    media_kind = "voice" if body.voice else ("image" if body.meme_id else "")
+                    media_kind = "voice" if body.voice else ("image" if body.meme_id or body.artifact_id else "")
                     if body.meme_id:
                         item = self.runtime.pets.catalog.get(self.runtime.character["id"], body.meme_id)
                         if item and item.get("mime") == "image/gif":
@@ -170,7 +176,7 @@ class Outbox:
 
             verify_notice()
             # Keep the request hash of text-only submissions from previous versions.
-            omitted = {key for key in ("meme_id", "voice") if not getattr(body, key)}
+            omitted = {key for key in ("meme_id", "artifact_id", "voice") if not getattr(body, key)}
             digest = content_hash(body.model_dump(exclude=omitted))
             previous = self.store.one(
                 "SELECT request_hash FROM social_messages WHERE thread=? AND direction='out' AND wire_id=?",
@@ -199,6 +205,8 @@ class Outbox:
             ):
                 raise ValueError("已有提交，请核对原回执")
             draft = self.check_draft(t, a, body) if body.draft_id else None
+            if automatic and draft and holds_private_share(json.loads(draft["audit"] or "{}").get("private_share_review")):
+                raise ValueError("新增实质判断仍需人工核对，未自动发送")
             self.check_original(t, a, m, draft, owner_approval_dispatch=owner_approval_dispatch)
             epoch = self.runtime.operations.policy()["epoch"] if automatic else None
             owner_contact = bool(a["owner"] and (
@@ -238,6 +246,12 @@ class Outbox:
                 if proactive_meta:
                     audit_dict["proactive"] = proactive_meta
                 audit = dump(audit_dict) if audit_dict else ""
+            if (automatic and draft and m and t["scope"] == "direct" and a["binding"]
+                    and a["owner"] == t["peer"] == m["sender"] and not owner_approval_dispatch
+                    and m["state"] != "command" and not m["forwarded"] and not m["quote"] and not m["voice"]
+                    and not is_control_or_approval_text(m["text"]) and not proactive_grant and not owner_grant
+                    and not body.voice and not body.meme_id and not body.artifact_id and body.text.strip()):
+                audit = dump(json.loads(audit or "{}") | {"public_life_reply": True})
             session = self.secrets.read(a["token"])
             snapshot = packet.model_dump()
             self.store.execute(
@@ -307,6 +321,13 @@ class Outbox:
             finally:
                 closed = True
             with self.store._lock, self.store.db as db:
+                if entered and t["scope"] == "direct" and result.contact_stop:
+                    record_contact_stop(self.store, a["platform"], a["account_id"], t["peer"],
+                                        a["channel"], result.contact_stop)
+                    db.execute(
+                        "UPDATE social_messages SET state='discarded',reason='对端已明确阻断联系' "
+                        "WHERE thread=? AND direction='out' AND state='draft'", (key,),
+                    )
                 db.execute(
                     "UPDATE social_messages SET state=?,reason=?,receipt=? WHERE id=?",
                     (result.state, result.reason, result.receipt, mid),

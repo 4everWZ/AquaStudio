@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from ...core.agent_types import parse_memory_scope
 from ...core.time import coarse_period_for_hour, format_relative_elapsed, safe_zone
+from .activity_gaps import latest_autonomous_activity, long_gap, previous_owner_contact
 from .live_receipts import public_playback_sql
 
 
@@ -61,8 +62,17 @@ def _as_of(clauses, params, timestamp, now):
 class AlwaysOnActivityService:
     """Builds factual, scope-isolated activity snapshots and concise prompt summaries from SQLite."""
 
-    def __init__(self, store: Any) -> None:
+    def __init__(self, store: Any, *, memory=None, relationships=None) -> None:
         self.store = store
+        self.memory = memory
+        self.relationships = relationships
+
+    def _owner_contact(self, character_id, account_id, now):
+        if self.memory is None or self.relationships is None:
+            return None
+        character = self.store.managed_character(character_id)
+        scope = self.relationships.owner_scope(character, account_id, self.memory)
+        return previous_owner_contact(self.store, self.memory, scope, now) if scope else None
 
     def _recent_watches(
         self,
@@ -340,6 +350,84 @@ class AlwaysOnActivityService:
             )
         return items
 
+    def _operation_clock(self, character_id, account_id, now_ts, dt, tz_name, *, owner, include_window_gap=True):
+        store = self.store
+        if not store or not account_id:
+            return {}, []
+        def fmt(value):
+            return format_relative_elapsed(value, now=now_ts, tz_name=tz_name, include_hm=False)
+        binding = store.get("operations_binding", {}) or {}
+        policy = store.get("operations_policy", {}) or {}
+        config = (store.get("browsing_policy", {}) or {}).get("autonomous_window", {})
+        resumed = binding.get("enabled_at") if (
+            binding.get("account_id") == account_id and binding.get("character_id") == character_id
+        ) else None
+        if not isinstance(resumed, (int, float)) or not 0 < resumed <= now_ts:
+            resumed = None
+        last_round = None
+        if {"account_id", "character_id", "created_at", "updated_at", "preview", "config", "source_pipeline"} <= _table_columns(store, "browsing_rounds"):
+            row = store.one(
+                "SELECT MAX(updated_at) AS last_at FROM browsing_rounds WHERE account_id=? AND character_id=? "
+                "AND preview=0 AND source_pipeline='discovery' AND json_extract(config,'$.autonomous_batch')=1 "
+                "AND updated_at<=?", (account_id, character_id, now_ts),
+            )
+            last_round = row["last_at"] if row else None
+        bound_character = (
+            {"id": character_id, "version": binding["character_version"]}
+            if binding.get("account_id") == account_id and binding.get("character_id") == character_id
+            and binding.get("character_version") is not None else None
+        )
+        if bound_character:
+            last_round = latest_autonomous_activity(store, bound_character, account_id, now_ts, public_only=True)
+        period, _ = coarse_period_for_hour(dt.hour)
+        lines = [f"- 当前本地日期：{dt:%Y-%m-%d}（{period}，{tz_name}）"]
+        start, end = config.get("start"), config.get("end")
+        previous_window_activity = None
+        window_started = None
+        if config.get("enabled") and start and end:
+            hm = dt.strftime("%H:%M")
+            in_window = start <= hm < end if start < end else (hm >= start or hm < end)
+            enabled = policy.get("enabled") and not policy.get("emergency")
+            state = "窗口开放" if enabled and in_window else "等候放风" if enabled else "已暂停"
+            bounds = "—".join(value.replace(":", "时") + "分" for value in (start, end))
+            lines.append(f"- 自主放风：{state}，每日 {bounds}。")
+            if enabled and in_window and binding.get("account_id") == account_id and binding.get("character_id") == character_id:
+                hour, minute = map(int, start.split(":"))
+                opening = dt.replace(hour=hour, minute=minute, second=0, microsecond=0)
+                if start >= end and hm < end:
+                    opening -= timedelta(days=1)
+                window_started = max(opening.timestamp(), resumed or 0)
+                # A running round immediately becomes the latest activity. Retain
+                # the previous window's actual work / public receipt as the baseline.
+                if bound_character:
+                    previous_window_activity = latest_autonomous_activity(
+                        store, bound_character, account_id, window_started, public_only=True,
+                    )
+                    gap = long_gap(previous_window_activity, now=window_started, timezone=tz_name)
+                    if gap and include_window_gap:
+                        lines.append(f"- 今天这段自主活动开始前，距上一次有实际观看进展或运营送达已隔 {gap}。")
+        else:
+            in_window = None
+        if last_round:
+            lines.append(f"- 最近实际自主浏览或公开运营记录：{fmt(last_round)}。")
+        else:
+            lines.append("- 尚无可核验的自主活动时间。")
+        if resumed:
+            lines.append(f"- 上一次启用自主运营：{fmt(resumed)}；启用不代表已完成活动。")
+        facts = {"local_time": dt.isoformat(), "last_autonomous_activity_at": last_round, "last_autonomy_enabled_at": resumed,
+                 "in_window": in_window, "window_started_at": window_started,
+                 "previous_window_activity_at": previous_window_activity}
+        if owner:
+            # Same authenticated relation and source resolver used in the owner world.
+            contact = self._owner_contact(character_id, account_id, now_ts)
+            last_owner = contact["at"] if contact else None
+            facts["last_owner_interaction_at"] = last_owner
+            if last_owner:
+                lines.append(f"- 最近收到号主私聊：{fmt(last_owner)}。")
+            else:
+                lines.append("- 未记录可确认的上次号主私聊。")
+        return facts, lines
+
     def snapshot(
         self,
         character_id: str,
@@ -350,6 +438,8 @@ class AlwaysOnActivityService:
         now: float | None = None,
         limit: int = 3,
         allowed_watch_ids: set[str] | None = None,
+        include_window_gap: bool = True,
+        include_owner_contact: bool = True,
     ) -> dict[str, Any]:
         """Build a factual activity snapshot strictly isolated by ``scope`` (``owner`` vs ``public``)."""
         resolved_scope = parse_memory_scope(scope).value
@@ -396,7 +486,8 @@ class AlwaysOnActivityService:
             else []
         )
 
-        lines: list[str] = []
+        operation_clock, lines = self._operation_clock(character_id, str(account_id), now_ts, dt, resolved_tz,
+                                                       owner=resolved_scope == "owner" and include_owner_contact, include_window_gap=include_window_gap)
         if watches:
             w = watches[0]
             when = f"（{w['elapsed']}）" if w.get("elapsed") else ""
@@ -432,6 +523,7 @@ class AlwaysOnActivityService:
             "recent_live_sessions": live_sessions,
             "game_milestones": game_milestones,
             "active_goals": active_goals,
+            "operation_clock": operation_clock,
             "summary": summary,
             "generated_at": now_ts,
         }
@@ -446,8 +538,10 @@ class AlwaysOnActivityService:
         now: float | None = None,
         limit: int = 3,
         allowed_watch_ids: set[str] | None = None,
+        include_window_gap: bool = True,
+        include_owner_contact: bool = True,
     ) -> str:
-        """Return concise factual prompt summary (coarse period only, NO minute clock) or ``""``."""
+        """Return recent verified activity and local operation clock, or ``""``."""
         return self.snapshot(
             character_id,
             scope=scope,
@@ -456,6 +550,8 @@ class AlwaysOnActivityService:
             now=now,
             limit=limit,
             allowed_watch_ids=allowed_watch_ids,
+            include_window_gap=include_window_gap,
+            include_owner_contact=include_owner_contact,
         )["summary"]
 
 

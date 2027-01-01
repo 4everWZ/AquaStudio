@@ -9,7 +9,7 @@
 `src/tuber_studio/persona/context/tree.py`（配合拆分的视频分段模块 `src/tuber_studio/persona/context/video_segments.py`）为私聊、视频主评、评论楼层与平台私信统一构建标准 OpenAI 多轮消息树（支持直接渲染为 Chat Completions `messages` 或 `Responses` `input`）：
 
 - **不可变 `Base` 节点（`build_base_node`）：** 固定包含由 `PersonaPromptCompiler` 编译的 `Layer 0` 静态核心身份 + `Layer 1` 当前场景/关系层级挂载技能（经 `persona/self_model.py` 薄适配接入）、当前作用域获准的 Layer 1 长期记忆列表、可选私聊 224px 视觉自锚图（`visual_anchor_blocks`）以及渠道共享基座材料（如刷视频场景下的 `Video Base`：投稿元数据、UP 主、覆盖标识、首观印象与有界字幕／帧观察摘要，默认基础文本上限 `DEFAULT_VIDEO_BASE_TOKEN_LIMIT = 24_000`）。**高频易变字段（`speaker`、`actor_identity`、`operating_account`、`activity_state`、`local_clock`、瞬态情绪投影等）严禁放入 `Base`**，确保同视频与同会话分支共享完全一致的稳定 KV 前缀。
-- **轻量 `Branch` 分支（`fork_owner_chat_branch` / `fork_top_level_comment_branch` / `fork_comment_floor_branch` / `fork_dm_session_branch`）** 从 `Base` 分叉出独立对话线，保留按时间排列的楼内、私信或私聊消息、当前任务目标，以及轮内原生 `assistant` 工具调用与 `tool` 结果。公开楼内未关联角色回执的[同账号发言](../operations/comment-operations.md)和私信人工接管均作 `user` 轮次，分开标注。推理分支尾部注入 `Layer 2` 瞬态 `<runtime_directive>`。渲染多轮历史时由 `PersonaPromptCompiler.strip_runtime_directives()` 剥离残留指令。
+- **轻量 `Branch` 分支（`fork_owner_chat_branch` / `fork_top_level_comment_branch` / `fork_comment_floor_branch` / `fork_dm_session_branch`）** 从 `Base` 分叉出独立对话线，保留按时间排列的楼内、私信或私聊消息、当前任务目标，以及轮内原生 `assistant` 工具调用与 `tool` 结果。公开楼内仅核验为角色自主发送的原话作 `assistant` 轮次；[同账号发言](../operations/comment-operations.md)的号主手动提交、缺少可信执行来源和私信人工接管均作 `user` 轮次，分开标注。手动提交不是人手写稿的证明，已送达回执仍用于防重。推理分支尾部注入 `Layer 2` 瞬态 `<runtime_directive>`。渲染多轮历史时由 `PersonaPromptCompiler.strip_runtime_directives()` 剥离残留指令。
 
 ### 三层前缀缓存友好型上下文编译器（PersonaPromptCompiler）
 
@@ -84,7 +84,7 @@ Omni 使用认证网关模型卡实报的 `max_model_len`，纯文本通过同�
 
 ### 多代压缩与证据
 
-摘要始终标记为派生内容。每代对话投影保留来源类别、位置区间、首尾 ID 与原件修订，续读返回本段结束位置和原件总长度。再次压缩时，若获准的已覆盖原件与新增内容能共同放入一次摘要请求，直接用原件重整。超窗则增量整理，已有明确来源标签的承诺与更正随新增段一起复核。必要时缩小新增段，最小完整段仍无法容纳则停止并保留旧状态。未提供结构化类别的话语按对话处理，不能从措辞推断已确认的事实。号主历史中带虚构日常依据的交流保留虚构来源标记。已获准记忆附带的依据随该条内容展示给模型。
+摘要始终标记为派生内容。每代对话投影保留来源类别、位置区间、首尾 ID 与原件修订，续读返回本段结束位置和原件总长度。再次压缩时，若获准的已覆盖原件与新增内容能共同放入一次摘要请求，直接用原件重整。超窗则增量整理，已有明确来源标签的承诺与更正随新增段一起复核。必要时缩小新增段，最小完整段仍无法容纳则停止并保留旧状态。未提供结构化类别的话语按对话处理，不能从措辞推断已确认的事实。号主历史中带虚构日常依据的交流保留虚构来源标记。已获准记忆附带的依据随该条内容展示给模型。 明确历史回查旧约定与原话由[记忆规范](memory.md#用户身份与长期记忆)按实际时点和原授权直接展示；这些历史查询答复不因窗口压缩而重新成为当前偏好或自动前台历史，原会话仍可凭确切来源卡复查。
 
 真实答复、承诺和授权以所属域的原件为准。评论和私信每代摘要内的助手事件必须逐一匹配当前送达凭据。缺证、正文变化或回执失效时整份关联摘要退出模型投影。模型生成的摘要不写入原件表，不能赋予工具执行权或充当送达记录。[多代隔离回放](../../../tests/persona/test_summary_generations.py)覆盖 3、5、10 代，采用故意失真的模拟摘要。冷档回查使用已接入的评论访问事件插件，先核账号、角色与读取授权，再按 ID 定位并校验原件。号主 Chat 原件仍沿用自身存储和删除规则。
 

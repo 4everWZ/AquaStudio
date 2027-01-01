@@ -57,17 +57,18 @@ def _audit_text(texts):
 
 
 def source_version(topic):
-    return content_hash(
-        [
-            topic.id,
-            topic.topic,
-            topic.evidence,
-            topic.interest_version,
-            topic.memory_id,
-            topic.story_audit,
-            topic.source_label,
-        ]
-    )
+    inputs = [
+        topic.id,
+        topic.topic,
+        topic.evidence,
+        topic.interest_version,
+        topic.memory_id,
+        topic.story_audit,
+        topic.source_label,
+    ]
+    if topic.feedback_binding:
+        inputs.append(topic.feedback_binding)
+    return content_hash(inputs)
 
 
 class Articles(Delivery):
@@ -169,7 +170,7 @@ class Articles(Delivery):
                 (*scope.key(), topic.id),
             ):
                 raise ValueError("已有同题视频。请补充新依据后另立选题")
-            grant = self.grant() if automatic else ""
+            grant = self.grant() if automatic and not topic.feedback_binding else ""
             if request.compose:
                 body = await self.infer(
                     Article,

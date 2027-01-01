@@ -15,7 +15,7 @@ from ...core.models import StrictModel
 from ...core.store import dump
 from ...infra.inference.providers import public_error
 from .closeout_editorial import compose_closeout
-from .closeout_material import closeout_dynamic_sources, public_period_brief
+from .closeout_material import public_period_brief
 
 _CLOCK = r"^(?:[01]\d|2[0-3]):[0-5]\d$"
 _VIDEO_WAITING = ("scheduled", "preparing", "submitted", "publish_uncertain")
@@ -280,7 +280,7 @@ class OperationCloseouts:
             character = await self._verified_character(row)
             brief = await self._brief(row, character)
             self._guard(row)
-            if not closeout_dynamic_sources(brief):
+            if not dynamics._closeout_sources(row, character, brief=brief):
                 self._save(row["id"], dynamic_status="skipped", dynamic_error=None, dynamic_retry_at=0)
                 return
             if row.get("dynamic_id") and row.get("dynamic_retry_at"):

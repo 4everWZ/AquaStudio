@@ -82,12 +82,15 @@ def refresh_reply(browsing, event, timeline=None):
         browsing.store, anchor["resource"], anchor["root_id"], account_id=account, character_id=character,
     )
     replies = [item for item in thread["comments"] if item["parent_comment_id"] == anchor["comment_id"]
-               and item["publication"] in {"confirmed", "same_account", "owner_replied"}]
+               and item["publication"] in {"confirmed", "same_account", "owner_replied"} and not item.get("withdrawn")]
     if replies:
         item = max(replies, key=lambda reply: (reply["created_at"] or 0, int(reply["comment_id"])))
         state = {"confirmed": "confirmed", "same_account": "same_account_replied",
                  "owner_replied": "owner_replied"}[item["publication"]]
         return event | {"reply": {"state": state, "text": item["text"], "href": item["href"]}}
+    if any(item.get("withdrawn") and item["href"] == (event.get("reply") or {}).get("href")
+           for item in thread["comments"]):
+        return event | {"reply": {"state": "withdrawn"}}
     return event
 
 
@@ -131,6 +134,8 @@ def daily_events(browsing, day):
                 matched = next((item for item in timeline["comments"] if item["href"] == source["href"]), None)
                 if matched:
                     source.update(author=matched["author_name"] or source["author"], uid=matched["author_uid"] or source["uid"])
+                    if matched.get("withdrawn"):
+                        source.update(text="原评论已确认撤回，历史记录保留。", href=None)
                 comment_id = (matched or {}).get("comment_id") or comment.get("source_comment_id")
                 if comment_id:
                     anchor = {"resource": context["resource"], "root_id": context["root_id"], "comment_id": comment_id}

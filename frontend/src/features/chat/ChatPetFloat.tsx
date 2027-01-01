@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { apiGet, apiPut, studioPath } from "@/shared/api/client";
 import { useCharacterDisplay } from "@/shared/hooks/useCharacterDisplay";
@@ -54,6 +54,7 @@ export interface ChatPetFloatProps {
   wardrobeMismatch?: boolean;
   wardrobeNotice?: string;
   readFrame?: () => PetFrame;
+  taskActivity?: ReactNode;
 }
 
 export function ChatPetFloat({
@@ -66,6 +67,7 @@ export function ChatPetFloat({
   wardrobeMismatch = false,
   wardrobeNotice,
   readFrame,
+  taskActivity,
 }: ChatPetFloatProps) {
   const display = useCharacterDisplay();
   const reducedMotion = useReducedMotion();
@@ -238,6 +240,7 @@ export function ChatPetFloat({
       <div className={`chat-pet-float ${styles.petFloat}`} hidden={hideFloat}>
         {!(callDialogOpen && petSlotEl) && petButton}
         {!petHidden && localPack?.controls(packageStatus, animated ? wardrobeNotice : undefined)}
+        {!hideFloat && taskActivity}
       </div>
       {callDialogOpen && petSlotEl ? createPortal(petButton, petSlotEl) : null}
       <MemePickerModal

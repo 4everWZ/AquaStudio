@@ -67,7 +67,7 @@ def organized_view(row):
             "revision",
         )
     }
-    if row["status"] == "active":
+    if row["status"] == "active" and not row.get("source_withdrawn"):
         result["channels"] = ["operator", *result["channels"]]
     result["scene"] = row["proof"].get("scene")
     result["can_share"] = bool(row["public_memory"] and row["status"] == "active")

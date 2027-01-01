@@ -156,7 +156,7 @@ export function MemeGallery({ onChange }: { onChange?: () => void }) {
         return next;
       });
       setSelectedInboxIds((prev) => prev.filter((id) => list.some((item) => item.item_id === id &&
-        item.status !== "ignored" && item.status !== "rejected")));
+        item.status !== "ignored" && item.status !== "rejected" && item.status !== "withdrawn")));
     } catch (error) {
       if (!silent) {
         const msg = errorMessage(error);
@@ -268,6 +268,10 @@ export function MemeGallery({ onChange }: { onChange?: () => void }) {
       emotion_progression: "",
       interaction_direction: "",
       relationship_context: "",
+      action_group: "",
+      meme_reference: "",
+      avoid_context: "",
+      standalone_response: "",
       usage_scope: privateTarget ? "interaction_only" as const : uploadUsageScope,
       ...(privateTarget ? { private_target: privateTarget } : {}),
       emotions,
@@ -439,8 +443,8 @@ export function MemeGallery({ onChange }: { onChange?: () => void }) {
     );
   }).sort((a, b) => galleryFilter === "frequent" ? (b.curation?.uses ?? 0) - (a.curation?.uses ?? 0) : 0);
 
-  const inboxPendingItems = inboxItems.filter((item) => item.status !== "ignored" && item.status !== "rejected");
-  const inboxHistoryItems = inboxItems.filter((item) => item.status === "ignored" || item.status === "rejected");
+  const inboxPendingItems = inboxItems.filter((item) => item.status !== "ignored" && item.status !== "rejected" && item.status !== "withdrawn");
+  const inboxHistoryItems = inboxItems.filter((item) => item.status === "ignored" || item.status === "rejected" || item.status === "withdrawn");
   const visibleInboxItems = inboxFilter === "pending" ? inboxPendingItems : inboxHistoryItems;
   const allInboxSelected = inboxPendingItems.length > 0 && selectedInboxIds.length === inboxPendingItems.length;
 
@@ -888,7 +892,7 @@ export function MemeGallery({ onChange }: { onChange?: () => void }) {
             }}>需号主判断 ({inboxPendingItems.length})</button>
             <button type="button" aria-pressed={inboxFilter === "history"} onClick={() => {
               setInboxFilter("history"); setSelectedInboxIds([]);
-            }}>忽略与禁止记录 ({inboxHistoryItems.length})</button>
+            }}>忽略、禁止与撤回记录 ({inboxHistoryItems.length})</button>
           </div>
           <p className="hint" data-inbox-summary="">
             收件箱占用：{formatBytesText(inboxCache?.bytes ?? 0)} /{" "}
@@ -950,7 +954,7 @@ export function MemeGallery({ onChange }: { onChange?: () => void }) {
           {inboxLoading && visibleInboxItems.length === 0 ? (
             <p className="hint">正在读取待审收件箱…</p>
           ) : visibleInboxItems.length === 0 ? (
-            <p className="hint">{inboxFilter === "pending" ? "暂无需要号主判断的素材。" : "没有忽略或禁止记录。"}</p>
+            <p className="hint">{inboxFilter === "pending" ? "暂无需要号主判断的素材。" : "没有忽略、禁止或撤回记录。"}</p>
           ) : (
             <div className={styles.inboxGrid} data-inbox-grid="">
               {visibleInboxItems.map((item) => {

@@ -12,6 +12,7 @@ from ...core.store import dump
 from ...operations.facade import business_timezone, day_window
 from ...persona.memory.activity_gaps import owner_history_preference
 from ...persona.memory.daily import contains_memory_credential
+from .edition_sources import visible_edition
 
 _ID = re.compile(r"(?<![\da-f])[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(?![\da-f])", re.I)
 _BV = re.compile(r"(?<![a-zA-Z0-9])BV[a-zA-Z0-9]{10}(?![a-zA-Z0-9])")
@@ -246,15 +247,13 @@ class TaskHistory:
         if not task or not history_preference(self.runtime)["history_enabled"]:
             return None
         if coordinate:
-            edition = self.store.one(
-                "SELECT * FROM creative_editions WHERE task_id=? AND task_revision=? AND edition=?",
-                (task_id, coordinate["task_revision"], coordinate["edition"]))
+            edition = visible_edition(self.tasks, task_id, coordinate)
             if not edition:
                 return None
         else:
             edition = self.tasks.workspace.latest(task_id)
-        if edition and not self.tasks.edition_recallable(task_id, edition["task_revision"]):
-            return None
+            if edition and not self.tasks.edition_recallable(task_id, edition["task_revision"]):
+                return None
         facts = {k: task[k] for k in ("goal", "status", "revision")}
         if edition:
             facts["delivery"] = {k: edition[k] for k in ("task_revision", "edition", "author", "body")}

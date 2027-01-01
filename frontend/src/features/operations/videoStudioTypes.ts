@@ -1,9 +1,10 @@
+import type {MotionSceneSpec} from "../../../../remotion-studio/src/motionTypes";
 import { apiRequest } from "@/shared/api/client";
 import type { components } from "@/shared/api/schema";
 import type { StatusPillTone } from "@/shared";
 
 type SavedValues<Patch> = { [Field in keyof Patch]-?: NonNullable<Patch[Field]> };
-type PlanValues = SavedValues<components["schemas"]["VideoPlanPatch"]>;
+type PlanValues = SavedValues<components["schemas"]["VersionedPlanPatch"]>;
 
 export type VideoMode = PlanValues["video_mode"];
 export type DurationPreset = PlanValues["duration_preset"];
@@ -47,6 +48,7 @@ export interface VideoUiFocusRegion {
 }
 
 export interface VideoVisualProps {
+  motion?: MotionSceneSpec | null;
   subtitle?: string;
   bullets?: string[];
   code_snippet?: string;
@@ -160,6 +162,7 @@ export interface VideoScriptPlan {
   aspect_ratio?: components["schemas"]["PlanVideoScriptArgs"]["aspect_ratio"];
   include_avatar: boolean;
   bgm_enabled?: boolean;
+  audio_pack_id?: string | null;
   scenes: VideoSceneSpec[];
   sources: VideoSourceRef[];
 }
@@ -247,6 +250,7 @@ export interface VideoManifest {
 export type VideoPlatformState = "submitted" | "unconfirmed" | "check_failed" | "mismatch" | "public_visible";
 
 export interface VideoJobRecord {
+  revision?: string;
   id: string;
   status: string;
   publish_mode: "preview_review" | "auto_publish";
@@ -279,7 +283,9 @@ export interface VideoJobRecord {
       | "contact_sheet"
       | "props"
       | "manifest"
-      | "code",
+      | "code"
+      | "timeline"
+      | "editable",
       string
     >
   >;
@@ -308,6 +314,7 @@ export interface VideoEnvironment {
   biliup?: { ready: boolean; mode?: string; web_credentials?: boolean; cli_installed?: boolean };
   omni_llm?: { ready: boolean };
   omni_tts?: { ready: boolean };
+  audio_packs?: {id:string;name:string}[];
 }
 
 export interface VideoCandidate {

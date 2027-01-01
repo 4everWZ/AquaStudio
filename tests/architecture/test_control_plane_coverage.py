@@ -16,6 +16,7 @@ from tuber_studio.agent.skills import StageOrPublishVideoArgs, VideoProductionPo
 from tuber_studio.agent.skills.remotion_patches import VideoPlanPatch, VideoPolicyPatch
 from tuber_studio.agent.skills.remotion_video import VideoScriptPlan
 from tuber_studio.agent.social.models import SocialAccess, SocialPolicy
+from tuber_studio.agent.social.tea_models import TeaPolicy
 from tuber_studio.agent.voice.policy import PrivateCallPolicy
 from tuber_studio.core.control_plane import ControlDomain
 from tuber_studio.core.live_plugins import GiftCatalogConfig, LivePluginSessionConfig
@@ -77,7 +78,7 @@ def _registered_domain_coverages() -> tuple[DomainCoverageSpec, ...]:
             domain="system",
             provider_factory=SystemControlProvider,
             models=(HeartbeatPolicy, PrivateCallPolicy, VideoProductionPolicy, CachePolicy, ReplayPolicy,
-                    SocialAccess, SocialPolicy, ReasoningPolicy),
+                    SocialAccess, SocialPolicy, TeaPolicy, ReasoningPolicy),
         ),
         DomainCoverageSpec(
             domain="live",
@@ -173,6 +174,7 @@ _PROTECTED_TARGETS = {
         "system.bilibili_login": None,
         "system.owner_binding": None,
         "system.database_cleanup": "HistoryRequest",
+        "system.teahouse.auto_local": "TeaPolicy.auto_local",
         "system.backup_rotation": "BackupRequest",
         "system.memory_master_switch": None,
         "system.history_master_switch": None,
@@ -286,6 +288,9 @@ def test_control_plane_model_field_coverage(coverage: DomainCoverageSpec) -> Non
                     "ReasoningPolicy.chat_effort",
                     "ReasoningPolicy.subagent_effort",
                     "SocialPolicy.preferred_contact_channel",
+                    "TeaPolicy.mode",
+                    "TeaPolicy.interval_minutes",
+                    "TeaPolicy.daily_limit",
                 })
                 expected_scopes = (
                     ["persistent", "session"]

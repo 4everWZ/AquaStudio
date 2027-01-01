@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from ....core.models import content_hash
 from .. import sources as memory_sources
+from .models import MemoryChanged
 from .organizer_bridge import DailyMemoryOrganizerBridge
 from .repository import DailyMemoryRepository
 from .scoring import extract_recall_keywords, is_retrospective_query, score_highlight_match
+from .visibility import row_withdrawn
 
 
 class DailyMemoryService:
@@ -78,8 +81,8 @@ class DailyMemoryService:
     def record_public_incident(self, character_id, character_version, *, incident_key, highlight_date, headline, anecdote, public_sources, tags=None):
         return self._repo.record_public_incident(character_id, character_version, incident_key=incident_key, highlight_date=highlight_date, headline=headline, anecdote=anecdote, public_sources=public_sources, tags=tags)
 
-    def context(self, character, query_text='', *, video_id=None, thread_id=None, comment_id=None):
-        return self._repo.context(character, query_text, video_id=video_id, thread_id=thread_id, comment_id=comment_id)
+    def context(self, character, query_text='', *, video_id=None, thread_id=None, comment_id=None, account_id=None):
+        return self._repo.context(character, query_text, video_id=video_id, thread_id=thread_id, comment_id=comment_id, account_id=account_id)
 
     def public_experience_sources(self, character_id, character_version, *, material_query=None, bound_ids=()):
         return self._repo.public_experience_sources(character_id, character_version, material_query=material_query, bound_ids=bound_ids)
@@ -87,8 +90,8 @@ class DailyMemoryService:
     def business_date(self, now):
         return self._repo.business_date(now)
 
-    def public_incident_sources(self, character_id, character_version, *, material_query=None, bound_ids=()):
-        return self._repo.public_incident_sources(character_id, character_version, material_query=material_query, bound_ids=bound_ids)
+    def public_incident_sources(self, character_id, character_version, *, material_query=None, bound_ids=(), account_id=None):
+        return self._repo.public_incident_sources(character_id, character_version, material_query=material_query, bound_ids=bound_ids, account_id=account_id)
 
     def record_highlight(self, character_id: str, character_version: int, highlight_date: str, category: str, headline: str, quote: str, anecdote: str, *, source_ref: str='', source_user: str='', tags: list[str] | None=None, status: str='active', source_evidence: dict | None=None, operator_confirmed: bool=False) -> int:
         return self._repo.record_highlight(character_id, character_version, highlight_date, category, headline, quote, anecdote, source_ref=source_ref, source_user=source_user, tags=tags, status=status, source_evidence=source_evidence, operator_confirmed=operator_confirmed)
@@ -102,11 +105,49 @@ class DailyMemoryService:
     def current_downtime(self, character_id, character_version):
         return self._repo.current_downtime(character_id, character_version)
 
-    def get_active_anecdotes(self, character_id: str, character_version: int, *, query_text: str='', days: int=3, limit: int=2, max_tokens: int=160, include_incidents: bool=True) -> list[dict[str, Any]]:
-        return self._repo.get_active_anecdotes(character_id, character_version, query_text=query_text, days=days, limit=limit, max_tokens=max_tokens, include_incidents=include_incidents)
+    def get_active_anecdotes(self, character_id: str, character_version: int, *, query_text: str='', days: int=3, limit: int=2, max_tokens: int=160, include_incidents: bool=True, account_id: str | None=None) -> list[dict[str, Any]]:
+        return self._repo.get_active_anecdotes(character_id, character_version, query_text=query_text, days=days, limit=limit, max_tokens=max_tokens, include_incidents=include_incidents, account_id=account_id)
 
-    def recall_historical_highlight(self, character_id: str, character_version: int, query_text: str, *, exclude_ids: set[int] | None=None, max_chars: int=70, min_score: int=3) -> dict[str, Any] | None:
-        return self._repo.recall_historical_highlight(character_id, character_version, query_text, exclude_ids=exclude_ids, max_chars=max_chars, min_score=min_score)
+    def recall_historical_highlight(self, character_id: str, character_version: int, query_text: str, *, exclude_ids: set[int] | None=None, max_chars: int=70, min_score: int=3, account_id: str | None=None) -> dict[str, Any] | None:
+        return self._repo.recall_historical_highlight(character_id, character_version, query_text, exclude_ids=exclude_ids, max_chars=max_chars, min_score=min_score, account_id=account_id)
+
+    @staticmethod
+    def current_highlight_references(items):
+        """Bind the original projection, not just its mutable daily row."""
+        if isinstance(items, dict):
+            items = [items]
+        result = []
+        for item in items or []:
+            identity = str(item.get("id") or "")
+            if identity.startswith(("incident:", "experience:")):
+                result.append({"id": identity, "projection": content_hash(item)})
+            elif identity.isdecimal():
+                result.append({"id": "highlight:" + identity})
+        return result
+
+    def validate_current_highlights(self, scope, refs):
+        if not refs:
+            return
+        account, character, version = scope
+        incident_ids = [ref["id"] for ref in refs if ref["id"].startswith("incident:")]
+        experience_ids = [ref["id"] for ref in refs if ref["id"].startswith("experience:")]
+        current = {}
+        if incident_ids:
+            current.update({item["id"]: content_hash(item) for item in self.public_incident_sources(
+                character, version, bound_ids=incident_ids, account_id=account)})
+        if experience_ids:
+            current.update({item["id"]: content_hash(item) for item in self.public_experience_sources(
+                character, version, bound_ids=experience_ids)})
+        for ref in refs:
+            if ref["id"].startswith("highlight:"):
+                row = self.store.one("SELECT * FROM daily_highlights WHERE id=? AND character_id=? AND character_version=?",
+                                     (ref["id"][10:], character, version))
+                source_account = (self._repo._source_evidence(row) or {}).get("operation_account_id") if row else None
+                if (not row or (source_account and str(source_account) != str(account))
+                        or row_withdrawn(self.store, account, row)):
+                    raise MemoryChanged("生成使用的公开经历来源已撤回，请重试")
+            elif current.get(ref["id"]) != ref.get("projection"):
+                raise MemoryChanged("生成使用的公开经历来源已变更，请重试")
 
     def list_highlights(self, character_id: str, character_version: int, *, date_str: str | None=None, status: str | None=None, limit: int=50, account_id: str | None=None) -> list[dict[str, Any]]:
         return self._repo.list_highlights(character_id, character_version, date_str=date_str, status=status, limit=limit, account_id=account_id)
@@ -143,6 +184,9 @@ class DailyMemoryService:
 
     def _save_organized(self, scope, source, decision, existing):
         return self._bridge._save_organized(scope, source, decision, existing)
+
+    def historical_owner_statements(self, scope, query, *, source_id=None):
+        return self._bridge.historical_owner_statements(scope, query, source_id=source_id)
 
     def lookup_source(self, scope, channel, source_key):
         return self._bridge.lookup_source(scope, channel, source_key)

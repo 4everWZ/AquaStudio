@@ -7,11 +7,16 @@ import { useAppSession } from "@/shared/hooks/useAppSession";
 import type { ParsedRoute } from "@/shell/navigation";
 import { InteractionHistory } from "./InteractionHistory";
 import { SocialAccountSettings } from "./SocialAccountSettings";
+import { TeaRoom } from "./TeaRoom";
 import { EMPTY_EDIT, SocialConversationInspector, SocialThreadPanel, type SocialEdit } from "./SocialThreadPanel";
 import { accountLabel, accessFor, scopeLabel, type SocialMutation, type SocialOverview, type SocialThread, type TimelineQuery } from "./socialModel";
 import styles from "./SocialPage.module.css";
 
 export function SocialPage({ route }: { route: ParsedRoute }) {
+  return route.routeKind === "teahouse" ? <TeaRoom /> : <SocialConversations route={route} />;
+}
+
+function SocialConversations({ route }: { route: ParsedRoute }) {
   const { status } = useAppSession();
   const history = route.routeKind === "history";
   const settings = route.routeKind === "accounts";
@@ -184,6 +189,7 @@ export function SocialPage({ route }: { route: ParsedRoute }) {
         </div>
         <nav aria-label="社交会话工作区" className={styles.tabs}>
           <a href="#social" aria-current={!settings && !history ? "page" : undefined}>消息</a>
+          <a href="#social/teahouse">工坊茶水间</a>
           <a href="#social/history" aria-current={history ? "page" : undefined}>互动判断</a>
           <a href="#social/accounts" aria-current={settings ? "page" : undefined}>连接与权限</a>
           <button type="button" className="win-btn" disabled={loading || busy} onClick={() => void refresh()}>刷新</button>

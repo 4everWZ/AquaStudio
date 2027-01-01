@@ -126,3 +126,28 @@ def test_history_without_payload_respects_receipt_then_legacy_selection_while_ne
     assert service._post(confirmed)["outgoing_links"] == [SECOND]
     assert service._post(legacy)["outgoing_links"] == [FIRST, SECOND]
     assert service._post(draft)["outgoing_links"] == [FIRST]
+
+
+def test_closeout_projects_bound_event_links_without_mutating_snapshot():
+    row = {
+        "sources": [{"id": "closeout", "closeout_id": 1,
+                     "events": [{"id": "first", "source_url": FIRST}, {"id": "other", "source_url": OTHER}],
+                     "references": [{"id": "first", "source_url": FIRST}, {"id": "other", "source_url": OTHER}]}],
+        "presentation": {"link_source_ids": ["closeout"], "points": [{"text": "选中的原楼", "source_ids": ["first"]}]},
+    }
+    assert Dynamics._comment_links(row) == [FIRST]
+    assert source_links(row["sources"][0]) == [FIRST, OTHER]
+
+
+def test_card_sources_preserve_all_explicit_refs_beyond_two_default_links():
+    from tuber_studio.operations.channels.dynamics.materials import public_card_sources
+
+    sources = [{"id": str(i), "source_url": url} for i, url in enumerate((FIRST, SECOND, OTHER, "https://example.org/topic"))]
+    points = [{"text": f"观点{i}", "source_ids": [str(i)]} for i in range(4)]
+    # Native submission can expose 3 concrete refs while the fourth is background.
+    presentation = {"points": points, "link_source_ids": ["0", "2"], "card_source_ids": ["0", "1", "2"]}
+    assert [x["id"] for x in public_card_sources(sources, presentation)] == ["0", "1", "2"]
+    # Historical saved links retain both floors on the same video, without unrelated context.
+    assert [x["id"] for x in public_card_sources(sources, {"points": points, "link_source_ids": ["0", "2"]})] == ["0", "1", "2"]
+    assert public_card_sources(sources, presentation | {"card_source_ids": []}) == []
+    assert public_card_sources(sources, presentation | {"card_source_ids": None}) == sources

@@ -12,7 +12,7 @@ from tuber_studio.core.config import RETIRED_SECTIONS, Settings
 
 def test_workstation_edge_renders_https_only_with_original_request_origin_and_scoped_socket_routes():
     config = render_config("/studio-test", "http://omni-gateway:8000/", "18443")
-    assert "listen 8443 ssl;" in config and config.count("listen ") == 1
+    assert "listen 8443 ssl http2;" in config and config.count("listen ") == 1
     assert "include /etc/nginx/mime.types;" in config
     assert "location ~ ^/studio-test(?:/|$)" in config
     assert 'set $gateway "http://omni-gateway:8000";' in config

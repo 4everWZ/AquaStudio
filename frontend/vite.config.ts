@@ -36,12 +36,14 @@ export default defineConfig(({ command }) => ({
   base: command === "build" ? "static/" : "/",
   plugins: [react(), ...(command === "build" ? [flattenEntriesAndRelativeStaticBase()] : [])],
   resolve: {
+    dedupe: ["react", "react-dom", "remotion"],
     alias: {
       "@": path.resolve(frontendDir, "src"),
     },
   },
   server: {
     host: "127.0.0.1",
+    fs: { allow: [path.resolve(frontendDir, "..")] },
     port: 5173,
     proxy: {
       "/api": {

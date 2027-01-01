@@ -6,6 +6,7 @@ import { OriginalScene } from "./components/OriginalScene";
 import { SceneCanvas } from "./components/SceneCanvas";
 import { SubtitleBar } from "./components/SubtitleBar";
 import { TransitionLayer } from "./components/TransitionLayer";
+import { MotionShot } from "./templates/MotionScene";
 import { getTemplateComponent } from "./templates/registry";
 import { getThemePalette, resolveAvatarLayout } from "./theme";
 import {
@@ -53,6 +54,7 @@ const SceneRenderer: React.FC<{
     includeAvatar,
   };
 
+  if (scene.visual_props.motion) return <MotionShot {...templateProps} />;
   const TemplateComponent = getTemplateComponent(scene.template);
   const body = <TemplateComponent {...templateProps} />;
 
@@ -67,7 +69,7 @@ const SceneRenderer: React.FC<{
       <CameraRig
         motion={scene.camera_motion}
         durationFrames={scene.duration_frames}
-        activeCue={activeCue}
+        activeCue={scene.visual_props.motion ? undefined : activeCue}
         globalFrame={globalFrame}
       >
         <div
@@ -117,6 +119,7 @@ function resolveTransitionSfx(
 
 export const AquaVideo: React.FC<AquaVideoProps> = ({
   audioFile,
+  plate = false,
   includeAvatar = true,
   bgmEnabled = true,
   bgmFile,
@@ -128,6 +131,7 @@ export const AquaVideo: React.FC<AquaVideoProps> = ({
   totalFrames = 300,
   audioEnvelope,
   sfxFiles,
+  motionSfx = [],
 }) => {
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
@@ -148,7 +152,7 @@ export const AquaVideo: React.FC<AquaVideoProps> = ({
   const overallProgress = Math.min(1, frame / Math.max(1, totalFrames));
 
   const showChapterTag =
-    Boolean(activeScene?.chapter_title) &&
+    !activeScene?.visual_props.motion && Boolean(activeScene?.chapter_title) &&
     activeScene?.template !== "ChapterBumper" &&
     activeScene?.template !== "TitleCard" &&
     activeScene?.template !== "KineticStatement";
@@ -176,15 +180,17 @@ export const AquaVideo: React.FC<AquaVideoProps> = ({
   return (
     <SceneCanvas theme={activeTheme}>
       {/* Main narration audio */}
-      {audioFile ? <Audio src={staticFile(audioFile)} volume={1.0} /> : null}
+      {!plate && audioFile ? <Audio src={staticFile(audioFile)} volume={1.0} /> : null}
 
       {/* Envelope-ducked BGM */}
-      {bgmEnabled && bgmFile ? (
+      {!plate && bgmEnabled && bgmFile ? (
         <Audio src={staticFile(bgmFile)} volume={computeBgmVolume} loop />
       ) : null}
 
+      {!plate && motionSfx.map(cue => <Sequence key={cue.id} from={cue.from} durationInFrames={cue.duration}><Audio src={staticFile(cue.src)} volume={cue.volume}/></Sequence>)}
+
       {/* Per-line SFX cues */}
-      {cues.map((cue) => {
+      {!plate && cues.map((cue) => {
         const sfxName = cue.sfx && cue.sfx !== "none" ? cue.sfx : null;
         const sfxPath = sfxName ? sfxFiles?.[sfxName] : undefined;
         if (!sfxPath) return null;
@@ -252,7 +258,7 @@ export const AquaVideo: React.FC<AquaVideoProps> = ({
               durationInFrames={Math.max(1, scene.duration_frames)}
               style={{ display: "flex", width: "100%", height: "100%" }}
             >
-              {transSfx ? <Audio src={staticFile(transSfx)} volume={0.26} /> : null}
+              {!plate && transSfx ? <Audio src={staticFile(transSfx)} volume={0.26} /> : null}
               <SceneRenderer
                 scene={scene}
                 activeCue={activeCue}
@@ -269,7 +275,7 @@ export const AquaVideo: React.FC<AquaVideoProps> = ({
       </div>
 
       {/* Floating cinema captions */}
-      {activeCue ? (
+      {!plate && activeCue ? (
         <SubtitleBar
           cue={activeCue}
           includeAvatar={includeAvatar}
@@ -289,8 +295,8 @@ export const AquaVideo: React.FC<AquaVideoProps> = ({
         theme={activeTheme}
       />
 
-      {/* Ultra-thin top progress hairline */}
-      <div
+      {/* Ultra-thin top progress hairline for legacy commentary templates only */}
+      {!activeScene?.visual_props.motion && <div
         style={{
           position: "absolute",
           top: 0,
@@ -310,7 +316,7 @@ export const AquaVideo: React.FC<AquaVideoProps> = ({
             background: `linear-gradient(90deg, ${palette.accent}, ${palette.secondary}, ${palette.highlight})`,
           }}
         />
-      </div>
+      </div>}
     </SceneCanvas>
   );
 };

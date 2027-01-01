@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useUnsavedGuard } from "@/shared";
-import { apiPut } from "@/shared/api/client";
+import { ApiError, apiPut } from "@/shared/api/client";
 import { emitNotice, errorMessage, webCharacterName, type CharacterLike } from "@/shared/lib/errors";
 import styles from "./operations.module.css";
 import type { DynamicPolicy, MessagePolicyState } from "./types";
@@ -44,10 +44,25 @@ export function DynamicPolicyForm({
   const [minPostInterval, setMinPostInterval] = useState("21600");
   const [maxPosts, setMaxPosts] = useState("2");
   const [quiet, setQuiet] = useState(false);
+  const [shareLateChat, setShareLateChat] = useState(false);
+  const [shareWorkbenchLateChat, setShareWorkbenchLateChat] = useState(false);
+  const [consentBaseline, setConsentBaseline] = useState<{
+    scope?: string;
+    social: boolean;
+    workbench: boolean;
+  } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [stateText, setStateText] = useState("");
   const [stateError, setStateError] = useState(false);
+
+  const active = useRef(true);
+  const latestScope = useRef(policy?.consent_scope_token);
+  latestScope.current = policy?.consent_scope_token;
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
 
   useUnsavedGuard("dynamic-policy-form", dirty);
 
@@ -56,15 +71,25 @@ export function DynamicPolicyForm({
   }, [dirty, onDirtyChange]);
 
   useEffect(() => {
-    if (dirty || !policy) return;
+    if (!policy) return;
+    const scope = policy.consent_scope_token;
+    if (dirty && consentBaseline?.scope === scope) return;
+    if (dirty) setDirty(false);
     const saved = policy.base || policy;
+    setConsentBaseline({
+      scope,
+      social: Boolean(saved.share_late_chat_fact),
+      workbench: Boolean(saved.share_workbench_late_chat_fact),
+    });
     setEnabled(Boolean(saved.enabled));
     setQuiet(Boolean(saved.quiet_window_enabled));
+    setShareLateChat(Boolean(saved.share_late_chat_fact));
+    setShareWorkbenchLateChat(Boolean(saved.share_workbench_late_chat_fact));
     setAutoPublish(saved.auto_publish !== false);
     setEvaluateInterval(String(saved.evaluate_interval_seconds ?? 1800));
     setMinPostInterval(String(saved.min_post_interval_seconds ?? 21600));
     setMaxPosts(String(saved.max_posts_per_day ?? 2));
-  }, [policy, dirty]);
+  }, [policy, dirty, consentBaseline?.scope]);
 
   const saved = policy?.base || policy;
   const modeLabel = !policy
@@ -79,7 +104,7 @@ export function DynamicPolicyForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !policy) return;
+    if (saving || !policy || !consentBaseline) return;
     setSaving(true);
     setStateError(false);
     try {
@@ -89,6 +114,10 @@ export function DynamicPolicyForm({
         evaluate_interval_seconds: parseStrictInt(evaluateInterval, "动态评估间隔", 1),
         min_post_interval_seconds: parseStrictInt(minPostInterval, "最短发布间隔", 0),
         quiet_window_enabled: quiet,
+        consent_scope_token: consentBaseline.scope,
+        ...(shareLateChat !== consentBaseline.social ? { share_late_chat_fact: shareLateChat } : {}),
+        ...(shareWorkbenchLateChat !== consentBaseline.workbench
+          ? { share_workbench_late_chat_fact: shareWorkbenchLateChat } : {}),
         max_posts_per_day: parseStrictInt(maxPosts, "每日动态数", 0),
       };
       const updated = await apiPut<
@@ -96,6 +125,8 @@ export function DynamicPolicyForm({
         DynamicPolicy,
         typeof payload
       >("/api/v1/operations/dynamics/policy", { body: payload });
+      if (!active.current || (latestScope.current !== consentBaseline.scope
+          && latestScope.current !== updated.consent_scope_token)) return;
       setDirty(false);
       onSaved(updated);
       const updatedBase = updated.base || updated;
@@ -108,7 +139,13 @@ export function DynamicPolicyForm({
       emitNotice(msg);
     } catch (err) {
       setStateError(true);
-      setStateText(`策略保存失败：${errorMessage(err)}。输入已保留。`);
+      if (err instanceof ApiError && err.status === 409) {
+        setStateText(`策略保存失败：${errorMessage(err)}。请在当前身份重新确认晚聊许可。`);
+        setDirty(false);
+        onRetry?.();
+      } else {
+        setStateText(`策略保存失败：${errorMessage(err)}。输入已保留。`);
+      }
     } finally {
       setSaving(false);
     }
@@ -179,6 +216,19 @@ export function DynamicPolicyForm({
               setDirty(true);
             }} /> 夜间静默（业务时区 23:30–09:00，含收尾）
           </label>
+          <label>
+            <input type="checkbox" checked={shareLateChat} onChange={event => {
+              setShareLateChat(event.target.checked);
+              setDirty(true);
+            }} /> 允许动态感想使用已核验社交渠道的本人晚聊匿名事实
+          </label>
+          <label>
+            <input type="checkbox" checked={shareWorkbenchLateChat} onChange={event => {
+              setShareWorkbenchLateChat(event.target.checked);
+              setDirty(true);
+            }} /> 允许动态感想使用工作台私聊的本人晚聊匿名事实
+          </label>
+          <p className="hint">两项独立；仅当前号主、角色和账号，不包含内容、人物、渠道或准确时间。</p>
           {policy?.rhythm && (
             <div data-dynamic-rhythm="">
               <p>角色近 24 小时 · 送达 {policy.rhythm.delivered_24h} 条 · 尝试 {policy.rhythm.attempts_24h} 次

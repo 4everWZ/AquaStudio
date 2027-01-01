@@ -2,6 +2,7 @@
 
 from ....core.channel_plugins import BUILTIN_VISUAL_CHANNEL_PROFILES
 from ....core.text import validate_operation_text
+from ....persona.assets.meme_attribution import delivery_credit
 
 
 def draft_body(text, *, image_only):
@@ -32,5 +33,6 @@ def check_direct_image(service, row, image, *, with_text):
         mime, with_text=with_text, size=len(image["content"]),
     ):
         raise ValueError("请核对当前私信账号、图片格式和图片发送权限")
+    delivery_credit(None, image["asset"])  # Bilibili DM credit is not yet verified at the recipient.
     if image["asset"].get("usage_scope", "all_channels") not in profile.allowed_meme_scopes:
         raise ValueError("该图片不适用于私信")

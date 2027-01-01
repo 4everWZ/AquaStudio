@@ -29,18 +29,29 @@ def inbound_reason(t, a, event):
     if event.voice:
         return "" if "receive_voice_" + event.scope in allowed else "未授权接收该会话的语音"
     if not event.text.strip():
-        return "暂不支持该消息内容"
+        if event.visuals and visual_received(a, event.scope):
+            return ""
+        return "未授权接收该会话的图片" if event.visuals else "暂不支持该消息内容"
     return ""
 
 
+def visual_received(a, scope):
+    flag = "receive_visual_" + scope
+    return flag in caps(a).capabilities and flag in json.loads(a["caps"])
+
+
 def public_message(m, sharing, previews):
-    image = json.loads(m["audit"] or "{}").get("meme_id", "")
+    audit = json.loads(m["audit"] or "{}")
+    image = audit.get("meme_id", "")
     return SocialMessage.model_validate(
         {
             **{field: m[field] for field in SocialMessage.model_fields if field in m},
             **sharing,
             "meme_id": image,
             "meme_url": previews.get(image, ""),
+            "artifact_id": audit.get("artifact_id", ""),
+            "artifact_url": previews.get(audit.get("artifact_id"), ""),
+            "visuals": audit.get("visuals", []) if m["direction"] == "in" else [],
         }
     )
 
@@ -87,8 +98,8 @@ class Threads:
     def conversations(self, scope, thread=""):
         rows = self.store.all(
             """SELECT t.*,a.owner AS verified_owner,a.epoch,
-            CASE WHEN m.voice THEN '［语音］' || m.text WHEN m.text='' AND json_extract(NULLIF(m.audit,''),'$.meme_id')<>''
-                THEN '［表情］' ELSE m.text END AS last_text,m.at,m.state,m.source_kind
+            CASE WHEN m.voice THEN '［语音］' || m.text WHEN m.text='' AND (json_extract(NULLIF(m.audit,''),'$.meme_id')<>'' OR json_extract(NULLIF(m.audit,''),'$.artifact_id')<>'')
+                THEN '［表情］' WHEN m.text='' AND json_array_length(json_extract(NULLIF(m.audit,''),'$.visuals'))>0 THEN '［图片／表情］' ELSE m.text END AS last_text,m.at,m.state,m.source_kind
             FROM social_threads t JOIN social_accounts a USING(channel,account_id,scope_key)
             LEFT JOIN social_messages m ON m.rowid=(SELECT max(s.rowid) FROM social_messages s WHERE s.thread=t.id)
             WHERE t.scope_key=? AND a.state='connected' AND (?='' OR t.id=?) ORDER BY m.rowid DESC""",

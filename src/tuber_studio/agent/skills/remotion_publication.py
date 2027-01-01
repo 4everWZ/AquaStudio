@@ -24,6 +24,7 @@ from ...infra.platforms.bilibili.video_upload import (
 )
 from ...operations import facade as operations
 from .remotion_assets import _parse_biliup_receipt, _scrub_secrets
+from .remotion_packaging import SUMMARY_LIMIT
 from .remotion_review import REVIEWABLE_STATUSES, VideoReviewMixin, cut_version
 
 
@@ -123,6 +124,8 @@ class VideoPublicationMixin(VideoReviewMixin):
             reason = "该视频任务正在渲染或投稿"
         elif not qc.get("passed") or job["status"] not in REVIEWABLE_STATUSES:
             reason = "成片尚未通过 FFmpeg/FFprobe 质检，不能投稿"
+        elif len(str((job.get("plan") or {}).get("summary") or "").strip()) > SUMMARY_LIMIT:
+            reason = f"简介超过工坊投稿适配器的 {SUMMARY_LIMIT} 字，请先精简并复核，避免来源或署名被截断"
         elif qc.get("dry_run"):
             reason = "干跑只预检工程，真实渲染后才能投稿"
         elif review["status"] in {"returned", "stale"}:

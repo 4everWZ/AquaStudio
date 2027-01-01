@@ -37,6 +37,10 @@ def _format_health_reply(health: Any) -> str:
     vis = ops.get("visibility_risk") if isinstance(ops.get("visibility_risk"), dict) else {}
     if vis.get("active"):
         parts.append("可见性风险保护中")
+    if ops.get("platform_comment_restricted"):
+        parts.append("平台明确限制该账号评论，待确认解除")
+    elif (ops.get("cooldowns") or {}).get("platform_comment_cooldown_until"):
+        parts.append("平台限流期间，程序化评论发送暂停")
     sched_n = schedules.get("total_active_count", 0)
     if sched_n:
         parts.append(f"活跃/待执行排班 {sched_n} 项")

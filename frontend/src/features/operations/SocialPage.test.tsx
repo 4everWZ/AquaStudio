@@ -52,7 +52,7 @@ function fixture(): { overview: SocialOverview; threads: Record<string, SocialTh
     overrides: [],
   };
   const threads = Object.fromEntries(conversations.map((conversation) => [conversation.id, { conversation, relationship: "初识", before: "", after: "", topic: "", messages: [
-    { id: "in-" + conversation.id, sender: "11", source_kind: "user" as const, direction: "in" as const, name: conversation.name, text: "来信", voice: false, duration_ms: 0, meme_id: "", meme_url: "", at: 100, mentioned: false, forwarded: false, quote: "", state: "received", reason: "", receipt: "", reply_to: "", shareable: false, shared: false, share_targets: [], sharing_revision: "", has_submission: false, has_draft: false, topic_source: "" },
+    { id: "in-" + conversation.id, sender: "11", source_kind: "user" as const, direction: "in" as const, name: conversation.name, text: "来信", voice: false, duration_ms: 0, meme_id: "", meme_url: "", artifact_id: "", artifact_url: "", visuals: [], at: 100, mentioned: false, forwarded: false, quote: "", state: "received", reason: "", receipt: "", reply_to: "", shareable: false, shared: false, share_targets: [], sharing_revision: "", has_submission: false, has_draft: false, topic_source: "" },
   ] }]));
   return { overview, threads };
 }

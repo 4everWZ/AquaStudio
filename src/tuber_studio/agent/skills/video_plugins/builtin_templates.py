@@ -162,6 +162,14 @@ _BUILTIN_SPECS: tuple[_BuiltinTemplateSpec, ...] = (
         required_visual_fields=(),
         rotation_pool=True,
     ),
+    _BuiltinTemplateSpec(
+        plugin_id="motion_scene", composition_id="MotionScene", name="自由多层动效",
+        description="可编辑场景图、分组、关键帧、2.5D 运镜、媒体遮罩、数据与音效轨。",
+        default_theme="cinema", default_camera="static", default_avatar_layout="hidden",
+        suitable_modes=("project_showcase", "explainer", "daily_vlog", "self_intro", "commentary", "watched_roundup"),
+        supports_media_slot=False, required_visual_fields=("motion",), rotation_pool=False,
+        automatic_assets=("composable_motion",),
+    ),
 )
 
 

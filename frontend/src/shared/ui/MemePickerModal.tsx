@@ -77,6 +77,10 @@ export interface MemeAsset {
   emotion_progression?: string;
   interaction_direction?: string;
   relationship_context?: string;
+  action_group?: string;
+  meme_reference?: string;
+  avoid_context?: string;
+  standalone_response?: string;
   manual_fields?: string[];
   retagged_at?: number | null;
   emotions?: string[];

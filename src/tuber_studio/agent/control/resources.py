@@ -83,6 +83,16 @@ class ResourceService:
                 capabilities.append(self._capability(meta.id))
         return capabilities
 
+    def chat_catalog(self):
+        commands = self.runtime.plugins.get_registry("skill")
+        return self.catalog() if commands.is_enabled(self.command_id) else []
+
+    def chat_availability(self):
+        available = self.chat_catalog()
+        ids = {item.id for item in available}
+        unavailable = [meta.name for meta in self.registry.list_meta() if meta.id not in ids]
+        return available, unavailable
+
     def _read(self, plugin_id, resource_id):
         capability = self._capability(plugin_id)
         if resource_id != capability.resource_id:

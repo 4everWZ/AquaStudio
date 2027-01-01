@@ -88,8 +88,12 @@ def _load_milestones(path: Path) -> dict[str, dict[str, Any]]:
             assert_safe_observation_text(plain_fact, field_name="milestone.plain_fact")
         except ValueError:
             continue
+        requirements = entry.get("requires", [])
+        if not isinstance(requirements, list) or any(not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_:.-]{1,120}", key) for key in requirements):
+            continue
         by_id[mid] = {
             "id": mid,
+            "requires": sorted(set(requirements)),
             "date": str(entry.get("date") or "").strip(),
             "scope": "owner" if entry.get("scope") == "owner" else "public",
             "title": title[:120],
@@ -251,6 +255,7 @@ def translate_capability_diff(
                 "novelty": 0.9,
                 "surface_policy": "proactive_eligible",
                 "tags": list(milestone.get("tags") or ["milestone"]),
+                **({"evidence": {"capability": True, "qualified_milestone": mid}} if milestone.get("requires") else {}),
             }
         )
 
@@ -403,6 +408,8 @@ class SystemEvolutionPlugin:
             if snapshot_milestones is not None
             else sorted(milestones.keys())
         )
+        qualified = set(raw.get("capability_keys") or ())
+        milestone_ids = [mid for mid in milestone_ids if set(milestones.get(mid, {}).get("requires", ())) <= qualified]
         return {
             "models": models,
             "enabled_plugins": sorted(
@@ -415,6 +422,13 @@ class SystemEvolutionPlugin:
             ),
             "milestones": sorted(set(milestone_ids)),
         }
+
+    def milestone_available(self, milestone_id: str) -> bool:
+        """Current runtime qualification for a public capability observation, without a tool call."""
+        item = _load_milestones(self._milestones_path).get(milestone_id)
+        raw = self._snapshot_provider() if callable(self._snapshot_provider) else {}
+        return bool(item and item["scope"] == "public" and item.get("requires")
+                    and isinstance(raw, dict) and set(item["requires"]) <= set(raw.get("capability_keys") or ()))
 
     def owner_experiences(self, ctx: ObservationContext) -> list[OwnerExperience]:
         """Read only current, unarchived evidence for this exact persona and account."""
@@ -459,6 +473,8 @@ class SystemEvolutionPlugin:
                     ])
                 seen.add((lane, kind))
             elif evidence.get("capability"):
+                if (milestone := evidence.get("qualified_milestone")) and not self.milestone_available(milestone):
+                    continue
                 kind = "capability"
             else:
                 # Legacy records can contain conclusions inferred from a version alone.

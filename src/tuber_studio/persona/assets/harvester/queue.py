@@ -11,6 +11,7 @@ from uuid import uuid4
 from ....core.validation import linked
 from ..memes import MAX_BYTES
 from .dispatch import SourceEvidence, candidate_data, push_candidates, read_image, source_plugin
+from .revisions import bind_result
 from .vlm_screener import _clean_title, _filename_title, retag_existing_gallery
 
 MAX_QUEUE_ROWS = 128
@@ -211,6 +212,8 @@ class HarvestQueue:
             subscription_id=row["subscription_id"], auto_approve=authorized,
             context_hint=row["context_hint"], queue_id=qid, image_url=row["image_url"], **options,
         )
+        if result["outcome"] not in {"registered","inbox","pending_vision"}:
+            bind_result(self,row["subscription_id"],evidence,result["outcome"])
         return result["outcome"]
 
     async def drain_queue(self, *, limit: int = 20) -> dict:

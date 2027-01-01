@@ -191,3 +191,62 @@ async def test_slow_recall_continues_with_parallel_reads_and_delivers_once(studi
     delivered = next(turn for turn in transcript["turns"] if turn.get("task_delivery", {}).get("task_id") == identity)
     assert "鲸鱼记录" in delivered["reply_text"]
     assert any(entry["href"].endswith("?p=2&t=19") for source in delivered["sources"] for entry in source["entries"])
+
+
+async def test_historical_owner_source_chat_is_exact_readback_not_a_fresh_preference(studio, monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from tuber_studio.agent.memory_organizer import MemorySuggestion
+    from tuber_studio.agent.tasks.history import history_preference
+
+    runtime, client = studio
+    runtime.browsing.discovery.remember_account(ACCOUNT)
+    scope = runtime.memory_organizer.scope()
+    memory = runtime.daily_memory
+    old = "以后项目汇报先讲结论。"
+    latest = "以后项目汇报先讲风险。"
+    current = None
+    for request_id, quote, day in (("history-first", old, "2026-12-24"), ("history-next", latest, "2026-12-26")):
+        stamp = datetime.fromisoformat(day + "T12:00:00").replace(tzinfo=ZoneInfo("Asia/Taipei")).timestamp()
+        with monkeypatch.context() as m:
+            m.setattr(time, "time", lambda: stamp)
+            runtime.store.execute("INSERT INTO operator_chat_turns VALUES(?,?,?,?,?,?)",
+                                  (request_id, scope[1], scope[2], quote,
+                                   dump({"account_id": scope[0], "owner_source": memory.private_owner,
+                                         "private": True, "private_owner": memory.private_owner,
+                                         "memory_intent": "chat"}), stamp))
+            plan = MemorySuggestion(action="add", existing_id=None, headline="项目汇报", note=quote, tags=["汇报"])
+            assert memory.save_organized(scope, {"kind": "private", "text": quote, "key": "turn:" + request_id,
+                                                  "at": stamp, "private_owner": memory.private_owner,
+                                                  "owner_confirmed": True}, plan, current)
+            current, = memory.organized(scope)
+
+    async def route(messages, schema, **kwargs):
+        assert schema.get("title") == "TurnRoute"
+        return {"route": "instant_read", "action": NAME, "recall": {
+            "topic": "汇报", "start_day": "2026-12-24", "end_day": "2026-12-24",
+            "historical_owner_statements": True,
+        }}
+
+    monkeypatch.setattr(runtime.llm, "generate_assistant_json", route, raising=False)
+    monkeypatch.setattr(runtime.tasks, "responses_client", lambda: None)
+    result = await turn(client, "12月24日我当时对项目汇报怎么说的？", stream=True)
+    assert "2026-12-24" in result["reply_text"] and old in result["reply_text"]
+    assert "已被后来约定更正" in result["reply_text"] and latest not in result["reply_text"]
+    assert result["tool_receipt"]["values"]["source_ids"] == [f"private-history:{current['id']}:history-first"]
+    assert memory.recall_organized(scope, "operator", "项目汇报")[0]["quote"] == latest
+    assert old not in dump(runtime.browsing.dynamics._sources())
+    saved = (await client.get(CHAT)).raise_for_status().json()
+    answer = next(t for t in saved["turns"] if t["message"] == "12月24日我当时对项目汇报怎么说的？")
+    assert old in answer["reply_text"]
+    from tuber_studio.agent.chat.context import ChatContext
+    ctx = ChatContext(runtime, runtime.store, runtime.browsing, runtime.browsing.dynamics)
+    history = ctx.assistant_history(runtime.character, scope[0], full_turns=True)
+    assert old not in dump(history)
+    history_preference(runtime, False)
+    saved = (await client.get(CHAT)).raise_for_status().json()
+    answer = next(t for t in saved["turns"] if t["message"] == "12月24日我当时对项目汇报怎么说的？")
+    assert old not in dump(answer)
+    # The visible original conversation is not deleted by disabling cross-conversation reads.
+    assert any(t["message"] == old for t in saved["turns"])

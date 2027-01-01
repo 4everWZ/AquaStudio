@@ -267,10 +267,11 @@ def checked_image(catalog, ref, character, *, runtime=None, scope=None):
             raise ValueError("创作工件不属于当前草稿的来源与身份") from None
         if asset["sha256"] != ref["sha256"] or hashlib.sha256(asset["content"]).hexdigest() != ref["sha256"]:
             raise ValueError("创作工件内容已变化")
+        original = asset.get("artifact_endpoint") == "owner_upload"
         return {
-            "content": asset["content"],
-            "mime_type": asset["mime_type"],
-            "asset": ref | {"title": "创作配图"},
+            "content": asset["content"], "mime_type": asset["mime_type"],
+            "asset": ref | {"title": "本次原图" if original else "创作配图",
+                            "source_kind": "owner_upload" if original else "generated"},
         }
     if not isinstance(ref, dict) or set(ref) != {"asset_id", "sha256"} or catalog is None:
         raise ValueError("配图须使用已登记的工件及内容指纹")

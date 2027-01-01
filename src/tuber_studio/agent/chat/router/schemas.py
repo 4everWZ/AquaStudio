@@ -2,6 +2,7 @@
 
 import json
 
+from ....core.drawing import creative_call_schema
 from ....live.facade import live_facade
 from ...memory_organizer import recall as recall_memory
 from ...owner_model import routing_client as routing_client
@@ -61,7 +62,12 @@ _COMPACT_ARRANGEMENT_SCHEMA = {
         "resource": {"type": "string", "maxLength": 32},
         "root_id": {"type": "string", "pattern": r"^[1-9]\d{0,19}$"},
         "media": {"type": "string", "enum": ["text", "voice", "call", "video_call"]},
-        "after_reply": {"type": "string", "minLength": 1, "maxLength": 400},
+        "after_reply": {"type": "string", "minLength": 1, "maxLength": 400,
+                        "description": "逐字摘录事件触发后要完成的私有文本工作，保留号主明确指定的成果任务ID与rN vN。"},
+        "opened_artifact_quote": {"type": "string", "minLength": 1, "maxLength": 300,
+                                  "description": "仅当号主明确引用本轮实际打开的既有成果时逐字摘录原话。无明确版本时澄清，不猜历史成果。"},
+        "comment_terms": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 120}},
+        "comment_requires_link": {"type": "boolean"},
     },
     "required": ["kind", "quote"],
     "additionalProperties": False,
@@ -111,7 +117,7 @@ def direct_tool_actions() -> tuple[str, ...]:
             workshop_lookup.LOOKUP_TOOL, recall_memory.NAME,
             "owner_profile", "owner_binding", "operating_account", "account_status", "operation_status",
             "web_lookup", "workbench_capabilities",
-            "meme_gallery_status", "configure_control",
+            "meme_gallery_status", "configure_control", "create_image",
         }
     ) - _OWNER_UI_ONLY
     return tuple(sorted(actions))
@@ -169,7 +175,7 @@ def _dynamic_game_schemas(runtime) -> tuple[dict, dict]:
 
 
 def route_tools(runtime, *, cards=(), objects=(), candidates=(), read_only=False, allow_identity_read=True,
-                has_clarification=False):
+                has_clarification=False, creative_tools=None):
     """Build the 7 compact flat Responses tools without object_ref-based pruning."""
     object_enum = [item["ref"] for item in candidates] if candidates else []
     object_schema = (
@@ -218,7 +224,7 @@ def route_tools(runtime, *, cards=(), objects=(), candidates=(), read_only=False
     menu = [
         tool(
             "chat",
-            "纯闲聊、打招呼、玩笑、设想（假如/要是/如果）、否定动作（先别/别动/不用/先别接新活），或只问当前钟点/日期/星期（填 clock_fields；非问当前时间留空数组）。",
+            "纯闲聊、打招呼、玩笑、设想（假如/要是/如果）、仅要求停止或不执行工作（如先别接新活），或只问当前钟点/日期/星期（填 clock_fields；非问当前时间留空数组）。",
             chat_props,
         )
     ]
@@ -227,14 +233,14 @@ def route_tools(runtime, *, cards=(), objects=(), candidates=(), read_only=False
         menu.append(
             tool(
                 "delegate_task",
-                "只要对方要求留下持久产物（留份便笺/交接记录/笔记/总结/报告/提纲）、稍后交付（等我回来再看）、交给后台处理或定时预约，就必须选此项——即使句中同时提到核实直播/运营状态也选 delegate_task 而非 instant_read。否定措辞（先别/别接新活）禁止选此项。",
+                "只要对方要求留下持久产物（留份便笺/交接记录/笔记/总结/报告/提纲）、稍后交付（等我回来再看）、交给后台处理或定时预约，就必须选此项——即使句中同时提到核实直播/运营状态也选 delegate_task 而非 instant_read。只禁止发送、不禁止取材起草时照常交办；只要求停止时不交办。",
                 with_clarification({
                     "goal": {"type": "string", "minLength": 1, "maxLength": 400},
                     "deliverable": {"type": "string", "minLength": 1, "maxLength": 400},
                     "profile": {
                         "type": "string",
-                        "enum": ["meme_harvest", "video_production", "article_creation", "media_inspection", "general_research"],
-                        "description": "article_creation 专栏、长图文与修订，meme_harvest 图库同步，video_production 制片渲染投稿，media_inspection 视频抽帧核查，general_research 公开检索。",
+                        "enum": ["meme_harvest", "video_production", "article_creation", "media_inspection", "general_research", "comment_reply_draft"],
+                        "description": "article_creation 专栏、长图文与修订，meme_harvest 图库同步，video_production 制片、自由动效、已有工程编辑、渲染和分轨导出，media_inspection 视频抽帧核查，general_research 公开检索，comment_reply_draft 绑定原评查资料、私下拟回复，不发布。",
                     },
                     "constraints": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 200}},
                     "material_refs": {"type": "array", "maxItems": 6, "items": object_schema},
@@ -267,7 +273,7 @@ def route_tools(runtime, *, cards=(), objects=(), candidates=(), read_only=False
                 "仅当场口头查一次、不要求留便笺/笔记/总结时使用："
                 "watch_totals=仅问今天看了几条数量（问具体看了哪些或想聊哪条视频用 workshop_lookup, collection=video）；"
                 "workshop_lookup=查今天/昨天/具体日期（YYYY-MM-DD）或已知BV的已看视频、原视频链接、已发动态及编号（必填 collection=video|comment|dynamic，day仅填today/yesterday/YYYY-MM-DD，严禁填上周或模糊时段）；"
-                "recall_memory=按话题回查过往/上周/较早的原评、评论内容、经历、记忆或私聊（回查上周/历史原评必选此项，填 topic；追问 candidates 中的 recalled_source 时填 object_ref）；"
+                "recall_memory=按话题回查过往原评、经历、记忆或私聊（填 topic；追问 recalled_source 填 object_ref）；明确问号主当时的旧约定或原话时填 recall.historical_owner_statements=true 及已知日期，不能用它回答当前偏好；"
                 "operation_status=当场问自主运营状态；live_status=当场问直播间开播状态、已开启插件组合、加班倒计时或收尾状态；"
                 "workbench_capabilities=问能调哪些设置或工具；"
                 "owner_profile=去B站联网核验/去看绑定主人的最新B站主页资料；"
@@ -284,6 +290,7 @@ def route_tools(runtime, *, cards=(), objects=(), candidates=(), read_only=False
                     "day": {"type": "string", "maxLength": 20},
                     "terms": {"type": "array", "maxItems": 4, "items": {"type": "string", "maxLength": 80}},
                     "topic": {"type": "string", "maxLength": 200},
+                    "recall": recall_memory.RecallQuery.model_json_schema(),
                     "object_ref": object_schema,
                     "position": {"type": "integer", "minimum": 1, "maximum": 3},
                     "part": {"type": "integer", "minimum": 1},
@@ -297,10 +304,13 @@ def route_tools(runtime, *, cards=(), objects=(), candidates=(), read_only=False
             )
         )
 
+        from ..pictures import enabled as pictures_enabled
+        from ..pictures import local_tool_menu
+        picture_tools=(local_tool_menu(runtime) if creative_tools is None else creative_tools) if pictures_enabled(runtime) else {}
         change_actions = [
             action
             for action in _ROUTE_CHANGE_ACTIONS
-            if action not in _OWNER_UI_ONLY
+            if action not in _OWNER_UI_ONLY and (action != "create_image" or picture_tools)
         ]
         direct_props = {
             "action": {"type": "string", "enum": change_actions},
@@ -339,6 +349,8 @@ def route_tools(runtime, *, cards=(), objects=(), candidates=(), read_only=False
             "end_seconds": {"type": "number", "exclusiveMinimum": 0},
             "operation_schedule": _OPERATION_SCHEDULE_SCHEMA,
         }
+        if picture_tools:
+            direct_props["creative_call"]=creative_call_schema(picture_tools)
         if cards:
             direct_props["arrangement"] = _COMPACT_ARRANGEMENT_SCHEMA
         menu.append(

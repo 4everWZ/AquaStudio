@@ -1,6 +1,6 @@
 ---
 name: tuber-social-replay
-description: Use when investigating Tuber Studio replies, unwanted participation, repeated ideas, leaked memories, stickers or uncertain sends across comments, DMs, live, voice, QQ and WeChat. 用于社交问题脱敏复现与回归，区分模型判断、平台回执和终端播放。
+description: Use when investigating Tuber Studio replies, unwanted participation, repeated ideas, leaked memories, stickers or uncertain sends across comments, DMs, live, voice, QQ and WeChat, including social source changes consumed later by memory, tasks, goals or creative work. 用于社交来源与互动的脱敏复现及回归，区分模型判断、平台回执和终端播放。
 ---
 
 # 社交互动回放
@@ -18,6 +18,7 @@ description: Use when investigating Tuber Studio replies, unwanted participation
 - 同一段话分别来自直接回复、普通路人、在跟第三人说话、误用同昵称的人。姓名、口吻、设备设定不用于识别机器人。加入新证据或情绪变化，保持其余条件相同。
 - 首轮就收尾、双方互相附和、高信息量长聊、未答问题、尚未履约、追问与纠错都应有样例。查看当时判断和实际动作，静默不能扣关系。没有点赞权限时不得替换成文字。
 - 同账号、角色和视频并发两楼，覆盖拒绝、回执不明、重启核对和重复事件。换号、撤权、解除关联、改稿后再发，确认旧材料不会泄漏。对照已送达的历史，未发草稿不得算说过。
+- 社交来源状态变化沿原生权威与实际消费者核对；当前可用性与历史原件/回执分别验证。对受影响入口覆盖已保存或在途的后续工作、未来主动引用及已送达历史，禁止把旧读回当成新授权。[评论生命周期](../../../docs/specs/operations/comment-operations.md) · [任务与 Goal](../../../docs/specs/foundation/agent-runtime.md)
 - 单图要测正文确实为空、媒体原件与预览对应、权限在发送前失效、拒绝后无文字补发。平台受理、已核实送达、终端可播放各自记录。[社交通道](../../../docs/specs/operations/social-transports.md)
 
 ## 验证和交付

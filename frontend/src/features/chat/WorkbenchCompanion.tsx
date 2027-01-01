@@ -6,6 +6,7 @@ import { useAppSession } from "@/shared/hooks/useAppSession";
 import { characterDisplayStore } from "@/shared/hooks/useCharacterDisplay";
 import { CONTROL_SYNC_EVENT, type ControlSyncEventDetail } from "@/shared/ui/SessionOverrideBanner";
 import { ChatPetFloat } from "./ChatPetFloat";
+import { CompanionTaskActivity, readCompanionTaskSnapshot, type CompanionTaskSnapshot } from "./CompanionTaskActivity";
 import { isCompletedChatDelivery } from "./chatDelivery";
 import { CompanionContext, type ChatEventListener, type CompanionContextValue } from "./CompanionContext";
 import { LocalPetPackage, type LocalPetPackageState } from "./LocalPetPackage";
@@ -27,13 +28,14 @@ interface ChatIdentity {
 }
 
 function CompanionPet({
-  character, local, readFrame, revision, portraitActive,
+  character, local, readFrame, revision, portraitActive, taskActivity,
 }: {
   character: PetCharacterInfo;
   local: LocalPetPackageState;
   readFrame: () => PetFrame;
   revision: number;
   portraitActive: boolean;
+  taskActivity?: ReactNode;
 }) {
   const wardrobe = usePetWardrobe(character.character_id, Boolean(local.pack), revision);
   return (
@@ -45,6 +47,7 @@ function CompanionPet({
       wardrobePending={wardrobe?.pending}
       wardrobeMismatch={Boolean(wardrobe && !wardrobe.pending && !wardrobe.skin)}
       readFrame={readFrame}
+      taskActivity={taskActivity}
     />
   );
 }
@@ -57,6 +60,7 @@ export function WorkbenchCompanion({ children, chatVisible, routeKey = "", accou
 }) {
   const { status, onUnauthorized, refreshStatus } = useAppSession();
   const [identity, setIdentity] = useState<ChatIdentity | null>(null);
+  const [taskSnapshot, setTaskSnapshot] = useState<CompanionTaskSnapshot | null>(null);
   const [audioSlot, setAudioSlot] = useState<HTMLDivElement | null>(null);
   const [chatSlot, setChatSlot] = useState<HTMLDivElement | null>(null);
   const [dockSlot, setDockSlot] = useState<HTMLDivElement | null>(null);
@@ -69,6 +73,7 @@ export function WorkbenchCompanion({ children, chatVisible, routeKey = "", accou
   const listeners = useRef(new Set<ChatEventListener>());
   const reconciliation = useRef<AbortController | null>(null);
   const previousAccountSignal = useRef(accountSignal);
+  const taskScope = useRef("");
   const successUntil = useRef(0);
   const chatActivity = useRef<"idle" | "thinking" | "working">("idle");
   const characterId = status?.character?.id;
@@ -118,7 +123,15 @@ export function WorkbenchCompanion({ children, chatVisible, routeKey = "", accou
     if (event === "ready" || event === "control_updated") {
       if (!chatVisibleRef.current) refreshIdentity();
     }
+    if (event === "task_activity") {
+      const snapshot = readCompanionTaskSnapshot(data);
+      const key = snapshot ? JSON.stringify([snapshot.account_id, snapshot.character_id, snapshot.character_version]) : "";
+      if (taskScope.current && taskScope.current !== key) refreshIdentity();
+      taskScope.current = key;
+      setTaskSnapshot(snapshot);
+    }
     if (event === "ready") {
+      setTaskSnapshot(null);
       setRevision((value) => value + 1);
       void characterDisplayStore.refresh().catch(() => {});
       void refreshStatus().catch(() => {});
@@ -128,7 +141,7 @@ export function WorkbenchCompanion({ children, chatVisible, routeKey = "", accou
       if (!chatVisibleRef.current) refreshIdentity();
     }
     for (const listener of listeners.current) listener(event, data);
-  }, [markChatSuccess, refreshIdentity, refreshStatus]);
+  }, [markChatSuccess, refreshIdentity, refreshStatus, accountSignal, characterId, characterVersion]);
   useWorkbenchChatEvents(onUnauthorized, handleStream);
 
   useEffect(() => {
@@ -139,7 +152,11 @@ export function WorkbenchCompanion({ children, chatVisible, routeKey = "", accou
   useEffect(() => {
     const previous = previousAccountSignal.current;
     previousAccountSignal.current = accountSignal;
-    if (previous && accountSignal && previous !== accountSignal) refreshIdentity();
+    if (previous && accountSignal && previous !== accountSignal) {
+      setIdentity(null);
+      successUntil.current = 0;
+      refreshIdentity();
+    }
   }, [accountSignal, refreshIdentity]);
 
   useEffect(() => {
@@ -186,6 +203,11 @@ export function WorkbenchCompanion({ children, chatVisible, routeKey = "", accou
     (characterVersion == null || candidate.character_version == null ||
       String(candidate.character_version) === String(characterVersion)) ? candidate : null;
   const owner = character ? identity?.owner ?? null : null;
+  const currentTasks = taskSnapshot && character && taskSnapshot.account_id === (owner ?? "") &&
+    taskSnapshot.character_id === character.character_id &&
+    String(taskSnapshot.character_version) === String(character.character_version) ? taskSnapshot.tasks : [];
+  const backgroundWorking = useRef(false);
+  useLayoutEffect(() => { backgroundWorking.current = currentTasks.some((task) => task.status === "running"); }, [currentTasks]);
   const notifyChatChanged = useCallback(() => {
     document.dispatchEvent(new Event("operator-chat-changed"));
   }, []);
@@ -226,9 +248,11 @@ export function WorkbenchCompanion({ children, chatVisible, routeKey = "", accou
     if (speech) return { speech, activity: "speaking" };
     if (chatActivity.current !== "idle") return { speech, activity: chatActivity.current };
     if (performance.now() < successUntil.current) return { speech, activity: "success" };
-    return { speech, activity: callActivity.current };
+    if (callActivity.current !== "idle") return { speech, activity: callActivity.current };
+    return { speech, activity: backgroundWorking.current ? "working" : "idle" };
   }, [readSpeech]);
 
+  const taskActivity = !call.dialogOpen && <CompanionTaskActivity key={characterKey} tasks={currentTasks} />;
   const destination = (call.dialogOpen && audioSlot) || (chatVisible && chatSlot) || dockSlot;
   useLayoutEffect(() => {
     destination?.appendChild(petHost);
@@ -276,10 +300,11 @@ export function WorkbenchCompanion({ children, chatVisible, routeKey = "", accou
                 readFrame={readFrame}
                 revision={revision}
                 portraitActive={call.portraitActive && call.dialogOpen}
+                taskActivity={taskActivity}
               />
             )}
           </LocalPetPackage>
-        ) : <ChatPetFloat character={character} />,
+        ) : <ChatPetFloat character={character} taskActivity={taskActivity} />,
         petHost,
       )}
     </CompanionContext.Provider>

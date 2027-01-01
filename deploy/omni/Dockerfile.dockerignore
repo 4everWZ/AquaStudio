@@ -22,6 +22,7 @@ remotion-studio/out
 !config/operations-persona-views.json
 !config/studio.example.json
 !config/voices.json
+!config/system_milestones.json
 !assets
 !assets/**
 !components

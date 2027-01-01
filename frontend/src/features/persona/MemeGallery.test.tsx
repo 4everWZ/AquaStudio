@@ -311,6 +311,20 @@ describe("MemeGallery & AssetsPage", () => {
         status: "pending",
         source: { kind: "bilibili_comment", author: "路人", url: "https://www.bilibili.com/video/BV1xx411c7mD" },
       },
+      {
+        item_id: "inb_withdrawn",
+        sha256: "c".repeat(64),
+        bytes: 1024,
+        image_info: { width: 120, height: 120, frames: 1, animated: false },
+        title: "已撤回原件",
+        emotions: ["idle"],
+        tags: ["旧来源"],
+        description: "",
+        usage_scope: "interaction_only",
+        ai_tagged: true,
+        status: "withdrawn",
+        source: { kind: "remote_feed", author: "原作者" },
+      },
     ];
 
     let harvesterConfig = {
@@ -332,6 +346,8 @@ describe("MemeGallery & AssetsPage", () => {
         sync_interval_hours: 12,
         last_status: "error",
         last_error: "HTTP 403 rate limited",
+        source_author: "原作者",
+        revision_delta: { tracked: 8, added: 2, changed: 1, withdrawn: 3, permission_unverified: 1 },
       },
     ];
 
@@ -405,7 +421,7 @@ describe("MemeGallery & AssetsPage", () => {
         sources = [
           ...sources,
           {
-            source_id: "src_2",
+            source_id: `src_${sources.length + 1}`,
             ...body,
             enabled: true,
             last_status: "idle",
@@ -481,8 +497,11 @@ describe("MemeGallery & AssetsPage", () => {
       expect(container.querySelector("[data-inbox-badge]")?.textContent).toBe("0");
     });
     expect(calls.find((c) => c.url.endsWith("/inbox/batch"))?.body).toMatchObject({ action: "ignore" });
-    fireEvent.click(screen.getByRole("button", { name: /忽略与禁止记录/ }));
+    fireEvent.click(screen.getByRole("button", { name: /忽略、禁止与撤回记录/ }));
     expect(screen.getByText("已忽略")).toBeInTheDocument();
+    const obsolete = container.querySelector<HTMLElement>('[data-inbox-item="inb_withdrawn"]')!;
+    expect(obsolete.textContent).toContain("来源已撤回");
+    expect(obsolete.querySelector("button")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "撤销处理" }));
     await waitFor(() => expect(container.querySelector("[data-inbox-badge]")?.textContent).toBe("1"));
 
@@ -492,6 +511,14 @@ describe("MemeGallery & AssetsPage", () => {
       expect(screen.getByText("GitHub 表情包仓库")).toBeInTheDocument();
     });
     expect(screen.getByText(/HTTP 403 rate limited/)).toBeInTheDocument();
+    expect(screen.getByText(/已核对 8 项.*许可未确认 1/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("来源许可、作者与标注"));
+    const authorInput = container.querySelector<HTMLInputElement>('input[name="source_author"]')!;
+    expect(authorInput.value).toBe("原作者");
+    fireEvent.change(authorInput, { target: { value: "核准作者" } });
+    fireEvent.click(screen.getByRole("button", { name: "更新来源许可" }));
+    await waitFor(() => expect(calls.find(c => c.url.endsWith("/sources/src_1") && c.method === "PATCH")?.body)
+      .toMatchObject({ source_author: "核准作者" }));
 
     // All subscription kinds can declare trust, separate from licensing.
     const addForm = container.querySelector<HTMLFormElement>("[data-add-source-form]")!;
@@ -510,6 +537,28 @@ describe("MemeGallery & AssetsPage", () => {
     await waitFor(() => {
       expect(screen.getByText("二创作者B")).toBeInTheDocument();
     });
+
+    // A catalog may be followed without granting image acquisition or admission.
+    fireEvent.change(addForm.querySelector<HTMLSelectElement>('select[name="source_kind"]')!, {
+      target: { value: "remote_feed" },
+    });
+    fireEvent.change(addForm.querySelector<HTMLSelectElement>('select[name="target_kind"]')!, {
+      target: { value: "manifest" },
+    });
+    const approval = addForm.querySelector<HTMLInputElement>('input[name="auto_approve"]')!;
+    fireEvent.click(approval);
+    fireEvent.click(addForm.querySelector<HTMLInputElement>('input[name="metadata_only"]')!);
+    expect(approval).toBeDisabled();
+    expect(approval).not.toBeChecked();
+    fireEvent.change(addForm.querySelector<HTMLInputElement>('input[name="source_name"]')!, {
+      target: { value: "公开目录" },
+    });
+    fireEvent.change(addForm.querySelector<HTMLInputElement>('input[name="source_url"]')!, {
+      target: { value: "https://example.com/catalog.json" },
+    });
+    fireEvent.submit(addForm);
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/sources") && c.method === "POST").at(-1)?.body)
+      .toMatchObject({metadata_only: true, auto_approve: false}));
 
     // Save global harvester config
     const commentToggle = container.querySelector<HTMLInputElement>('input[name="comment_harvest_enabled"]')!;

@@ -263,8 +263,8 @@ def _sanitized_operations_health(runtime: Any) -> tuple[dict[str, Any], dict[str
                 cooldowns["discovery_read_cooldown_until"] = status_dict["discovery"].get("read_cooldown_until")
         if isinstance(status_dict.get("inbox"), dict):
             inbox_enabled = bool(status_dict["inbox"].get("enabled", inbox_enabled))
-        if status_dict.get("comment_cooldown_until") is not None:
-            cooldowns["comment_cooldown_until"] = status_dict.get("comment_cooldown_until")
+        cooldowns.update({key: status_dict[key] for key in ("comment_cooldown_until", "platform_comment_cooldown_until")
+                          if status_dict.get(key) is not None})
         cooldowns.setdefault("recipient_cooldown_seconds", quotas.get("recipient_cooldown_seconds"))
         cooldowns.setdefault("min_comment_interval_seconds", quotas.get("min_comment_interval_seconds"))
         cooldowns.setdefault("min_reaction_interval_seconds", quotas.get("min_reaction_interval_seconds"))
@@ -340,6 +340,7 @@ def _sanitized_operations_health(runtime: Any) -> tuple[dict[str, Any], dict[str
         "quotas": quotas,
         "cooldowns": quotas["cooldowns"],
         "visibility_risk": visibility_risk or {"active": False, "streak": 0},
+        "platform_comment_restricted": bool(status_dict.get("platform_comment_restricted")),
         "active_schedules_count": active_schedules_count,
         "scheduled_schedules_count": scheduled_count,
         "active_overrides": overrides_summary,

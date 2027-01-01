@@ -18,8 +18,11 @@ from ....persona.assets.meme_selection import select_meme, usage_scope
 from ....persona.context.delivery import memory_source_allowed
 from ....persona.control_specs import fictional_life_enabled
 from ....persona.memory import recall as recall_memory
+from ....persona.memory.activity_gaps import autonomous_return_sources
 from ....persona.memory.fictional_life import FictionalLifeService
+from ....persona.memory.life_facts import public_life_facts, record_considered_life_sources
 from ...kernel.draft_governance import register_draft, retire_draft
+from ...kernel.life_evidence import correction_event
 from ...kernel.overrides import effective_illustration_policy
 from ..attachments import workstation_image_decisions
 from ..mentions import mention_requests
@@ -29,13 +32,17 @@ from .dedup import (
     guard_auto_dynamic,
 )
 from .editorial import editorial_alignment_review, evaluate_structured_dynamic
+from .life_sources import publication_surface
 from .materials import (
     MaterialFilter,
     bound_episodes,
     default_link_source_ids,
     dynamic_model_material,
+    public_card_sources,
+    public_evidence_sources,
     public_reads,
     reflections,
+    reply_source_withdrawn,
     source_links,
 )
 from .observation_sources import calendar_sources, public_observation_sources
@@ -158,16 +165,31 @@ class DynamicsEvaluatorMixin:
         return str(getattr(self.account, "display_account_id", lambda: "")()
                    or (discovery.history_scope()[0] if discovery else getattr(browsing, "account", "")) or "")
 
-    def _sources(self, *, bound_ids=(), query=None):
+    def _life_event_sources(self, char, account, bound_ids=(), *, purpose="dynamic"):
+        now = time.time()
+        zone = (self.store.get("browsing_policy") or {}).get("business_timezone", "Asia/Taipei")
+        public = autonomous_return_sources(self.store, char, account, now, timezone=zone, bound_ids=bound_ids)
+        if purpose == "dynamic":
+            public.extend(public_life_facts(self.runtime, char, account, now, timezone=zone, bound_ids=bound_ids))
+        return public
+
+    def _sources(self, *, bound_ids=(), query=None, purpose="general"):
         char = self._character()
         browsing = getattr(self.runtime, "browsing", None)
         account_id = self._source_account()
         query = query or MaterialFilter()
         scope, preference = self._memory_preference()
         result = calendar_sources(self, bound_ids, query)
+        if not query.resource and not query.root:
+            result.extend(source for source in self._life_event_sources(char, account_id, bound_ids, purpose=purpose)
+                          if source['id'] in bound_ids or (
+                (query.start is None or source['observed_at'] >= query.start)
+                and (query.end is None or source['observed_at'] < query.end)
+                and (not query.terms or any(term in source['text'].casefold() for term in query.terms))
+            ))
         if preference["enabled"]:
             result.extend(self.daily_memory.public_incident_sources(char["id"], char["version"],
-                                                                  material_query=query, bound_ids=bound_ids))
+                                                                  material_query=query, bound_ids=bound_ids, account_id=account_id))
             result.extend(self.daily_memory.public_experience_sources(char["id"], char["version"],
                                                                      material_query=query, bound_ids=bound_ids))
         if scope and preference["enabled"]:
@@ -210,7 +232,7 @@ class DynamicsEvaluatorMixin:
         legacy_filter, legacy_args = query.sql("d.text||' '||c.content", legacy_time, "c.video_id")
         rows = self.store.all(
             f"SELECT d.id,d.text,d.receipt,{account_column},d.updated_at,c.video_id,c.comment_id,c.content,"
-            "c.platform_user_id,c.display_name FROM drafts d "
+            "c.platform_user_id,c.display_name,c.thread_id FROM drafts d "
             "JOIN comments c ON c.id=d.comment_id WHERE d.status='published' AND c.platform='bilibili' "
             "AND json_extract(d.answer_check,'$.organized_memory') IS NULL "
             "AND d.character_id=? AND d.character_version=? " + (
@@ -230,6 +252,8 @@ class DynamicsEvaluatorMixin:
                 if not isinstance(receipt, dict) or not COMMENT_ID.fullmatch(str(receipt.get("rpid"))):
                     continue
             except (ValueError, TypeError):
+                continue
+            if reply_source_withdrawn(self.store, row["account_id"] or receipt.get("account_id"), row["video_id"], row["thread_id"], receipt["rpid"], row["comment_id"]):
                 continue
             result.append(
                 {
@@ -256,7 +280,8 @@ class DynamicsEvaluatorMixin:
                     "COALESCE(json_extract(target,'$.root'),json_extract(target,'$.root_id'))",
                 )
                 for row in self.store.all(
-                    "SELECT id,text,target,receipt,updated_at FROM browsing_intents WHERE kind='reply_public' AND status='published' "
+                    "SELECT id,text,target,receipt,updated_at,character_version,source_pipeline,auto_authorized "
+                    "FROM browsing_intents WHERE kind='reply_public' AND status='published' "
                     "AND json_extract(target,'$.memory_audit') IS NULL "
                     "AND account_id=? AND character_id=? AND character_version=? "
                     "AND ('reply:browsing:'||id IN (SELECT value FROM json_each(?)) "
@@ -277,6 +302,8 @@ class DynamicsEvaluatorMixin:
                     source_text = target.get("source_text")
                     if not source_text or not COMMENT_ID.fullmatch(str(target.get("parent"))):
                         continue
+                    if reply_source_withdrawn(self.store, account_id, resource, target.get("root"), receipt["rpid"], target["parent"]):
+                        continue
                     result.append({
                         "id": f"reply:browsing:{row['id']}", "type": "published_reply", "text": row["text"],
                         "fictional": False, "source_url": comment_href(resource),
@@ -286,6 +313,7 @@ class DynamicsEvaluatorMixin:
                         "receipt_id": str(receipt["rpid"]),
                         "observed_at": row["updated_at"],
                         "reference": {"resource": resource, "thread_id": target.get("root") or target.get("root_id")},
+                        **correction_event(self.store, account_id, char["id"], row, target, receipt),
                     })
         for row in self._memory_rows(query=query, bound_ids=bound_ids, authorized_only=True) if preference["enabled"] else ():
             mark = self.store.one(
@@ -396,7 +424,7 @@ class DynamicsEvaluatorMixin:
             "source_ids",
             "next_evaluation_seconds",
         }
-        optional = {"link_source_ids", "illustration", "mentions", "invitations", "points"}
+        optional = {"link_source_ids", "card_source_ids", "illustration", "mentions", "invitations", "points"}
         if not required <= data.keys() or data.keys() - required - optional:
             raise ValueError("模型决定字段无效")
         if data["action"] not in {"post", "wait", "collect", "merge", "shelve"}:
@@ -413,8 +441,6 @@ class DynamicsEvaluatorMixin:
         linkable = {source["id"] for source in sources if source["id"] in ids and source_links(source)}
         if not isinstance(links, list) or any(not isinstance(item, str) or item not in linkable for item in links):
             raise ValueError("附加链接须选自用到的公开素材")
-        if data["action"] == "post" and ids and not links and linkable:
-            links = default_link_source_ids(sources, ids)
         illustration = data.get("illustration")
         if illustration not in (None, "none", "comment_card", "picture"):
             raise ValueError("模型配图选择无效")
@@ -428,16 +454,28 @@ class DynamicsEvaluatorMixin:
             for point in points
         ):
             raise ValueError("分享要点须关联本次用到的素材")
+        card_source_ids = None
+        if data["action"] == "post":
+            evidence = public_evidence_sources([source for source in sources if source["id"] in ids], points)
+            evidence_ids = {source["id"] for source in evidence}
+            # Keep deliberate external references separate from the bounded fallback links.
+            explicit_links = [link for link in links if link in evidence_ids]
+            card_source_ids = data.get("card_source_ids", explicit_links or None)
+            if card_source_ids is not None and (not isinstance(card_source_ids, list)
+                    or any(not isinstance(item, str) or item not in evidence_ids for item in card_source_ids)):
+                raise ValueError("公开评论图须使用本次已核验的素材")
+            links = explicit_links or default_link_source_ids(evidence, ids)
         seconds = data["next_evaluation_seconds"]
         if type(seconds) is not int or not 1 <= seconds <= MAX_SAFE_INTEGER:
             raise ValueError("模型下次评估间隔无效")
         if data["action"] == "post":
             data["content"] = validate_text(data["content"])
-        elif data["content"] != "" or links or mentions or data.get("invitations") or points or illustration not in (None, "none"):
+        elif data["content"] != "" or links or mentions or data.get("invitations") or points or data.get("card_source_ids") or illustration not in (None, "none"):
             raise ValueError("等待决定不得包含待发布正文")
         elif data["action"] in {"collect", "merge", "shelve"} and not ids:
             raise ValueError("请关联灵感的来源")
-        return data | {"link_source_ids": links, "illustration": illustration, "mentions": mentions, "points": points}
+        return data | {"link_source_ids": links, "card_source_ids": card_source_ids,
+                       "illustration": illustration, "mentions": mentions, "points": points}
 
     def _save_decision(
         self, char, manual, data, sources, error=None, *, generation_identity=None, schedule=True, account_id=None,
@@ -449,7 +487,7 @@ class DynamicsEvaluatorMixin:
         recalled_ids = {source["id"] for source in data.get("read_sources", ())}
         memory_dependencies = [
             s for s in sources if s["id"] not in selected_ids
-            and (s["id"] in recalled_ids or s.get("memory_version") or s.get("type") == "fictional_life_event"
+            and (s["id"] in recalled_ids or s.get("memory_version") or s.get("type") in {"fictional_life_event", "public_life_event", "autonomy_return"}
                  or s["id"].startswith(("memory:", "experience:", "incident:")))
         ]
         if selected and memory_dependencies:
@@ -458,6 +496,16 @@ class DynamicsEvaluatorMixin:
         model = str(self.settings.data["omni"]["responses_model"])
         next_at = now + data["next_evaluation_seconds"]
         presentation = data.get("presentation")
+        # Presentation is one projection; persist the original source records for recall and audit.
+        points = (presentation or {}).get("points") or data.get("points")
+        point_evidence = public_evidence_sources(selected, points)
+        if presentation is not None and points and presentation.get("link_source_ids") is not None:
+            public_ids = {source["id"] for source in point_evidence}
+            presentation = presentation | {
+                "link_source_ids": [identity for identity in presentation["link_source_ids"] if identity in public_ids],
+            }
+        card_presentation = (presentation or {}) | {"points": points}
+        public_selected = public_card_sources(selected, card_presentation)
         owner = (account_id if account_id is not None else
                  getattr(self.account, "display_account_id", lambda: "")() or "")
         shared_choice = bool(owner and decide_image and workstation_image_decisions(self.runtime))
@@ -508,7 +556,7 @@ class DynamicsEvaluatorMixin:
                         _content_hash(data["content"]),
                         int(manual),
                         owner,
-                        _json(self._comment_card(selected, generation_identity) if card_selected else None),
+                        _json(self._comment_card(public_selected, generation_identity) if card_selected else None),
                         _json(memory_dependencies),
                     ),
                 ).lastrowid
@@ -519,6 +567,10 @@ class DynamicsEvaluatorMixin:
                      _json(presentation) if presentation is not None else None, post_id),
                 )
                 retired = register_draft(self.store.db, "dynamics", post_id, autonomous=not manual)
+            if not manual and not error and data.get('editorial_decision') and data['action'] != 'error':
+                record_considered_life_sources(
+                    self.store.db, char, owner, sources, data.get("considered_life_ids", ()), decision_id,
+                )
             if not manual and not error:
                 self._keep_ideas(char, owner, selected, decision_id, data["action"])
             review = data.get("reconsideration") or {}
@@ -629,7 +681,7 @@ class DynamicsEvaluatorMixin:
                 if _resume:
                     sources = saved_context["sources"]
                 else:
-                    sources = self._candidate_pool(deferred, manual)
+                    sources = self._candidate_pool(deferred, manual, life_only=not manual)
                 async with self.runtime.offline_generation("background"):
                     check_story_generation(self.store, sources)
                     if not manual and self._live_busy():
@@ -681,7 +733,7 @@ class DynamicsEvaluatorMixin:
                             raise ValueError("动态取材来源或授权已变化")
 
                     if topic and not _resume:
-                        topic_sources = recall_memory.search_public(self, recall_memory.RecallQuery(topic=topic))["items"]
+                        topic_sources = recall_memory.search_public(self, recall_memory.RecallQuery(topic=topic), purpose="dynamic")["items"]
                         if topic_sources:
                             from .inspiration import current_context
 
@@ -766,6 +818,7 @@ class DynamicsEvaluatorMixin:
                         if review := editorial_alignment_review(data, public_sources):
                             data["source_review"] = review
                     if not manual:
+                        data = publication_surface(data, sources, task_context['sources'])
                         data = guard_auto_dynamic(
                             self.store, data, account_id=evaluation_account, character_id=char["id"], sources=sources,
                         )
@@ -799,6 +852,8 @@ class DynamicsEvaluatorMixin:
                 )
                 data["evaluation_account_id"] = evaluation_account
                 data["reconsideration"] = task_context.get("reconsideration")
+                data["considered_life_ids"] = [s["id"] for s in task_context["sources"]
+                                               if s.get("type") in {"autonomy_return", "public_life_event"}]
                 if self._character()["id"] != char["id"] or self._character()["version"] != char["version"]:
                     raise ValueError("人物版本已变化")
                 output_review = "；".join(filter(None, (

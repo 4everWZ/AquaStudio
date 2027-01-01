@@ -205,3 +205,94 @@ async def test_gallery_interaction_labels_retag_and_pack_review(settings):
             finally:
                 await app.state.bilibili_account.adapter.close()
                 app.state.store.close()
+
+
+@pytest.mark.skipif(not os.getenv("TUBER_TEST_CHROMIUM"), reason="requires local Playwright and Chromium")
+async def test_gallery_approved_source_revisions_browser(settings, tmp_path, monkeypatch):
+    """Actual browser + application/SQLite, with approved CC0 bytes and replayed upstream JSON."""
+    from playwright.async_api import async_playwright, expect
+
+    from tests.support.approved_meme_sources import LICENSE, authentic
+
+    app = create_app(settings)
+    catalog = app.state.memes
+    catalog.settings = copy(settings)
+    catalog.settings.root = tmp_path / "separate-gallery-root"
+    base = settings.root / "assets/whale"
+    isolated = catalog.settings.root / "assets/whale"
+    isolated.mkdir(parents=True)
+    for path in [base / "manifest.json", *base.glob("*.gif")]:
+        shutil.copyfile(path, isolated / path.name)
+    art, raw = authentic(
+        "archive-flowers.webp", 62, "花花", "鲸角色拿着花", "cheerful", ["送花", "花", "祝愿"]
+    )
+    state = {"entries": [art], "etag": "revision-1"}
+    downloads = []
+
+    async def fetch(url, *, headers=None, max_bytes):
+        if url.endswith("manifest.json"):
+            return {"status_code": 200, "url": url, "etag": state["etag"],
+                    "content": json.dumps({"entries": state["entries"]}, ensure_ascii=False).encode()}
+        downloads.append(url)
+        return {"status_code": 200, "url": url, "etag": "", "content": raw}
+
+    harvester = app.state.runtime.meme_harvester
+    monkeypatch.setattr(harvester, "_safe_fetch_bytes", fetch)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        server = uvicorn.Server(uvicorn.Config(app, lifespan="off", log_level="error", timeout_graceful_shutdown=2))
+        serving = asyncio.create_task(server.serve(sockets=[listener]))
+        try:
+            async with asyncio.timeout(10):
+                while not server.started:
+                    await asyncio.sleep(.05)
+            async with asyncio.timeout(60), async_playwright() as pw:
+                browser = await pw.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
+                try:
+                    page = await browser.new_page(service_workers="block")
+                    await page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
+                    response = await page.request.post(origin + "/api/v1/system/auth/login", data={"token": settings.admin_token})
+                    assert response.ok
+                    await page.goto(origin + "/#assets")
+                    await page.get_by_role("tab", name="来源与自动入库").click()
+                    form = page.locator("[data-add-source-form]")
+                    await form.locator("[name=source_name]").fill("CC0 已核准修订")
+                    await form.locator("[name=source_url]").fill("https://owner-verified.example/manifest.json")
+                    await form.locator("[name=source_license_name]").fill("CC0 1.0")
+                    await form.locator("[name=source_license_url]").fill(LICENSE)
+                    await form.get_by_label("明确授权的单一作者", exact=False).fill("1cyberlangke1")
+                    await form.get_by_label("新图标注").select_option("trust_manifest")
+                    await form.locator("[name=auto_approve]").check()
+                    await form.get_by_role("button", name="添加订阅源").click()
+                    await expect(page.get_by_text("CC0 已核准修订", exact=True)).to_be_visible()
+                    await page.get_by_role("button", name="立即同步", exact=True).click()
+                    await expect(page.get_by_text("已核对 1 项 · 新增 1 · 变更 0 · 撤回 0 · 许可未确认 0")).to_be_visible()
+                    assert len(downloads) == 1
+                    await page.get_by_role("tab", name="图库与收藏").click()
+                    await page.get_by_role("searchbox", name="搜索图库").fill("花花")
+                    card = page.locator("[data-meme-grid] .meme-card")
+                    await expect(card).to_have_count(1)
+                    assert await card.locator("img").evaluate("async img => { await img.decode(); return img.naturalWidth; }") > 0
+                    asset = catalog.list("whale")[0]
+                    assert catalog.read(asset["asset_id"], "whale")["content"] == raw
+
+                    state.update(etag="revision-2", entries=[])
+                    await page.get_by_role("tab", name="来源与自动入库").click()
+                    await page.get_by_role("button", name="立即同步", exact=True).click()
+                    await expect(page.get_by_text("已核对 0 项 · 新增 0 · 变更 0 · 撤回 1 · 许可未确认 0")).to_be_visible()
+                    await page.reload()
+                    await page.get_by_role("tab", name="来源与自动入库").click()
+                    await expect(page.get_by_text("已核对 0 项 · 新增 0 · 变更 0 · 撤回 1 · 许可未确认 0")).to_be_visible()
+                    assert not catalog.list("whale")
+                    assert len(downloads) == 1
+                finally:
+                    await browser.close()
+        finally:
+            server.should_exit = True
+            try:
+                async with asyncio.timeout(10):
+                    await serving
+            finally:
+                await app.state.bilibili_account.adapter.close()
+                app.state.store.close()

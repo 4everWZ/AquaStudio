@@ -13,17 +13,27 @@ from tuber_studio.core.social import (
     BeforeSend,
     Delivery,
     Inbound,
+    InboundVisual,
     Login,
     LoginField,
     Outbound,
     SessionExpired,
     SocialAdapter,
     SocialProfile,
+    VisualInput,
     VoiceInput,
 )
 
 from ..social_http import SocialHTTP, TransportError, required
-from .ilink_media import download_voice, stage_image, voice_proof, voice_source
+from .ilink_media import (
+    download_visual,
+    download_voice,
+    stage_image,
+    visual_proof,
+    visual_source,
+    voice_proof,
+    voice_source,
+)
 from .personal import WeixinChannel
 
 _BASE = "https://ilinkai.weixin.qq.com"
@@ -62,18 +72,27 @@ def _event(session: dict, msg: dict) -> Inbound | None:
         for item in items
         if item.get("type") == 1 and (item.get("text_item") or {}).get("text")
     ]
+    visuals, visual_sources = [], []
+    for item in items:
+        if item.get("type") == 2 and isinstance(item.get("image_item"), dict) and len(visuals) < 4:
+            source = visual_source(item["image_item"])
+            visuals.append(InboundVisual(kind="image", readable=bool(source)))
+            visual_sources.append(source)
     mid = msg.get("message_id")
-    if (not parts and not native_voice) or type(mid) not in (int, str) or not mid:
+    if (not parts and not native_voice and not visuals) or type(mid) not in (int, str) or not mid:
         return None
     # The optional ref_msg carries an embedded item rather than a trustworthy
     # conversation-level ID. Keep it outside the unquoted command path.
-    nested = any("ref_msg" in item or (not native_voice and item.get("type") != 1) for item in items)
+    nested = any("ref_msg" in item or (not native_voice and item.get("type") not in (1, 2)) for item in items)
     context = {
         "context_token": msg.get("context_token"),
         "bot_id": session["bot_id"],
         "user_id": sender,
         "message_id": str(mid),
     }
+    if visuals:
+        context["visual_sources"] = visual_sources
+        context["visual_proof"] = visual_proof(session, context)
     if native_voice:
         context["voice_source"] = voice_source(items[0]["voice_item"])
         context["voice_source"]["proof"] = voice_proof(session, context)
@@ -84,6 +103,7 @@ def _event(session: dict, msg: dict) -> Inbound | None:
         peer=sender,
         forwarded=nested,
         voice=native_voice,
+        visuals=visuals,
         text="\n".join(parts),
         at=msg.get("create_time_ms", 0) / 1000,
         context=context,
@@ -109,7 +129,7 @@ class WeixinILinkChannel(SocialAdapter):
             fields=[
                 LoginField(key="verify_code", label="手机要求配对时填写数字", secret=True, required=False)
             ],
-            capabilities=["direct", "image_direct", "gif_direct", "receive_voice_direct"],
+            capabilities=["direct", "image_direct", "gif_direct", "receive_voice_direct", "receive_visual_direct"],
             polling=True,
         )
 
@@ -211,6 +231,9 @@ class WeixinILinkChannel(SocialAdapter):
 
     async def download_voice(self, session: dict, context: dict) -> VoiceInput:
         return await download_voice(self.http.transport, session, context)
+
+    async def download_visual(self, session: dict, context: dict, index: int) -> VisualInput:
+        return await download_visual(self.http.transport, session, context, index)
 
     async def send(self, session: dict, message: Outbound, before_send: BeforeSend) -> Delivery:
         context = message.context

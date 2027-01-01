@@ -9,6 +9,8 @@ from collections.abc import Iterable
 from typing import Any
 
 from ...core.agent_types import MemoryScope, parse_memory_scope
+from ...core.comment_lifecycle import withdrawal_keys, withdrawn_in
+from ...core.identity import operation_author_origin
 from ...infra.platforms.bilibili.urls import comment_href
 from .live_receipts import spoken_episode
 
@@ -466,6 +468,7 @@ def iter_verified_episodic_records(
 
     # 5. public_comment_receipt (`browsing_comment_timeline` + published `browsing_intents` + published `drafts`).
     if "public_comment_receipt" in kinds:
+        withdrawals = withdrawal_keys(store, acct)
         if _table_exists(db, "browsing_comment_timeline"):
             sql = (
                 "SELECT account_id, character_id, resource, root_id, comment_id, author_uid, author_name, text, created_at "
@@ -488,6 +491,8 @@ def iter_verified_episodic_records(
                 res = str(row.get("resource") or "")
                 root = str(row.get("root_id") or "")
                 cid = str(row.get("comment_id") or "")
+                if withdrawn_in(withdrawals, row_acct, res, root, cid):
+                    continue
                 skey = f"timeline:{row_acct}:{row_char}:{res}:{cid}"
                 if ("public_comment_receipt", skey) in tombstones:
                     continue
@@ -526,8 +531,10 @@ def iter_verified_episodic_records(
         if _table_exists(db, "browsing_intents"):
             cols = _table_columns(db, "browsing_intents")
             vis_col = "visibility" if "visibility" in cols else "'' AS visibility"
+            pipeline_col = "source_pipeline" if "source_pipeline" in cols else "NULL AS source_pipeline"
+            auth_col = "auto_authorized" if "auto_authorized" in cols else "NULL AS auto_authorized"
             sql = (
-                f"SELECT id, account_id, character_id, kind, status, text, target, receipt, {vis_col}, "
+                f"SELECT id, account_id, character_id, kind, status, text, target, receipt, {vis_col}, {pipeline_col}, {auth_col}, "
                 "created_at, updated_at FROM browsing_intents "
                 "WHERE status='published' AND kind IN ('top_level', 'reply_public')"
             )
@@ -554,9 +561,14 @@ def iter_verified_episodic_records(
                 target = _parse_json_dict(row.get("target"))
                 receipt = _parse_json_dict(row.get("receipt"))
                 res = str(target.get("resource") or target.get("bvid") or "")
+                if not res and target.get("resource_type") in {"dynamic", "article"}:
+                    native_resource = target.get("dynamic_id") or target.get("article_id") or target.get("oid")
+                    res = f"{target['resource_type']}:{native_resource}" if native_resource else ""
                 root = str(target.get("root_id") or target.get("thread_id") or target.get("root") or "")
                 receipt_id = str(receipt.get("rpid") or receipt.get("comment_id") or row["id"])
                 row_acct = str(row.get("account_id") or "")
+                if withdrawn_in(withdrawals, row_acct, res, root, receipt_id):
+                    continue
                 href = comment_href(res, receipt_id) if res and receipt_id.isdigit() else None
                 records.append(
                     {
@@ -575,6 +587,7 @@ def iter_verified_episodic_records(
                         "search_text": f"{res} {body}",
                         "metadata": {
                             "origin": "published_reply",
+                            "author_origin": operation_author_origin(row["source_pipeline"], row["auto_authorized"]),
                             "receipt_id": receipt_id,
                             "resource": res,
                             "root_id": root,
@@ -623,6 +636,8 @@ def iter_verified_episodic_records(
                     continue
                 res = str(row.get("video_id") or "")
                 root = str(row.get("thread_id") or "")
+                if withdrawn_in(withdrawals, row_acct, res, root, receipt_id):
+                    continue
                 records.append(
                     {
                         "entry_id": f"reply:draft:{row['id']}",

@@ -22,6 +22,7 @@ from ...core.observations import (
     is_desktop_observation,
     valid_desktop_scope,
 )
+from .account_feedback import project_account_feedback
 from .daily.models import contains_memory_credential
 
 OBSERVATION_POLICY_KEY = "persona_observation_policy"
@@ -201,7 +202,7 @@ class ObservationLedger:
             )
 
     @staticmethod
-    def _decode_row(row: dict[str, Any]) -> dict[str, Any]:
+    def _decode_row(row: dict[str, Any], store) -> dict[str, Any]:
         try:
             evidence = json.loads(row.get("evidence_json") or "{}")
             if not isinstance(evidence, dict):
@@ -214,7 +215,7 @@ class ObservationLedger:
                 tags = []
         except (TypeError, ValueError):
             tags = []
-        return {
+        result = {
             "id": str(row["id"]),
             "source_plugin_id": str(row["source_plugin_id"]),
             "kind": str(row["kind"]),
@@ -234,6 +235,7 @@ class ObservationLedger:
             "tags": [str(tag) for tag in tags if str(tag).strip()],
             "archived": bool(row["archived"]),
         }
+        return project_account_feedback(store, result)
 
     def record(self, item: ObservationItem | dict[str, Any]) -> dict[str, Any]:
         """Validate, sanitize, and idempotently insert an ObservationItem into SQLite."""
@@ -244,7 +246,7 @@ class ObservationLedger:
             (parsed.character_id, parsed.account_id, parsed.dedup_key),
         )
         if existing is not None:
-            return {"inserted": False, "item": self._decode_row(existing)}
+            return {"inserted": False, "item": self._decode_row(existing, self.store)}
 
         evidence_json = json.dumps(parsed.evidence, ensure_ascii=False, sort_keys=True)
         tags_json = json.dumps(list(parsed.tags), ensure_ascii=False)
@@ -281,12 +283,12 @@ class ObservationLedger:
                 (parsed.character_id, parsed.account_id, parsed.dedup_key),
             )
             if dup is not None:
-                return {"inserted": False, "item": self._decode_row(dup)}
+                return {"inserted": False, "item": self._decode_row(dup, self.store)}
             raise
 
         saved = self.store.one("SELECT * FROM observation_items WHERE id=?", (item_id,))
         assert saved is not None
-        return {"inserted": True, "item": self._decode_row(saved)}
+        return {"inserted": True, "item": self._decode_row(saved, self.store)}
 
     def record_desktop(self, item: ObservationItem) -> bool | None:
         """Return insert/retry status, or None for a UUID already bound to a different event."""
@@ -321,7 +323,7 @@ class ObservationLedger:
         for candidate in dict.fromkeys((raw_id, raw_id.removeprefix("obs:"))):
             row = store.one("SELECT * FROM observation_items WHERE id=?", (candidate,))
             if row is not None:
-                return cls._decode_row(row)
+                return cls._decode_row(row, store)
         return None
 
     @classmethod
@@ -370,6 +372,11 @@ class ObservationLedger:
         if acct_id:
             clauses.append("(account_id = ? OR account_id = '')")
             params.append(acct_id)
+        if char_id and acct_id:
+            clauses.append("(kind<>'own_post_followup' OR (character_id=? AND account_id=?))")
+            params.extend((char_id, acct_id))
+        else:
+            clauses.append("kind<>'own_post_followup'")
         non_desktop = "(kind <> ? AND source_plugin_id <> ? AND id NOT GLOB ?)"
         params.extend((DESKTOP_PERCEPTION, DESKTOP_PERCEPTION, DESKTOP_OBSERVATION_ID_PREFIX + "*"))
         if include_desktop and scope != "public" and valid_desktop_scope(character_id, account_id):
@@ -396,7 +403,7 @@ class ObservationLedger:
             "ORDER BY observed_at DESC, occurred_at DESC, rowid DESC LIMIT ?",
             (*params, bounded_limit),
         )
-        return [self._decode_row(row) for row in rows]
+        return [self._decode_row(row, self.store) for row in rows]
 
     def query_public(
         self,

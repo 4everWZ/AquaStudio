@@ -2,6 +2,8 @@
 
 from contextlib import ExitStack
 
+from ....core.comment_lifecycle import comment_withdrawn
+from ....core.contact_restrictions import contact_restriction
 from ....core.turns import operation_lane
 from ...channels.comments import category
 from ...channels.comments.materials import prepare_comment_materials
@@ -19,6 +21,7 @@ from ..comments.timeline import (
     comment_thread_context,
     merge_continuous_comments,
     operator_reply,
+    read_scoped_thread,
     scoped_thread_context,
     source_discussion,
 )
@@ -74,7 +77,10 @@ class CommentDecisionMixin:
                 if waited:
                     read_thread = getattr(self.browsing.adapter, "read_video_thread", None)
                     if read_thread is not None:
-                        fresh = await self.browsing._read(read_thread, target)
+                        fresh = await read_scoped_thread(
+                            self.browsing.store, read_thread, target, target | {"account_id": row["account_id"]},
+                            invoke=self.browsing._read,
+                        )
                         items = fresh["items"]
                         by_id = {str(record["comment_id"]): record for record in items}
                         candidates = [
@@ -99,6 +105,9 @@ class CommentDecisionMixin:
                     if uid != author_uid or (len(body.strip()) < 2 and not attachments) or category(body, attachments) == "spam":
                         continue
                     candidate_id = candidate["comment_id"]
+                    if (comment_withdrawn(self.browsing.store, row["account_id"], bvid, root_id, candidate_id)
+                            or contact_restriction(self.browsing.store, "bilibili", row["account_id"], uid, "comments")):
+                        continue
                     if operator_reply(items, target | {"parent": candidate_id}, row["account_id"],
                                       store=self.browsing.store, character_id=row["character_id"]):
                         continue

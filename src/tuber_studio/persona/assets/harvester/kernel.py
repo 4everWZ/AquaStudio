@@ -32,6 +32,14 @@ from .dispatch import (
     source_plugin,
 )
 from .queue import HarvestQueue
+from .revisions import (
+    apply_snapshot,
+    bind_result,
+    complete_labels,
+    member,
+    qualified_source,
+    summarize_source_revisions,
+)
 from .sources import register_builtin_meme_source_plugins
 from .vlm_screener import (
     _clean_title,
@@ -305,6 +313,10 @@ class MemeHarvester(HarvestQueue):
             sub = self.store.one("SELECT * FROM meme_subscriptions WHERE source_id=?", (subscription_id,))
             if not self.source_authorized(subscription_id) or sub["auth_revision"] != evidence.auth_revision:
                 raise ValueError("订阅许可已变更或撤回，请重新核对来源")
+            if evidence.source_item:
+                entry = member(self.store,subscription_id,evidence.source_item)
+                if not entry or entry["revision"]!=evidence.source_revision:
+                    raise ValueError("该逐项来源修订已变化或撤回")
 
     async def screen_stage2(
         self, content: bytes, stage1: dict, *, channel: str, source: dict, license: dict,
@@ -333,8 +345,10 @@ class MemeHarvester(HarvestQueue):
 
         verify()
         animated = stage1["image_info"]["animated"]
-        if tag_mode == "trust_manifest" and has_trusted_manifest_metadata(manifest_entry):
-            title, emotions, labels = labels_from_manifest_entry(manifest_entry, animated=animated)
+        trusted = labels_from_manifest_entry(manifest_entry, animated=animated) if (
+            tag_mode=="trust_manifest" and has_trusted_manifest_metadata(manifest_entry)) else None
+        if trusted is not None and (not evidence.source_item or not auto_approve or complete_labels(trusted[2])):
+            title, emotions, labels = trusted
             confidence, ai_tagged = 1.0, 0
         else:
             self._check_background()
@@ -343,6 +357,8 @@ class MemeHarvester(HarvestQueue):
                 source_title=source_title, source_tags=source_tags, source_description=source_description, animated=animated,
             )
             verify()
+            if result is not None and evidence.source_item and auto_approve and not complete_labels(result["labels"]):
+                result, error = None, "视觉语用标签尚不完整；完成标注后直接入库"
             if result is None:
                 duplicate = self._is_known_duplicate_or_discarded(stage1["sha256"], stage1["dhash"], queue_id=queue_id)
                 if duplicate:
@@ -355,6 +371,7 @@ class MemeHarvester(HarvestQueue):
                     tag_mode=tag_mode, source_title=source_title, source_tags=source_tags, source_description=source_description,
                     character_id=target, usage_scope=usage_scope,
                 )
+                bind_result(self,subscription_id,evidence,"pending_vision")
                 return {"outcome": "pending_vision", "queue_id": qid, "error": reason}
             if not result["clean_ok"]:
                 reason = "视觉审核未通过"
@@ -384,6 +401,7 @@ class MemeHarvester(HarvestQueue):
                 return {"outcome": "filtered", "reason": duplicate}
             if grant:
                 asset = await self.catalog.register(target, content, **metadata, grant=grant, verify=verify)
+                bind_result(self,subscription_id,evidence,"registered",asset["asset_id"])
                 return {"outcome": "registered", "asset": asset}
             blob_name = self._write_inbox_blob(stage1["sha256"], stage1["extension"], content)
             item = self._insert_inbox_item(
@@ -391,6 +409,7 @@ class MemeHarvester(HarvestQueue):
                 confidence=confidence, ai_tagged=ai_tagged, subscription_id=subscription_id, review_reason=reason,
                 evidence=evidence, **metadata,
             )
+        bind_result(self,subscription_id,evidence,"inbox")
         return {"outcome": "inbox", "item": item}
 
     async def process_candidate_bytes(self, content: bytes, **options) -> dict:
@@ -411,6 +430,8 @@ class MemeHarvester(HarvestQueue):
             origin=origin,
             plugin_id=cand.source_plugin_id if origin != "capture" or self.source_registry.get(cand.source_plugin_id) else "",
             private=cand.private, license_name=cand.license_name, auth_revision=auth_revision,
+            source_item=str(cand.extra.get("source_item") or "") if subscription_id else "",
+            source_revision=str(cand.extra.get("source_revision") or "") if subscription_id else "",
         )
         return await self.process_candidate_bytes(
             content, **candidate_data(cand), evidence=evidence, character_id=character_id, auto_approve=auto_approve,
@@ -418,18 +439,18 @@ class MemeHarvester(HarvestQueue):
         )
 
     async def promote_generated_artifact_to_gallery(
-        self, *, artifact_id: str | None = None, content: bytes | None = None, title: str = "",
-        emotions: list[str] | None = None, tags: list[str] | None = None, description: str = "",
-        caption_text: str = "", usage_triggers: list[str] | None = None, meme_style: MemeStyle = "scene_art",
-        usage_scope: Literal["all_channels", "interaction_only"] = "all_channels",
-        character_id: str | None = None, auto_tag: bool = True, enabled: bool = True,
+        self, *, read_original: Callable[[], dict], verify_owner: Callable[[], None],
+        license: dict, character_id: str, usage_scope: Literal["all_channels", "interaction_only"],
+        title: str = "", emotions: list[str] | None = None, tags: list[str] | None = None,
+        description: str = "", caption_text: str = "", usage_triggers: list[str] | None = None,
+        meme_style: MemeStyle = "scene_art", auto_tag: bool = True, enabled: bool = True,
     ) -> dict:
-        """Promote a generated operation_image_artifacts item or PNG bytes into gallery with dHash dedup."""
+        """Explicit owner promotion of a verified original, not an unrestricted artifact lookup."""
         return await promote_generated_artifact(
-            self, artifact_id=artifact_id, content=content, title=title, emotions=emotions, tags=tags,
-            description=description, caption_text=caption_text, usage_triggers=usage_triggers,
-            meme_style=meme_style, usage_scope=usage_scope, character_id=character_id,
-            auto_tag=auto_tag, enabled=enabled,
+            self, read_original=read_original, verify_owner=verify_owner, license=license,
+            character_id=character_id, usage_scope=usage_scope,
+            title=title, emotions=emotions, tags=tags, description=description, caption_text=caption_text,
+            usage_triggers=usage_triggers, meme_style=meme_style, auto_tag=auto_tag, enabled=enabled,
         )
 
     async def import_local_pack(
@@ -497,33 +518,105 @@ class MemeHarvester(HarvestQueue):
         cursor = pulled.next_cursor if pulled.next_cursor is not None else sub.get("last_cursor", "")
         etag = meta.get("etag") or sub["last_etag"]
         evidence = SourceEvidence(plugin_id=plugin.meta.id, auth_revision=sub["auth_revision"])
+        if pulled.inventory is not None:
+            # This is a metadata-only receipt, not a grant. Never feed these rows
+            # to the existing image acquisition or gallery registration paths.
+            self._verify_source(evidence, sub_id)
+            previous = json.loads(sub.get("last_inventory") or "{}")
+            current = {entry.external_ref: entry.model_dump() for entry in pulled.inventory}
+            delta = {
+                "added": len(current.keys() - previous.keys()),
+                "withdrawn": len(previous.keys() - current.keys()),
+                "changed": sum(current[key] != previous[key] for key in current.keys() & previous.keys()),
+            }
+            with self.store.db:
+                self.store.db.execute(
+                    "UPDATE meme_subscriptions SET last_inventory=?,inventory_delta=? WHERE source_id=?",
+                    (json.dumps(current, ensure_ascii=False), json.dumps(delta), sub_id),
+                )
+            self._update_sync_state(
+                sub_id, last_synced_at=time.time(), last_status="ok", last_error="", last_etag=etag, last_cursor=cursor,
+            )
+            return counts([]) | {"source_id": sub_id, "status": "ok", "indexed_count": len(current), "inventory_delta": delta}
+        if sub.get("last_inventory"):
+            if not meta.get("not_modified"):
+                # A source cannot silently change a metadata-only subscription into a downloadable pack.
+                raise ValueError("来源清单格式与上次索引不同；请另建已核准素材来源")
+            self._update_sync_state(sub_id, last_synced_at=time.time(), last_status="not_modified", last_error="", last_etag=etag, last_cursor=cursor)
+            return counts([]) | {"source_id": sub_id, "status": "not_modified",
+                                 "indexed_count": len(json.loads(sub["last_inventory"]))}
+        delta = None
+        if pulled.snapshot is not None:
+            if pulled.has_more:
+                raise ValueError("来源快照未完整读取，不能按缺失项撤回")
+            self._verify_source(evidence,sub_id)
+            delta = apply_snapshot(self,sub_id,pulled.snapshot,candidates=pulled.items,sub=sub)
+            self.store.execute("UPDATE meme_subscriptions SET revision_delta=? WHERE source_id=?",
+                               (json.dumps(delta | {"tracked":len(pulled.snapshot)}),sub_id))
         results, errors = [], []
         for cand in pulled.items:
             if not self._background_allowed():
                 return counts(results) | {"source_id": sub_id, "status": "paused"}
             self._verify_source(evidence, sub_id)
+            source_item=str(cand.extra.get("source_item") or "")
+            source_rev=str(cand.extra.get("source_revision") or "")
+            if source_item:
+                previous=member(self.store,sub_id,source_item)
+                if not previous or previous["revision"]!=source_rev:
+                    raise ValueError("候选与完整逐项快照不一致")
+                if previous["outcome"] not in {"new","failed"}:
+                    continue
+                if sub["auto_approve"] and not qualified_source(sub,cand):
+                    bind_result(self,sub_id,evidence.model_copy(update={"source_item":source_item,
+                                "source_revision":source_rev}),"permission_unverified")
+                    results.append({"outcome":"permission_unverified"})
+                    continue
+                declared=str(cand.extra.get("declared_sha256") or "")
+                if declared and self.catalog.find_duplicate(declared):
+                    bind_result(self,sub_id,evidence.model_copy(update={"source_item":source_item,
+                                "source_revision":source_rev}),"duplicate_catalog")
+                    results.append({"outcome":"filtered","reason":"duplicate_catalog"})
+                    continue
             try:
+                if source_item and qualified_source(sub,cand):
+                    cand=cand.model_copy(update={"usage_scope":"interaction_only"})
                 content = cand.extra.get("content_bytes")
                 if content is None:
                     content = await read_image(self, plugin.meta.id, cand.source_url)
                 result = await self.ingest_candidate(
-                    cand, content, auto_approve=sub["auto_approve"], subscription_id=sub_id, origin="subscription",
+                    cand, content, auto_approve=(qualified_source(sub,cand) if source_item else sub["auto_approve"]),
+                    subscription_id=sub_id, origin="subscription",
                     auth_revision=sub["auth_revision"],
                 )
                 results.append(result)
+                if source_item and result["outcome"] not in {"registered","pending_vision","inbox"}:
+                    bind_result(self,sub_id,evidence.model_copy(update={"source_item":source_item,"source_revision":source_rev}),result["outcome"])
             except Exception as err:
+                if source_item:
+                    bind_result(self,sub_id,evidence.model_copy(update={"source_item":source_item,"source_revision":source_rev}),"failed")
                 errors.append(str(err)[:300])
                 results.append({"outcome": "failed"})
         self._verify_source(evidence, sub_id)
         status = "not_modified" if meta.get("not_modified") else "ok"
+        if delta is not None:
+            unresolved = self.store.one(
+                "SELECT COUNT(*) AS n FROM meme_source_items WHERE source_id=? AND outcome='permission_unverified'",
+                (sub_id,),
+            )["n"]
+            self.store.execute(
+                "UPDATE meme_subscriptions SET revision_delta=? WHERE source_id=?",
+                (json.dumps(delta | {"tracked": len(pulled.snapshot), "permission_unverified": unresolved}), sub_id),
+            )
         if errors:
             # Keep the last successful cursor. Replays deduplicate completed items.
             self._update_sync_state(sub_id, last_synced_at=time.time(), last_status="error", last_error=errors[0])
-            return counts(results) | {"source_id": sub_id, "status": "error", "error": errors[0]}
+            return counts(results) | {"source_id": sub_id, "status": "error", "error": errors[0]} | (
+                {"revision_delta": delta} if delta is not None else {}
+            )
         self._update_sync_state(
             sub_id, last_synced_at=time.time(), last_status=status, last_error="", last_etag=etag, last_cursor=cursor,
         )
-        return counts(results) | {"source_id": sub_id, "status": status}
+        return counts(results) | {"source_id": sub_id, "status": status} | ({"revision_delta":delta} if delta is not None else {})
 
     async def sync_remote_feed(self, sub: dict) -> dict:
         return await self.sync_source(sub["source_id"])
@@ -558,11 +651,11 @@ class MemeHarvester(HarvestQueue):
         with self.store.db:
             self.store.db.execute(
                 "INSERT INTO meme_subscriptions(source_id, kind, target_kind, name, url, enabled, auto_approve, "
-                "sync_interval_hours, license_name, license_url, license_note, created_at, updated_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "sync_interval_hours, license_name, license_url, license_note, created_at, updated_at, last_inventory, tag_mode, source_author) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (source_id, fields["kind"], fields["target_kind"], fields["name"], fields["url"],
                  fields["enabled"], fields["auto_approve"], fields["sync_interval_hours"],
-                 fields["license_name"], fields["license_url"], fields["license_note"], now, now),
+                 fields["license_name"], fields["license_url"], fields["license_note"], now, now, fields["last_inventory"], fields["tag_mode"], fields["source_author"]),
             )
         return format_source_row(self.store.one("SELECT * FROM meme_subscriptions WHERE source_id=?", (source_id,)))
 
@@ -573,7 +666,7 @@ class MemeHarvester(HarvestQueue):
         updates = validate_subscription_patch(row, patch, time.time())
         revoke = any(
             key in updates and updates[key] != row[key]
-            for key in ("enabled", "auto_approve", "license_name", "license_url", "license_note")
+            for key in ("enabled", "auto_approve", "license_name", "license_url", "license_note", "tag_mode", "source_author")
         )
         if revoke:
             updates.update(auth_revision=row["auth_revision"] + 1, last_cursor="", last_etag="", last_synced_at=None)
@@ -582,6 +675,9 @@ class MemeHarvester(HarvestQueue):
             self.store.db.execute(f"UPDATE meme_subscriptions SET {cols} WHERE source_id=?", (*updates.values(), source_id))
             if revoke:
                 self.catalog.revoke_source(source_id)
+        if revoke:
+            apply_snapshot(self,source_id,{})
+            self.store.execute("UPDATE meme_subscriptions SET revision_delta=? WHERE source_id=?",("{}",source_id))
         return format_source_row(self.store.one("SELECT * FROM meme_subscriptions WHERE source_id=?", (source_id,)))
 
     def delete_source(self, source_id: str) -> dict:
@@ -592,6 +688,8 @@ class MemeHarvester(HarvestQueue):
         with self.store.db:
             self.store.db.execute("DELETE FROM meme_harvest_queue WHERE subscription_id=?", (source_id,))
             self.store.db.execute("DELETE FROM meme_subscriptions WHERE source_id=?", (source_id,))
+            self.store.db.execute("DELETE FROM meme_source_items WHERE source_id=?", (source_id,))
+            self.store.db.execute("UPDATE meme_inbox SET status='withdrawn',review_reason='订阅已撤回，不可再核准' WHERE subscription_id=? AND status='pending'",(source_id,))
             self.catalog.revoke_source(source_id)
         return {"source_id": source_id, "deleted": True}
 
@@ -602,7 +700,9 @@ class MemeHarvester(HarvestQueue):
                 raise LookupError("未找到该订阅源")
             if not row["enabled"]:
                 return {"source_id": source_id, "status": "disabled"}
-            sub = self._format_source_row(row) | {"auth_revision": row["auth_revision"]}
+            sub = self._format_source_row(row) | {
+                "auth_revision": row["auth_revision"], "last_inventory": row["last_inventory"],
+            }
             try:
                 return await self._sync_via_plugin(sub)
             except Exception as err:
@@ -628,7 +728,7 @@ class MemeHarvester(HarvestQueue):
             "sources": results, "queue": queue,
             "auto_approved": sum(result.get("auto_approved", 0) for result in results),
             "added_inbox": queue["added_inbox"] + sum(result.get("added_inbox", 0) for result in results),
-        }
+        } | summarize_source_revisions(results)
 
     @staticmethod
     def _format_inbox_row(row: dict) -> dict:
@@ -700,9 +800,11 @@ class MemeHarvester(HarvestQueue):
     ) -> dict:
         target_char_id = self._resolved_character_id(character_id)
         async with self._inbox_lock:
-            row = self.store.one("SELECT * FROM meme_inbox WHERE item_id=? AND status='pending'", (item_id,))
+            row = self.store.one("SELECT * FROM meme_inbox WHERE item_id=? AND status IN ('pending','withdrawn')", (item_id,))
             if row is None or not self._visible_inbox(row):
                 raise LookupError("未找到待审表情或该条目已处理")
+            if row["status"] == "withdrawn":
+                raise ValueError("该订阅素材来源修订已变化或授权已撤回")
             _, content = self._read_inbox_blob(row)
             item = self._format_inbox_row(row)
             evidence = SourceEvidence.model_validate_json(row["evidence"])
@@ -763,6 +865,7 @@ class MemeHarvester(HarvestQueue):
                 manual_fields=changes.keys(), grant=grant, verify=verify,
                 usage_scope=scope, dhash=item["dhash"],
             )
+            bind_result(self,sub_id,evidence,"registered",asset["asset_id"])
             return self._consume_inbox_row(item_id, row["blob_name"], {"item_id": item_id, "approved": True, "asset": asset})
 
     def ignore_inbox_item(self, item_id: str) -> dict:

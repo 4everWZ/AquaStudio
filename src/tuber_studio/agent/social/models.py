@@ -4,10 +4,11 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StrictBool, StringConstraints, model_validator
 
+from ...core.drawing import CreativeCall
 from ...core.inbound import InboundKind
 from ...core.interaction import Action
 from ...core.models import InteractionSignals, StrictModel
-from ...core.social import SOCIAL_VOICE_SPEED, Scope, SocialProfile
+from ...core.social import SOCIAL_VOICE_SPEED, Scope, SocialProfile, VisualObservation
 from ...persona.assets.meme_selection import CurationChoice
 
 Key = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
@@ -157,6 +158,9 @@ class SocialMessage(StrictModel):
     reply_to: str
     meme_id: str = ""
     meme_url: str = ""
+    artifact_id: str = ""
+    artifact_url: str = ""
+    visuals: list[VisualObservation] = Field(default_factory=list)
 
 
 class SocialMeme(StrictModel):
@@ -221,6 +225,7 @@ class Send(StrictModel):
     request_id: Key
     text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)] = ""
     meme_id: MemeId = ""
+    artifact_id: MemeId = ""
     reply_to: str = ""
     draft_id: str = ""
     voice: StrictBool = False
@@ -229,17 +234,22 @@ class Send(StrictModel):
 
     @model_validator(mode="after")
     def check_content(self):
-        if self.voice and (not self.text or self.meme_id or self.mention or self.quote):
+        if self.meme_id and self.artifact_id or self.artifact_id and not self.draft_id:
+            raise ValueError("原创工件须绑定原审阅草稿，不可与图库图片混用")
+        if self.voice and (not self.text or self.meme_id or self.artifact_id or self.mention or self.quote):
             raise ValueError("请填写语音口播稿，不能附带图片、提及或引用")
-        if not self.text and not self.meme_id:
+        if not self.text and not self.meme_id and not self.artifact_id:
             raise ValueError("请选择表情或填写正文")
-        if self.meme_id and (self.mention or self.quote):
+        if (self.meme_id or self.artifact_id) and (self.mention or self.quote):
             raise ValueError("此处图片不能附带引用或提及")
         return self
 
 
 class Decision(StrictModel):
-    action: Action
+    action: Action | Literal["create_image"]
+    creative_delivery: Literal["unspecified", "requested_image_only", "required_text"] = "unspecified"
+    creative_call: CreativeCall | None = None
+    request_quote: str = Field(default="", max_length=300)
     curation: CurationChoice = "auto"
     signals: InteractionSignals = Field(default_factory=InteractionSignals)
     meme_id: MemeId = ""

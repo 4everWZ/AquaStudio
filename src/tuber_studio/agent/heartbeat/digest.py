@@ -563,7 +563,8 @@ def build_daily_digest_event(
         now=now,
         limit=5,
     )
-    public_candidates = [h for h in highlights if h.get("scope") == "public" and not h.get("fictional")]
+    public_candidates = [h for h in highlights if h.get("scope") == "public" and not h.get("fictional")
+                         and (h.get("kind") != "own_post_followup" or h.get("evidence", {}).get("account_feedback_verified"))]
     obs_policy = observation_policy(store)
     illustration_candidate = _build_illustration_candidate(
         highlights,

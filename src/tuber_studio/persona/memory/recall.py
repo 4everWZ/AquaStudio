@@ -17,6 +17,7 @@ from ...core.time import day_bounds
 from ...infra.platforms.bilibili.urls import comment_href
 from .daily.models import contains_memory_credential
 from .daily.organizer_bridge import DailyMemoryOrganizerBridge
+from .daily.visibility import active_incident_refs, row_withdrawn
 from .fts_index import EpisodicFtsIndex, iter_verified_episodic_records, tokenize_cjk_for_fts
 from .observations import ObservationLedger
 
@@ -66,6 +67,10 @@ class RecallQuery(StrictModel):
     )
     root_id: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,19}$", description="已经给出的评论楼编号。")
     source_id: str | None = Field(default=None, max_length=160, description="已经知道且需要重新读取的原始来源 ID。")
+    historical_owner_statements: bool = Field(
+        default=False, description="仅号主明确回查当时原有约定或旧原话时启用；旧原话不是当前偏好。"
+    )
+
 
     @model_validator(mode="after")
     def valid_range(self):
@@ -133,6 +138,8 @@ def model_material(source, *, comment_texts=()):
             "source_url",
             "coordinates",
             "observed_at",
+            "statement_state",
+            "statement_kind",
             "receipt_id",
             "reference",
         )
@@ -219,11 +226,13 @@ def match_public_sources(sources, args, *, terms, start=None, end=None):
     return matches
 
 
-def search_public(dynamics, args, *, timezone=None):
+def search_public(dynamics, args, *, timezone=None, purpose="general"):
     """Search public recall sources without touching agent/private memory."""
+    if args.historical_owner_statements or (args.source_id or "").startswith("private-history:"):
+        return {"items": [], "state": "empty"}
     tz = timezone or resolve_timezone(dynamics)
     terms, start, end, query = parse_recall_query_bounds(args, timezone=tz)
-    sources = dynamics._sources(bound_ids=[args.source_id] if args.source_id else [], query=query)
+    sources = dynamics._sources(bound_ids=[args.source_id] if args.source_id else [], query=query, purpose=purpose)
     matches = match_public_sources(sources, args, terms=terms, start=start, end=end)
     ranked = sorted(matches.values(), key=lambda entry: (-entry[0], -entry[1], entry[2]["id"]))
     items = [source for _, _, source in ranked[:8]]
@@ -250,6 +259,12 @@ class RecallSession:
         self.selected = []
 
     def restore(self, receipts):
+        if not self.private and any(item.get("statement_kind") == "historical_owner_quote"
+                                    for receipt in receipts for item in receipt["result"]["items"]):
+            raise ValueError("号主历史原话不能进入公开回查")
+        if any(item.get("type") == "public_life_event" or str(item.get("id") or "").startswith("public-life:")
+               for receipt in receipts for item in receipt["result"]["items"]):
+            raise ValueError("此生活事件仅获准用于动态表达")
         if ObservationLedger.references_desktop(
             getattr(self.dynamics, "store", None),
             (source["id"] for receipt in receipts for source in receipt["result"]["items"]),
@@ -501,6 +516,7 @@ def _episodic_record_to_recall_item(
             return {
                 "id": rec["entry_id"],
                 "origin": "published_reply",
+                "author_origin": meta.get("author_origin", "unknown"),
                 "layer": "episodic_history",
                 "scope": "public",
                 "resource": res,
@@ -522,6 +538,8 @@ def _episodic_record_to_recall_item(
             "comment_id": str(meta.get("comment_id") or ""),
             "author_name": author_name or author_uid or "未知作者",
             "author_uid": author_uid or None,
+            **({"author_origin": meta.get("author_origin", "unknown")}
+               if author_uid and account_id and author_uid == account_id else {}),
             "account_relation": (
                 ("same_account" if author_uid == account_id else "other_account")
                 if author_uid and account_id
@@ -759,8 +777,9 @@ def recall_history(
         cols = {col[1] for col in store.db.execute("PRAGMA table_info(daily_highlights)")}
         ev_col = "source_evidence" if "source_evidence" in cols else "NULL AS source_evidence"
         ref_col = "source_ref" if "source_ref" in cols else "'' AS source_ref"
+        public_col = "public_sources" if "public_sources" in cols else "'[]' AS public_sources"
         sql = (
-            f"SELECT id, character_id, highlight_date, category, headline, {ref_col}, quote, anecdote, {ev_col}, "
+            f"SELECT id, character_id, highlight_date, category, headline, {ref_col}, quote, anecdote, {ev_col}, {public_col}, "
             "created_at, updated_at FROM daily_highlights WHERE status='active' AND updated_at>=?"
         )
         params: list[Any] = [cutoff]
@@ -777,7 +796,18 @@ def recall_history(
             op_acct = proof.get("operation_account_id")
             if acct and op_acct is not None and str(op_acct) != acct:
                 continue
-            public = _public_highlight(row, proof)
+            if row_withdrawn(store, acct, row, proof):
+                if scope_str != "public" or row["category"] != "public_incident":
+                    continue
+                # A mixed legacy incident's synthesized note cannot be reused.
+                # Independently surviving original quotations remain recallable.
+                refs = active_incident_refs(store, acct, json.loads(row["public_sources"] or "[]"))
+                if not refs:
+                    continue
+                public = {"text": "公开事件的原评论摘录：" + "；".join(f"「{ref['quote'][:150]}」" for ref in refs[:2]),
+                          "material_kind": "public_incident"}
+            else:
+                public = _public_highlight(row, proof)
             if scope_str == "public" and not public:
                 continue
             note = (public["text"] if scope_str == "public" else

@@ -9,19 +9,19 @@ import time
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from ....core.comment_lifecycle import withdrawal_keys
 from ....core.store import dump as dump_memory
 from ....core.time import _parse_unix_ts
 from .. import sources as memory_sources
 from ..activity_gaps import LONG_GAP_SECONDS
 from .models import (
-    _PUBLIC_MEMORY_SOURCE,
     ANECDOTE_CATEGORIES,
     HIGHLIGHT_ACCOUNT_FILTER,
     HIGHLIGHT_CATEGORIES,
     HIGHLIGHT_STATUSES,
-    contains_memory_credential,
 )
 from .scoring import extract_recall_keywords, is_retrospective_query, score_highlight_match
+from .visibility import active_incident_refs, row_withdrawn
 
 
 class DailyMemoryRepository:
@@ -152,6 +152,15 @@ class DailyMemoryRepository:
         ))
 
     def history_turn_available(self, scope, key, owner):
+        if key.startswith("turn:"):
+            request_id = key.removeprefix("turn:")
+            for table, query in (
+                ("operator_chat_cleared_requests", "SELECT 1 FROM operator_chat_cleared_requests WHERE request_id=?"),
+                ("memory_episodic_tombstones", "SELECT 1 FROM memory_episodic_tombstones "
+                 "WHERE source_kind='owner_chat_turn' AND source_key=?"),
+            ):
+                if memory_sources.has_table(self.store.db, table) and self.store.one(query, (request_id,)):
+                    return False
         return not (self.source_deleted(scope, key, owner) or self.store.one(
             "SELECT 1 FROM superseded_private_turns WHERE character=? AND account=? AND version=? AND source_key=?",
             (scope[1], scope[0], scope[2], key)))
@@ -282,11 +291,11 @@ class DailyMemoryRepository:
             )["id"]
         )
 
-    def context(self, character, query_text="", *, video_id=None, thread_id=None, comment_id=None):
+    def context(self, character, query_text="", *, video_id=None, thread_id=None, comment_id=None, account_id=None):
         """Recall factual experiences by their public floor, or relevant conversation text."""
         result = []
         query_words = extract_recall_keywords(query_text)
-        sources = self.public_incident_sources(character["id"], character["version"])
+        sources = self.public_incident_sources(character["id"], character["version"], account_id=account_id)
         sources.extend(self.public_experience_sources(character["id"], character["version"]))
         for source in sources:
             linked = any(
@@ -331,7 +340,7 @@ class DailyMemoryRepository:
         zone = self.store.get("browsing_policy", {}).get("business_timezone", "Asia/Taipei")
         return datetime.datetime.fromtimestamp(now, ZoneInfo(zone)).date().isoformat()
 
-    def public_incident_sources(self, character_id, character_version, *, material_query=None, bound_ids=()):
+    def public_incident_sources(self, character_id, character_version, *, material_query=None, bound_ids=(), account_id=None):
         where, args = material_query.sql(
             "headline||' '||COALESCE(public_sources,'')", "created_at",
             "json_extract(public_sources,'$[0].bvid')", "json_extract(public_sources,'$[0].thread_id')",
@@ -344,10 +353,9 @@ class DailyMemoryRepository:
             (character_id, character_version, dump_memory(bound_ids), *args, dump_memory(bound_ids)),
         )
         result = []
+        withdrawals = withdrawal_keys(self.store, account_id)
         for row in rows:
-            sources = [ref for ref in json.loads(row["public_sources"] or "[]")
-                       if _PUBLIC_MEMORY_SOURCE.fullmatch(ref.get("url") or "")
-                       and ref.get("quote") and not contains_memory_credential(ref["quote"])]
+            sources = active_incident_refs(self.store, account_id, json.loads(row["public_sources"] or "[]"), keys=withdrawals)
             if not sources:
                 continue
             result.append({
@@ -532,6 +540,7 @@ class DailyMemoryRepository:
         limit: int = 2,
         max_tokens: int = 160,
         include_incidents: bool = True,
+        account_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Retrieve bounded, active anecdotes for prompt injection.
 
@@ -542,7 +551,7 @@ class DailyMemoryRepository:
 
         rows = self.store.all(
             """
-            SELECT id, highlight_date, category, headline, source_user, quote, anecdote, tags,source_ref,source_evidence,character_id
+            SELECT id, highlight_date, category, headline, source_user, quote, anecdote, tags,source_ref,source_evidence,character_id,public_sources
             FROM daily_highlights
             WHERE character_id = ? AND character_version = ? AND status = 'active'
               AND highlight_date >= ?
@@ -558,7 +567,7 @@ class DailyMemoryRepository:
         scored = []
         for row in rows:
             proof = self._source_evidence(row)
-            if not proof or proof.get("memory_kind"):
+            if not proof or proof.get("memory_kind") or row_withdrawn(self.store, account_id, row, proof):
                 continue
             if (row.get("source_ref") or "").startswith(("operator-public:", "system:downtime:")):
                 continue  # Only the relevant public-experience path recalls these facts.
@@ -616,6 +625,7 @@ class DailyMemoryRepository:
         exclude_ids: set[int] | None = None,
         max_chars: int = 70,
         min_score: int = 3,
+        account_id: str | None = None,
     ) -> dict[str, Any] | None:
         """Passive fallback retrieval for archived or older highlights when user asks retrospective questions.
 
@@ -650,7 +660,8 @@ class DailyMemoryRepository:
             if row["id"] in exclude or row["category"] == "public_incident":
                 continue
             proof = self._source_evidence(row)
-            if not proof or proof.get("operation_sources") or proof.get("memory_kind"):
+            if (not proof or proof.get("operation_sources") or proof.get("memory_kind")
+                    or row_withdrawn(self.store, account_id, row, proof)):
                 continue
             score = score_highlight_match(row, keywords, query_text)
             if score > best_score:
@@ -702,7 +713,7 @@ class DailyMemoryRepository:
         query = f"""
             SELECT id, character_id, character_version, highlight_date, category,
                    headline, source_ref, source_user, quote, anecdote, tags, status,
-                   created_at, updated_at, incident_key, public_sources
+                   created_at, updated_at, incident_key, public_sources, source_evidence
             FROM daily_highlights
             WHERE {" AND ".join(clauses)}
               AND CASE WHEN json_valid(source_evidence) THEN json_extract(source_evidence,'$.memory_kind') END IS NULL
@@ -714,6 +725,8 @@ class DailyMemoryRepository:
         result = []
         for r in rows:
             item = dict(r)
+            item["source_withdrawn"] = row_withdrawn(self.store, account_id, item)
+            item.pop("source_evidence", None)
             item["tags"] = json.loads(item["tags"] or "[]")
             item["public_sources"] = json.loads(item["public_sources"] or "[]")
             result.append(item)

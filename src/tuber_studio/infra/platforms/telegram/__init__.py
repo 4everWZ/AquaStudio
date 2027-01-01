@@ -7,6 +7,7 @@ import re
 import secrets
 
 from tuber_studio.core.inbound import InboundKind
+from tuber_studio.core.models import MAX_MEME_BYTES
 from tuber_studio.core.plugins import PluginMeta
 from tuber_studio.core.social import (
     MAX_SOCIAL_VOICE_BYTES,
@@ -14,16 +15,19 @@ from tuber_studio.core.social import (
     BeforeSend,
     Delivery,
     Inbound,
+    InboundVisual,
     Login,
     LoginField,
     Outbound,
     SessionExpired,
     SocialAdapter,
     SocialProfile,
+    VisualInput,
     VoiceInput,
     Webhook,
 )
 
+from ...image_representation import static_webp_dimensions
 from ..social_http import SocialHTTP, TransportError, download_media, required
 
 _API = "https://api.telegram.org"
@@ -57,7 +61,7 @@ def _is_group_mentioned(session: dict, msg: dict, text: str) -> bool:
     reply = msg.get("reply_to_message")
     if isinstance(reply, dict) and str((reply.get("from") or {}).get("id") or "") == bot_id and bot_id:
         return True
-    for entity in msg.get("entities") or ():
+    for entity in msg.get("entities") or msg.get("caption_entities") or ():
         if not isinstance(entity, dict):
             continue
         kind = entity.get("type")
@@ -154,6 +158,11 @@ def _decode_membership(update_id: int, member_update: dict) -> Inbound | None:
     )
 
 
+def _visual_size(source):
+    size = source.get("file_size")
+    return size is None or type(size) is int and 0 <= size <= MAX_MEME_BYTES
+
+
 def _decode_message(session: dict, msg: dict) -> Inbound | None:
     chat = msg.get("chat")
     if not isinstance(chat, dict):
@@ -188,6 +197,8 @@ def _decode_message(session: dict, msg: dict) -> Inbound | None:
     reply_obj = msg.get("reply_to_message")
     quote = str(reply_obj["message_id"]) if isinstance(reply_obj, dict) and reply_obj.get("message_id") else ""
     text = msg.get("text") if isinstance(msg.get("text"), str) else ""
+    if not text and isinstance(msg.get("caption"), str):
+        text = msg["caption"]
     voice_obj = msg.get("voice") if isinstance(msg.get("voice"), dict) else None
     is_voice = bool(
         not is_service
@@ -196,7 +207,25 @@ def _decode_message(session: dict, msg: dict) -> Inbound | None:
         and isinstance(voice_obj.get("file_id"), str)
         and voice_obj["file_id"].strip()
     )
-    if not text and not is_voice:
+    visuals = []
+    visual_sources = []
+    if not is_service and not is_voice:
+        photos = msg.get("photo")
+        sticker = msg.get("sticker")
+        animation = msg.get("animation")
+        for kind, source in (
+            ("image", next((p for p in reversed(photos) if isinstance(p, dict) and _visual_size(p)), None) if isinstance(photos, list) else None),
+            ("sticker", sticker), ("animation", animation),
+        ):
+            if not isinstance(source, dict) or not isinstance(source.get("file_id"), str) or not source["file_id"]:
+                continue
+            supported = (kind == "image" or kind == "sticker" and not (source.get("is_animated") or source.get("is_video"))
+                or kind == "animation" and source.get("mime_type") == "image/gif")
+            supported = bool(supported and _visual_size(source))
+            hint = str(source.get("emoji") or "")[:80] if kind == "sticker" else ""
+            visuals.append(InboundVisual(kind=kind, hint=hint, readable=supported))
+            visual_sources.append({"file_id": source["file_id"]} if supported else {})
+    if not text and not is_voice and not visuals:
         return None
     context: dict = {
         "chat_id": peer_id,
@@ -205,6 +234,8 @@ def _decode_message(session: dict, msg: dict) -> Inbound | None:
         "sender_uid": sender_id,
         "sender_name": _display_name(sender_obj or {}),
     }
+    if visuals:
+        context["visual_sources"] = visual_sources
     if is_voice and voice_obj:
         context["voice_source"] = {
             "file_id": voice_obj["file_id"].strip(),
@@ -219,6 +250,7 @@ def _decode_message(session: dict, msg: dict) -> Inbound | None:
         name=_display_name(sender_obj or {}),
         text="" if is_voice else text,
         voice=is_voice,
+        visuals=visuals,
         mentioned=_is_group_mentioned(session, msg, text) if scope == "group" else False,
         quote=quote,
         forwarded=forwarded,
@@ -243,6 +275,7 @@ def _decode_update(session: dict, update: dict) -> Inbound | None:
 class TelegramChannel(SocialAdapter):
     meta = PluginMeta(id="telegram", name="Telegram 机器人", domain="channel", capabilities=["social"])
     image_mimes = ("image/png", "image/jpeg", "image/gif", "image/webp")
+    supports_meme_credit = True
 
     def __init__(self, transport=None):
         self.http = SocialHTTP(transport)
@@ -279,6 +312,8 @@ class TelegramChannel(SocialAdapter):
                 "gif_group",
                 "voice_direct",
                 "voice_group",
+                "receive_visual_direct",
+                "receive_visual_group",
                 "receive_voice_direct",
                 "receive_voice_group",
                 "inline_buttons",
@@ -365,8 +400,7 @@ class TelegramChannel(SocialAdapter):
         event = _decode_update(session, update)
         return Webhook(events=[event] if event else [], status=200, body={"ok": True})
 
-    async def download_voice(self, session: dict, context: dict) -> VoiceInput:
-        source = context.get("voice_source")
+    async def _download_file(self, session, source, limit):
         if not isinstance(source, dict) or not isinstance(source.get("file_id"), str) or not source["file_id"]:
             raise ValueError("Telegram 语音来源无效")
         token = required(session, "bot_token")
@@ -384,9 +418,16 @@ class TelegramChannel(SocialAdapter):
         content = await download_media(
             self.http.transport,
             f"{_API}/file/bot{token}/{file_path}",
-            limit=MAX_SOCIAL_VOICE_BYTES,
+            limit=limit,
         )
-        return VoiceInput(content=content)
+        return content
+
+    async def download_voice(self, session: dict, context: dict) -> VoiceInput:
+        return VoiceInput(content=await self._download_file(session, context.get("voice_source"), MAX_SOCIAL_VOICE_BYTES))
+
+    async def download_visual(self, session: dict, context: dict, index: int) -> VisualInput:
+        sources = context.get("visual_sources") or []
+        return VisualInput(content=await self._download_file(session, sources[index], MAX_MEME_BYTES))
 
     async def answer_callback(self, session: dict, callback_query_id: str, text: str = "") -> None:
         if not callback_query_id:
@@ -402,6 +443,11 @@ class TelegramChannel(SocialAdapter):
     async def send(self, session: dict, message: Outbound, before_send: BeforeSend) -> Delivery:
         if not self.accepts_content(message):
             return Delivery(state="rejected", reason="Telegram 不支持当前消息内容组合")
+        if message.image and message.image.mime == "image/webp":
+            try:
+                static_webp_dimensions(message.image.content)
+            except ValueError:
+                return Delivery(state="rejected", reason="Telegram 不能按静态图片发送动画 WebP")
         if not _CHAT_ID_RE.fullmatch(message.peer):
             return Delivery(state="rejected", reason="Telegram 会话编号格式无效")
         token = required(session, "bot_token")
@@ -437,6 +483,8 @@ class TelegramChannel(SocialAdapter):
                     message.image.mime, "bin"
                 )
                 form = {"chat_id": message.peer}
+                if message.image.credit:
+                    form["caption"] = message.image.credit
                 files = {field: (f"image.{ext}", message.image.content, message.image.mime)}
                 status, data = await self.http.request(
                     "POST",
@@ -477,6 +525,18 @@ class TelegramChannel(SocialAdapter):
             return Delivery(state="uncertain", reason="Telegram 服务暂不可用，结果待核对")
         result = data.get("result") if isinstance(data.get("result"), dict) else None
         if status == 200 and data.get("ok") is True and result and result.get("message_id") is not None:
+            if message.image:
+                if message.image.mime == "image/gif":
+                    visual = result.get("animation")
+                    identified = isinstance(visual, dict) and bool(visual.get("file_id"))
+                else:
+                    photos = result.get("photo")
+                    identified = isinstance(photos, list) and any(
+                        isinstance(photo, dict) and bool(photo.get("file_id")) for photo in photos)
+                if not identified or str((result.get("chat") or {}).get("id") or "") != message.peer:
+                    return Delivery(state="uncertain", receipt=str(result["message_id"]), reason="Telegram 未核实实际图片类型或会话")
+                if message.image.credit and result.get("caption") != message.image.credit:
+                    return Delivery(state="uncertain", receipt=str(result["message_id"]), reason="Telegram 未核实图片署名")
             if mention_label:
                 verified = str((result.get("chat") or {}).get("id") or "") == message.peer and any(
                     isinstance(entity, dict) and entity.get("type") == "text_mention"
@@ -492,6 +552,11 @@ class TelegramChannel(SocialAdapter):
                     return Delivery(state="uncertain", receipt=str(result["message_id"]), reason="Telegram 未核实原消息的真实提及")
             return Delivery(state="verified", receipt=str(result["message_id"]))
         if 400 <= status < 500 or data.get("ok") is False:
+            # A direct send's explicit API description distinguishes a user
+            # blocking this bot from all other Forbidden responses.
+            if (message.scope == "direct" and status == 403 and data.get("error_code") == 403
+                    and data.get("description") == "Forbidden: bot was blocked by the user"):
+                return Delivery(state="rejected", reason="Telegram 对端已阻断联系", contact_stop="blocked")
             return Delivery(state="rejected", reason=f"Telegram 拒绝发送（{data.get('error_code', status)}）")
         return Delivery(state="uncertain", reason="Telegram 回执不完整")
 

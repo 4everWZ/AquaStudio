@@ -128,7 +128,10 @@ def register_http_middleware(app, auth: AuthContext, sessions, *, call_guards=No
             if not auth.same_origin(request):
                 return error_response(403, code="CROSS_ORIGIN_FORBIDDEN", message="跨站写入被拒绝")
             uploading = path == "/api/v1/live/uploads" and request.method == "POST"
-            meme_upload = path == "/api/v1/persona/memes" and request.method == "POST"
+            meme_upload = request.method == "POST" and (
+                path == "/api/v1/persona/memes"
+                or re.fullmatch(r"/api/v1/operations/dynamics/posts/\d+/original-image", path)
+            )
             video_job_upload = request.method == "POST" and bool(VIDEO_JOB_UPLOAD_PATH.fullmatch(path))
             video_plan_upload = request.method == "POST" and path == "/api/v1/operations/videos/plan"
             limit = (

@@ -8,6 +8,7 @@ from ...core.identity import runtime_identity
 from ...core.store import dump
 from ...core.text import comment_body_issue
 from ...persona.interaction import public_appreciation, public_disapproval
+from .comment_review import REVIEW_REASON, comment_review
 from .comment_topics import plan_topic
 from .control import canonical_intent, comment_resource
 from .draft_governance import register_draft
@@ -29,6 +30,7 @@ class IntentCreationMixin:
         *,
         transaction_owned=False,
         source_pipeline=None,
+        owner_reviewed_literal=False,
     ):
         store = self.browsing.store
         delegated = bool(target.get("delegation_id"))
@@ -124,6 +126,12 @@ class IntentCreationMixin:
             if kind in _COMMENT_KINDS
             else None
         )
+        if kind in _COMMENT_KINDS:
+            risk = comment_review(store, row["account_id"], target.get("bvid"), response.text, kind=kind)
+            if risk["flagged"]:
+                target["avalon_risk"] = risk
+                if not (delegated and owner_reviewed_literal):
+                    body_issue = body_issue or REVIEW_REASON
         auto = (
             not row["preview"]
             and not delegated

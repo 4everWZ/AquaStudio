@@ -52,11 +52,54 @@ __all__ = [
 ]
 
 
+def historical_query(args):
+    return args.historical_owner_statements or (args.source_id or "").startswith("private-history:")
+
+
+def historical_owner_items(runtime, args):
+    if not history_preference(runtime)["history_enabled"]:
+        return []
+    timezone = resolve_timezone(getattr(runtime, "browsing", None))
+    terms, start, end, query = parse_recall_query_bounds(args, timezone=timezone)
+    if args.source_id:
+        query = MaterialFilter((), start, end, args.resource, args.root_id)
+    scope = runtime.memory_organizer.scope()
+    rows = runtime.daily_memory.historical_owner_statements(scope, query, source_id=args.source_id)
+    return [{
+        "id": row["history_id"], "type": "private_memory", "text": row["quote"],
+        "statement_kind": "historical_owner_quote",
+        "statement_state": "current" if row["current"] else "superseded",
+        "source_key": row["source_key"], "observed_at": row["observed_at"], "revision": row["revision"],
+    } for row in rows]
+
+
 def check_sources(dynamics, items):
+    runtime = dynamics.runtime
+    for item in items:
+        if item.get("statement_kind") != "historical_owner_quote":
+            identity = str(item.get("id") or "")
+            if item.get("type") == "private_memory" and identity.startswith("private-memory:"):
+                key = item.get("source_key")
+                if not key or not identity[15:].isdecimal():
+                    continue
+                memory, scope = runtime.daily_memory, runtime.memory_organizer.scope()
+                rows = memory.organized(scope, item_id=int(identity[15:]))
+                if (not rows or rows[0]["status"] != "active" or rows[0]["revision"] != item.get("revision")
+                        or not memory.owner_projection(rows[0])
+                        or not any(hit["id"] == rows[0]["id"] and hit["source_key"] == key
+                                   and hit["quote"] == item["text"]
+                                   for hit in memory.lookup_source(scope, "operator", key))):
+                    raise ValueError("引用的记忆来源已变化")
+            continue
+        matches = historical_owner_items(dynamics.runtime, RecallQuery(
+            historical_owner_statements=True, source_id=item["id"],
+        ))
+        if item not in matches:
+            raise ValueError("历史原话、当前版本或读取权限已变化")
     public = [item for item in items if item["type"] != "private_memory"]
     char = dynamic_character(dynamics)
     if public and not dynamic_valid_sources(
-        dynamics, {"character_id": char["id"], "character_version": char["version"], "sources": public}
+        dynamics, {"character_id": char["id"], "character_version": char["version"], "sources": public}, purpose="general"
     ):
         raise ValueError("引用的素材或授权已变化")
 
@@ -72,8 +115,11 @@ def validate_read(dynamics, receipt):
     check_sources(dynamics, receipt["items"])
 
 
-def search(dynamics, args, *, private=False):
+def search(dynamics, args, *, private=False, allow_historical=False):
     runtime = dynamics.runtime
+    if historical_query(args):
+        items = historical_owner_items(runtime, args) if private and allow_historical else []
+        return {"items": items, "state": "ok" if items else "empty"}
     browsing = getattr(runtime, "browsing", None)
     if browsing is not None:
         tz = resolve_timezone(dynamics)
@@ -106,7 +152,7 @@ def search(dynamics, args, *, private=False):
         if runtime.daily_memory.preference(scope)["enabled"]:
             for row in candidates:
                 anchor = row["source"].get("thread") or {}
-                seen_at = row.get("created_at") or row["updated_at"]
+                seen_at = row["source"]["at"] if row["memory_kind"] == "private" else (row.get("created_at") or row["updated_at"])
                 if (
                     args.resource and anchor.get("resource") != args.resource
                     or args.root_id and str(anchor.get("root_id")) != args.root_id

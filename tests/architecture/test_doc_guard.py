@@ -2,7 +2,7 @@
 
 import pytest
 
-from tools.ci.doc_guard.checks import check, check_domains, check_handoff, check_plan
+from tools.ci.doc_guard.checks import check, check_deployment, check_domains, check_handoff, check_plan
 from tools.ci.doc_guard.contracts import Routes
 from tools.ci.doc_guard.markdown import parse
 
@@ -91,6 +91,12 @@ def test_markdown_and_policy(tmp_path, routes):
         return list(check(tmp_path, set(corpus), routes, ["feature"], policy))
 
     assert not scan()
+    policy["documents"]["deployment_marker"] = "deployed-app"
+    assert any("deployed-app" in error for error in scan())
+    corpus["docs/transfer.md"] = corpus["docs/transfer.md"].replace(
+        "## Today", "<!-- deployed-app: 0b9be0ed -->\n\nCurrent `0b9be0ed`.\n\n## Today"
+    )
+    assert not scan()
     corpus["docs/orphan.md"] = "[escape](../../outside) [wrong case](Spec.md)"
     corpus["skills/reference.md"] += " [lost](../docs/spec.md#missing)"
     corpus["docs/spec.md"] += "\n[bad](../ignored-local.md)"
@@ -132,3 +138,36 @@ def test_plan_separates_evidence_and_unfinished_work(status, evidence, ok):
     assert bool(list(check_plan(parse("plan.md", table), evidence))) != ok
     assert list(check_plan(parse("plan.md", table.replace("状态", "旧标题")), evidence))
     assert list(check_plan(parse("plan.md", table + "\n| A | 开发中 | X | Y |"), evidence))
+
+
+@pytest.mark.parametrize(
+    ("body", "ok"),
+    [
+        ("<!-- deployed-app: 0b9be0ed -->\n\nCurrent `0b9be0ed`, rollback `79ce9a23`.", True),
+        ("当前应用：0b9be0ed。 <!-- deployed-app: 0b9be0ed -->", True),
+        ("Current `0b9be0ed`.\n\n```html\n<!-- deployed-app: 0b9be0ed -->\n```", False),
+        ("<!-- deployed-app: 0b9be0ed -->\n\nCurrent `79ce9a23`, rollback `0b9be0ed`.", False),
+        ("<!-- deployed-app: 0b9be0ed -->\n\nOverview.\n\nCurrent 0b9be0ed.", False),
+        ("<!-- deployed-app: 0b9be0ed -->\nCurrent 0b9be0ed.\n<!-- deployed-app: 0b9be0ed -->", False),
+        ("<!-- deployed-app: unknown -->\nCurrent unknown.", False),
+        ("Current `0b9be0ed`.", False),
+    ],
+)
+def test_single_deployed_application_marker_matches_opening_paragraph(body, ok):
+    path = "docs/handoff.md"
+    assert bool(list(check_deployment(path, "# Handoff\n\n" + body, path, "deployed-app"))) != ok
+
+
+@pytest.mark.parametrize(
+    ("body", "ok"),
+    [
+        ("[live](../handoff.md#current)", True),
+        ("[live](../handoff.md)\n<!-- deployed-app: 0b9be0ed -->", False),
+        ("![live](../handoff.md)", False),
+        ("`[live](../handoff.md)`", False),
+        ("[past](../old.md)", False),
+    ],
+)
+def test_plan_points_to_authoritative_deployment(body, ok):
+    errors = check_deployment("docs/plans/current.md", body, "docs/handoff.md", "deployed-app")
+    assert bool(list(errors)) != ok

@@ -226,6 +226,92 @@ describe("ChatPage", () => {
     expect(retried[0].request_id).toBe(retried[1].request_id);
   });
 
+  it("keeps the next message editable and sendable while an admitted private task keeps running", async () => {
+    const sent: string[] = [];
+    const stopped: string[] = [];
+    let admit!: (value: Response) => void;
+    let taskId = "";
+    const receipt = "我去核对原评，草稿和出处会放在这里。";
+    const question = "今天聊点什么？";
+    const done = (value: object) => sseResponse([`event: done\ndata: ${JSON.stringify(value)}\n\n`]);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/v1/agent/chat?limit=")) {
+        return Response.json({ character: "Aqua", character_id: "whale", turns: [] });
+      }
+      if (url === "/api/v1/agent/chat/stream") {
+        const { request_id, message } = JSON.parse(String(init?.body));
+        sent.push(message);
+        if (sent.length === 1) {
+          taskId = request_id;
+          return new Promise<Response>((resolve) => { admit = resolve; });
+        }
+        return done({ request_id, reply_text: "聊海边吧。", reply_format: "plain" });
+      }
+      if (url.includes("stop-generation")) stopped.push(url);
+      return url.includes("/events") ? new Response(null, { status: 404 }) : Response.json({});
+    }));
+    const { container } = render(<AppSessionProvider value={makeSession()}><ChatPage /></AppSessionProvider>);
+    const input = container.querySelector<HTMLTextAreaElement>("#operator-chat-input")!;
+    const form = container.querySelector<HTMLFormElement>("#operator-chat-form")!;
+    const draft = "帮我查这条原评用的资料，拟一条回复，先别发";
+    fireEvent.change(input, { target: { value: draft } });
+    fireEvent.submit(form);
+    await waitFor(() => expect(sent).toEqual([draft]));
+    fireEvent.change(input, { target: { value: question } });
+    await act(async () => {
+      admit(done({ request_id: taskId, reply_text: receipt, reply_format: "plain",
+        card: { type: "agent_task", data: { id: taskId, status: "running", steps: [] } } }));
+    });
+    expect(await screen.findByText("可以继续聊天，结果会回到这里")).toBeInTheDocument();
+    expect(input).toHaveValue(question);
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    expect(await screen.findByText("聊海边吧。")).toBeInTheDocument();
+    expect(screen.getByText("可以继续聊天，结果会回到这里")).toBeInTheDocument();
+    expect(sent).toEqual([draft, question]);
+    expect(stopped).toEqual([]);
+  });
+
+  it("admits an unrelated second message before the first stream finishes and replies to the original answer", async () => {
+    const sent: Array<{request_id: string; message: string; reply_to_message_id?: string}> = [];
+    let finishA!: (response: Response) => void;
+    const done = (request_id: string, text: string) =>
+      sseResponse([`event: done\ndata: ${JSON.stringify({ request_id, reply_text: text, reply_format: "plain" })}\n\n`]);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/v1/agent/chat?limit=")) {
+        return Response.json({ character: "Aqua", character_id: "whale", turns: [] });
+      }
+      if (url === "/api/v1/agent/chat/stream") {
+        const request = JSON.parse(String(init?.body));
+        sent.push(request);
+        if (request.message === "A") return new Promise<Response>((resolve) => { finishA = resolve; });
+        return done(request.request_id, request.message + " answered");
+      }
+      return url.includes("/events") ? new Response(null, { status: 404 }) : Response.json({});
+    }));
+    const { container } = render(<AppSessionProvider value={makeSession()}><ChatPage /></AppSessionProvider>);
+    const input = container.querySelector<HTMLTextAreaElement>("#operator-chat-input")!;
+    const say = (text: string) => {
+      fireEvent.change(input, { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    };
+    say("A");
+    await waitFor(() => expect(sent).toHaveLength(1));
+    say("B");
+    expect(await screen.findByText("B answered")).toBeInTheDocument();
+    const turns = () => [...container.querySelectorAll<HTMLElement>("[data-request-id]")].map((row) => row.dataset.requestId);
+    expect(turns()).toEqual(sent.map((request) => request.request_id));
+    await act(async () => finishA(done(sent[0].request_id, "A answered")));
+    expect(await screen.findByText("A answered")).toBeInTheDocument();
+    expect(turns()).toEqual(sent.map((request) => request.request_id));
+    const anchor = container.querySelector<HTMLElement>(`[data-request-id="${sent[0].request_id}"]`)!;
+    fireEvent.click([...anchor.querySelectorAll("button")].find((button) => button.textContent === "回复这条答复")!);
+    say("展开");
+    await waitFor(() => expect(sent[2].reply_to_message_id).toBe("assistant:" + sent[0].request_id));
+    expect(sent[2].request_id).not.toBe(sent[0].request_id);
+  });
+
   it("renders tool_activity capsules, clickable memory_updated pill dispatching aqua:open-manage-memories, and calm delegation statuses", async () => {
     const memoryEvents: Array<Record<string, unknown>> = [];
     const onMemoryOpen = (event: Event) => {
@@ -703,11 +789,9 @@ describe("ChatPage", () => {
     fireEvent.submit(container.querySelector<HTMLFormElement>("#operator-chat-form")!);
 
     const sendBtn = container.querySelector<HTMLButtonElement>("#operator-chat-send")!;
-    await waitFor(() => {
-      expect(sendBtn.dataset.generating).toBe("true");
-    });
-
-    fireEvent.click(sendBtn);
+    const stopBtn = await screen.findByRole("button", { name: "停止生成" });
+    expect(sendBtn.getAttribute("aria-label")).toBe("发送");
+    fireEvent.click(stopBtn);
 
     await waitFor(() => {
       expect(container.querySelector("#operator-chat-progress")!.textContent).toBe("已停止生成。");

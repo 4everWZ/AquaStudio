@@ -11,6 +11,7 @@ from ....core.video_creation import Creator, Topic
 from ....persona.memory.daily.models import contains_memory_credential
 from ....persona.self_model import build_self_model_system_message
 from ..remotion_assets import assert_public_texts
+from .audience import assert_feedback_source
 from .experiments import Experiments
 from .feedback import Feedback
 from .models import EditorialChoice
@@ -93,6 +94,17 @@ class VideoEvolution(Experiments, Feedback):
             }
             if articles := getattr(self.runtime, "articles", None):
                 used.update(articles.used(scope))
+            # A new card does not turn an already handled public comment into
+            # a fresh creative assignment for the same character/account.
+            used.update(r["topic_id"] for r in self.store.all(
+                "SELECT topic_id FROM video_topic_choices WHERE account_id=? AND character_id=? "
+                "AND topic_id LIKE 'response:%'", scope.key()[:2],
+            ))
+            if getattr(self.runtime, "articles", None):
+                used.update(r["source_id"] for r in self.store.all(
+                    "SELECT source_id FROM articles WHERE account_id=? AND character_id=? "
+                    "AND source_id LIKE 'response:%'", scope.key()[:2],
+                ))
         found = {}
         for plugin in registry.enabled_plugins():
 
@@ -104,6 +116,10 @@ class VideoEvolution(Experiments, Feedback):
                 continue
             for topic in result.result:
                 if topic.id in used or topic.id in found:
+                    continue
+                if unused and topic.kind == "feedback" and not topic.feedback_binding:
+                    # Older manually collected samples remain reviewable, but
+                    # cannot become autonomous work without an original floor.
                     continue
                 try:
                     self.public([topic.topic, topic.evidence], [topic.id])
@@ -158,6 +174,8 @@ class VideoEvolution(Experiments, Feedback):
                 or memory["content"][:1000] != source["evidence"]
             ):
                 raise ValueError("选题记忆已更新或不再公开")
+        if binding := source.get("feedback_binding"):
+            assert_feedback_source(self.store, self.scope(), source["id"], binding)
         self.public([source["topic"], source["evidence"]], [source["id"]])
 
     async def choose(self, topics):
@@ -169,6 +187,11 @@ class VideoEvolution(Experiments, Feedback):
             or not callable(getattr(llm, "generate_json", None))
             or (all(t.clip_id for t in topics) and not self.skill.environment_status()["omni_llm"]["ready"])
         ):
+            # Feedback alone is not an instruction to produce something.
+            # Without an editorial decision, leave it in the source shelf.
+            topics = [t for t in topics if t.kind != "feedback"]
+            if not topics:
+                return None
             return EditorialChoice(
                 id=topics[0].id,
                 channel="article" if assess_editorial_channel(
@@ -209,6 +232,8 @@ class VideoEvolution(Experiments, Feedback):
         if (articles := getattr(self.runtime, "articles", None)) and topic.id in articles.used(scope):
             raise ValueError("已有同题长图文，请补充新依据后另立选题")
         self._verify_interest(topic.id, topic.interest_version)
+        if topic.feedback_binding:
+            assert_feedback_source(self.store, scope, topic.id, topic.feedback_binding)
         key = (scope, topic.id)
         existing = self.store.one(
             "SELECT job_id FROM video_topic_choices WHERE account_id=? AND character_id=? "
@@ -246,14 +271,17 @@ class VideoEvolution(Experiments, Feedback):
                     result = await self.skill.plan_video_script(args, watched=topic.watched)
                 else:
                     args["brief_text"] = topic.evidence
-                    result = await self.skill.plan_video_script(args, creative_brief=topic.model_dump() | {"memory_id": topic.memory_id})
+                    result = await self.skill.plan_video_script(args, creative_brief=topic.model_dump() | {
+                        "memory_id": topic.memory_id, "source_url": topic.feedback_binding.get("url"),
+                    }, review_only=bool(topic.feedback_binding))
             return self.bind(scope, topic, result, choice)
         finally:
             self.inflight.discard(key)
 
     def bind(self, scope, topic, result, choice):
         snapshot = topic.model_dump() | {"story_audit": topic.story_audit, "memory_id": topic.memory_id,
-                                          "interest_version": topic.interest_version}
+                                          "interest_version": topic.interest_version,
+                                          "feedback_binding": topic.feedback_binding}
         with self.store._lock, self.store.db:
             self.store.db.execute(
                 "INSERT INTO video_topic_choices VALUES(?,?,?,?,?,?,?,?)",

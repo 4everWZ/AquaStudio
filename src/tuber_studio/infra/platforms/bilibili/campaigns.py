@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from ....core.campaigns import CampaignOffer, CampaignReceipt
 from ....core.models import content_hash
+from .public_activity_catalog import read_public_activity_catalog
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,9 @@ class CampaignRoute:
 
 
 class BilibiliCampaigns:
+    async def public_video_activity_catalog(self, labels, *, cut):
+        return await read_public_activity_catalog(labels, cut=cut)
+
     def configure_campaigns(self, adapter_provider, notice_provider):
         self.adapter_provider = adapter_provider
         self.campaign_notices = notice_provider

@@ -215,7 +215,7 @@ export function MemoryUpdatedPill({ updates }: { updates: MemoryUpdatedItem[] })
 export interface AssistantAnswerProps {
   turn: Pick<
     ChatTurn,
-    "reply_text" | "reply_format" | "reply_sections" | "sources" | "tool_activities" | "memory_updates"
+    "reply_text" | "reply_format" | "reply_sections" | "sources" | "tool_activities" | "memory_updates" | "card" | "task_delivery"
   >;
 }
 
@@ -238,7 +238,11 @@ export function AssistantAnswer({ turn }: AssistantAnswerProps) {
           ))}
         </ol>
       ) : turn.reply_format === "markdown" ? (
-        <MarkdownText text={turn.reply_text || ""} />
+        <MarkdownText
+          text={turn.reply_text || ""}
+          allowLinks={turn.task_delivery?.status === "completed" && turn.card?.type === "task_delivery"
+            && typeof turn.card.data.artifact_download === "string"}
+        />
       ) : (
         <p>{turn.reply_text || ""}</p>
       )}

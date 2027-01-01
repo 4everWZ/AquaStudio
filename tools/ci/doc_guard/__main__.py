@@ -14,7 +14,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("check")
-    actions.add_parser("review").add_argument("--base", required=True, help="Git revision before the work")
+    review = actions.add_parser("review")
+    review.add_argument("--task", help="Task from the project Stop reminder when session binding is unavailable")
+    review.add_argument("--base", required=True, help="Git revision before the work")
     actions.add_parser("confirm").add_argument("ticket")
     actions.add_parser("route").add_argument("paths", nargs="+")
     actions.add_parser("hook")
@@ -39,7 +41,7 @@ def main():
                 return 1
             print("Documentation contracts passed")
             if args.action == "review":
-                report(ROOT, base, state)
+                report(ROOT, base, state, task=args.task)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         print(exc, file=sys.stderr)
         return 1

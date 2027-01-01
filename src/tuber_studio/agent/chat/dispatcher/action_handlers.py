@@ -453,12 +453,36 @@ async def dispatch_action_or_control(dispatcher, intent, char, request_id, data,
             for entry in task_context.get(category, [])
         }
         bound = intent._subject and intent._subject.kind in {"task", "artifact"}
+        setup = request
+        if kind == "watch_goal" and (arrangement := intent.arrangement) and arrangement.after_reply:
+            if arrangement.quote in request and arrangement.after_reply in arrangement.quote:
+                # A prior edition named in the work to execute is not the goal to watch.
+                setup = request.replace(arrangement.after_reply, "", 1)
         if data.creative_goal_id and kind == "watch_goal":
             reference = str(data.creative_goal_id)
+        elif setup != request:
+            explicit = {entry["id"] for entry in runtime.tasks.activity()
+                        if entry["id"] in setup or entry["goal"] in setup}
+            if len(explicit) == 1:
+                selected = next(iter(explicit))
+                bound = bound and intent._subject.identity == selected
+                reference = selected
+            elif len(explicit) > 1:
+                reference = None
+            else:
+                materials = {entry["id"] for entry in runtime.tasks.activity()
+                             if entry["id"] in arrangement.after_reply}
+                if arrangement.opened_artifact_quote and data.opened_artifact:
+                    materials.add(str(data.opened_artifact.task_id))
+                candidates = task_ids - materials
+                if reference in materials:
+                    bound, reference = False, None
+                if not bound and reference not in candidates:
+                    reference = next(iter(candidates)) if len(candidates) == 1 else None
         elif not bound and reference not in task_ids:
             explicit = [
                 entry for entry in runtime.tasks.activity()
-                if entry["id"] in request or entry["goal"] in request
+                if entry["id"] in setup or entry["goal"] in setup
             ]
             matches = {entry["id"] for entry in explicit} or task_ids
             reference = next(iter(matches)) if len(matches) == 1 else None
@@ -473,7 +497,7 @@ async def dispatch_action_or_control(dispatcher, intent, char, request_id, data,
                         if not intent.arrangement:
                             return {"reply_text": "你希望何时检查哪些来源，或由哪个事件触发？", "card": None, **clarification}
                         arrangement = intent.arrangement
-                        arrangement.configure(
+                        state = arrangement.configure(
                             runtime.tasks,
                             reference,
                             request,
@@ -481,9 +505,15 @@ async def dispatch_action_or_control(dispatcher, intent, char, request_id, data,
                             origin_channel="chat",
                             origin_session_id=str(ctx.conversation(char) or ""),
                             owner_binding="chat_admin",
+                            origin_request_id=request_id,
+                            opened_artifact=data.opened_artifact.model_dump(mode="json") if data.opened_artifact else None,
                         )
                         if arrangement.after_reply:
-                            text = f"我会等 UID {arrangement.sender_uid} 的下一条私信，再{arrangement.after_reply}。结果会回到这里。"
+                            source = (f"UID {arrangement.sender_uid} 的下一条私信" if arrangement.kind == "inbox"
+                                      else f"{arrangement.resource} 楼 {arrangement.root_id} 满足全部指定条件的评论")
+                            text = f"我会等{source}，再{arrangement.after_reply}。结果会回到这里。"
+                            if prior := state.get("prior_artifact"):
+                                text += f" 对比材料固定为已选成果 r{prior['task_revision']} v{prior['edition']}。"
                         else:
                             text = "已保存跟进安排，有更新会回到发起这项任务的对话。"
                     else:
@@ -496,7 +526,11 @@ async def dispatch_action_or_control(dispatcher, intent, char, request_id, data,
                         )
                 except (ValueError, LookupError) as error:
                     return {"reply_text": str(error), "card": None, **clarification}
-                return {"reply_text": text, "card": {"type": "agent_task", "data": {"id": task["id"]}}}
+                result = {"reply_text": text, "card": {"type": "agent_task", "data": {"id": task["id"]}}}
+                if kind == "watch_goal" and arrangement.kind in {"inbox", "comment"}:
+                    result["event_watch_origin"] = {"goal_id": reference, "kind": arrangement.kind,
+                                                    "revision": state["revision"]}
+                return result
             view = runtime.tasks.view(task)
             status = view["status"]
             labels = {
@@ -535,8 +569,24 @@ async def dispatch_action_or_control(dispatcher, intent, char, request_id, data,
             except ValueError as error:
                 return {"reply_text": str(error), "card": None, **clarification}
         brief = dispatcher.delegation(intent.brief, task_context)
+        reply_draft = bool(brief and brief.get("profile") == "comment_reply_draft")
+        if reply_draft:
+            # Re-read exactly one scoped original, never a model-supplied URL or an old draft.
+            originals = [item for item in brief["materials"] if item["kind"] == "public_comment"]
+            if len(originals) != 1:
+                return {"reply_text": "要回复哪条原评？请先选定一条已读评论。", "card": None}
+            brief["materials"] = originals
+            # Source checks and rendering never gain publisher or private-browser capability.
+            brief["read_tools"] = ["workshop_lookup", "web_search", "web_page"]
         reads = await dispatcher.delegated_reads(brief, request_id, request)
+        if reply_draft and not any(
+            item.get("identity") == originals[0]["identity"] and item.get("source_version") == originals[0].get("revision")
+            for receipt in reads for item in receipt["result"].get("items", ())
+        ):
+            return {"reply_text": "原评已变更或无法读取，请重新选定后再拟稿。", "card": None}
         text = "已交办。" if call_origin else "行，交给我去弄，有结果直接跟你说。"
+        if reply_draft and not call_origin:
+            text = "我去核对这条原评的资料，回复草稿和出处会放在这里，先不发。"
         required_media = ["text"]
         now_ts = None
         if due is not None:

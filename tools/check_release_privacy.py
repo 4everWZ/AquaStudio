@@ -7,6 +7,7 @@ import subprocess
 import tarfile
 from pathlib import Path
 
+RFC1918 = (ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"), ipaddress.ip_network("192.168.0.0/16"))
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
 # Reserved in this repository for synthetic connection tests.
 TAILNET_FIXTURE = TAILNET.network_address + 42
@@ -48,6 +49,11 @@ def categories(line, *, evidence=False, fixture=False):
         except ValueError:
             continue
         if address == TAILNET.network_address and line[match.end():].startswith("/10"):
+            continue
+        # These complete RFC 1918 declarations describe ranges, never a host.
+        if not evidence and line[:match.start()].endswith('ipaddress.ip_network("') and any(
+            line.startswith(str(network) + '")', match.start()) for network in RFC1918
+        ):
             continue
         if fixture and (address == TAILNET_FIXTURE or address not in TAILNET):
             continue

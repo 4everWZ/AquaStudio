@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from ....core.drawing import DrawingBackend
 from ....core.image_plugins import ImageBackendPlugin
 from ....core.plugins import PluginRegistry
+from .canvas import CanvasBackend
 from .omni_gateway import (
     OmniGatewayImageBackend,
     default_legacy_capabilities,
@@ -15,13 +17,14 @@ from .omni_gateway import (
 
 
 def register_builtin_image_backends(
-    registry: PluginRegistry[ImageBackendPlugin],
+    registry: PluginRegistry[ImageBackendPlugin | DrawingBackend],
     *,
     settings: Any = None,
     prepare_resource=None,
 ) -> None:
     """Register built-in image generation backends into the `image_backend` registry."""
     registry.register(OmniGatewayImageBackend(settings=settings, prepare_resource=prepare_resource), replace=True)
+    registry.register(CanvasBackend(), replace=True)
 
 
 __all__ = [

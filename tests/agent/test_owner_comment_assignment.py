@@ -384,3 +384,36 @@ async def test_cancellation_during_target_read_cannot_be_replayed(studio, monkey
     assert "已取消" in (await state.operator_chat.send(data))["reply_text"]
     assert not adapter.sent
     assert not state.store.all("SELECT * FROM browsing_intents")
+
+
+async def test_owner_generated_comment_requires_local_review_but_exact_owner_literal_is_preserved(studio, monkeypatch):
+    state, adapter = studio
+    body = "鸡蛋浮起来的过程比我想象得慢，盐水搅匀之前和搅匀之后变化确实挺明显的，最后那个对照画面正好能看到两杯水里面鸡蛋的位置不同。"
+    async def compose(instruction, data, schema, **options):
+        return schema(content=body)
+    monkeypatch.setattr(state.operator_chat.transport, "_model", compose)
+    generated = await state.operator_chat.send(owner_message(f"替我去 {BV} 下面发个评论"))
+    assert generated["tool_receipt"]["status"] == "pending_review" and not adapter.sent, generated
+    candidate = state.browsing.repo.decode(state.store.one("SELECT * FROM browsing_intents WHERE id=?",
+                                                           (generated["tool_receipt"]["intent_id"],)))
+    assert candidate["text"] == body and candidate["target"]["avalon_risk"]["flagged"]
+    literal = "这组对照实验很直观，盐水的密度变化确实能在鸡蛋的位置上看出来，也想看看换成其他体积相同的物体时，两杯水里的结果会不会一样。"
+    direct = await state.operator_chat.send(owner_message(f"替我去 {BV}/#reply42 下面发条评论「{literal}」"))
+    assert direct["tool_receipt"]["status"] == "published" and adapter.sent[0][1] == literal
+
+
+async def test_confirmed_account_comment_restriction_blocks_other_owner_delegate(studio):
+    from tuber_studio.core.errors import PlatformRejected
+    state, adapter = studio
+    adapter.failure = PlatformRejected(-102, "account restricted")
+    await state.operator_chat.send(order())
+    control = state.browsing.operations
+    scope = control.platform_comment_restriction(adapter.account)
+    assert scope and scope["code"] == -102 and len(adapter.sent) == 1
+    other = await state.operator_chat.send(order(resource=f"{BV}/#reply42"))
+    assert other["tool_receipt"]["status"] == "pending_review", other
+    assert len(adapter.sent) == 1
+    assert control.platform_comment_restriction(adapter.account) == scope
+    assert control.platform_comment_restriction("unrelated-account") is None
+    assert control.platform_comment_cooldown_until(adapter.account) == 0
+    assert state.browsing.status()["platform_comment_restricted"] is True

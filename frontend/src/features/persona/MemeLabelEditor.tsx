@@ -7,6 +7,10 @@ export const INTERACTION_FIELDS = [
   ["emotion_progression", "情绪变化", 200],
   ["interaction_direction", "互动方向（谁向谁示意）", 200],
   ["relationship_context", "适用关系与分寸", 200],
+  ["action_group", "同一动作组", 200],
+  ["meme_reference", "梗与典故", 200],
+  ["avoid_context", "不适用的情境", 200],
+  ["standalone_response", "可否独立表达", 200],
 ] as const;
 
 const fields = [
@@ -73,7 +77,15 @@ export function MemeLabelEditor({ asset, busy, onSave, onRetag }: {
           <label key={key}>
             {label}
             {locked.includes(key) && <span className="hint"> · 人工修订</span>}
-            {key === "tags" || key === "title" ? (
+            {key === "standalone_response" ? (
+              <select name={key} value={draft[key]}
+                onChange={(event) => setDraft((prev) => ({ ...prev, [key]: event.target.value }))}>
+                <option value="">待标注</option>
+                <option value="yes">可单图表达</option>
+                <option value="no">需要附文字</option>
+                <option value="unknown">不确定</option>
+              </select>
+            ) : key === "tags" || key === "title" ? (
               <input name={key} maxLength={maxLength} value={draft[key]} required={key === "title"}
                 onChange={(event) => setDraft((prev) => ({ ...prev, [key]: event.target.value }))} />
             ) : (

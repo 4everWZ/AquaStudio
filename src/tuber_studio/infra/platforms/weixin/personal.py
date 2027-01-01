@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import re
 
+from tuber_studio.core.models import MAX_MEME_BYTES
 from tuber_studio.core.plugins import PluginMeta
 from tuber_studio.core.social import (
     MAX_SOCIAL_VOICE_BYTES,
@@ -17,6 +18,7 @@ from tuber_studio.core.social import (
     SessionExpired,
     SocialAdapter,
     SocialProfile,
+    VisualInput,
     VoiceInput,
 )
 
@@ -88,6 +90,8 @@ class WeixinChannel(SocialAdapter):
                 "gif_group",
                 "voice_direct",
                 "voice_group",
+                "receive_visual_direct",
+                "receive_visual_group",
                 "receive_voice_direct",
                 "receive_voice_group",
             ],
@@ -154,6 +158,9 @@ class WeixinChannel(SocialAdapter):
         if not batch.cursor.isascii() or not batch.cursor.isdigit() or int(batch.cursor) < int(cursor or 0):
             raise ValueError("微信游标异常")
         for event in batch.events:
+            if event.visuals:
+                event.context["visual_sources"] = [{"account_id": session["account_id"], "id": event.id,
+                    "scope": event.scope, "sender": event.sender, "peer": event.peer} for _ in event.visuals]
             if event.voice:
                 event.context = {
                     "voice_source": {
@@ -179,6 +186,16 @@ class WeixinChannel(SocialAdapter):
         ):
             raise ValueError("微信语音已失效或超过大小限制")
         return VoiceInput(content=base64.b64decode(encoded, validate=True))
+
+    async def download_visual(self, session: dict, context: dict, index: int) -> VisualInput:
+        source = context["visual_sources"][index]
+        if not isinstance(source, dict) or source.get("account_id") != session["account_id"]:
+            raise ValueError("微信图片来源无效")
+        data = await self._request(session, "visual", source=source)
+        encoded = data.get("data")
+        if not isinstance(encoded, str) or not encoded or len(encoded) > 4 * ((MAX_MEME_BYTES + 2) // 3):
+            raise ValueError("微信图片已失效或超过大小限制")
+        return VisualInput(content=base64.b64decode(encoded, validate=True))
 
     async def send(self, session: dict, message: Outbound, before_send: BeforeSend) -> Delivery:
         if message.quote or message.peer == session["account_id"] or not self.accepts_content(message):

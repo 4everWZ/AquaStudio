@@ -11,7 +11,7 @@ from ...persona.interaction import Interaction
 def history_before(service, thread, account, seq):
     rows = service.store.all(
         """SELECT id,direction,sender,text,at,wire_id,quote,reply_to,audit,voice FROM social_messages
-        WHERE thread=? AND rowid<? AND grant=? AND text<>'' AND
+        WHERE thread=? AND rowid<? AND grant=? AND (text<>'' OR json_extract(NULLIF(audit,''),'$.artifact_id')<>'' OR json_extract(NULLIF(audit,''),'$.meme_id')<>'' OR json_array_length(json_extract(NULLIF(audit,''),'$.visuals'))>0) AND
           ((direction='in' AND source_kind IN ('user','group') AND state NOT IN ('blocked','command','discarded'))
            OR (direction='out' AND state='verified' AND receipt<>''))
         ORDER BY rowid""",
@@ -29,11 +29,17 @@ def history_before(service, thread, account, seq):
         if target := row["reply_to"] or wire.get(row["quote"]):
             entry["reply_to"] = target
         audit = json.loads(row["audit"] or "{}")
+        if outbound and audit.get("meme_id"):
+            entry["expression"] = {"kind": "meme", "asset_id": audit["meme_id"]}
+        elif outbound and audit.get("artifact_id"):
+            entry["expression"] = {"kind": "original_picture", "artifact_id": audit["artifact_id"]}
         # Never retain original text or transitive grants from a private derived reply.
         if outbound and any(audit.get(k) for k in ("sharing", "linked_sources", "owner_binding", "fictional_life")):
             entry["unavailable"] = True
         else:
             entry["text"] = row["text"]
+            if not outbound and audit.get("visuals"):
+                entry["received_visuals"] = service.received_visuals(thread, account, row)
         wire[row["wire_id"]] = source if row["wire_id"] not in wire else None
         messages.append(entry)
     return messages, wire, incoming
@@ -59,7 +65,7 @@ def dialogue(service, thread, account, current):
     return messages, stamp
 
 
-async def prepare_decision(runtime, message, payload, schema, output):
+async def prepare_decision(runtime, message, payload, schema, output, *, responses=False):
     """Meter the authorized timeline and linked excerpts with the actual decision schema."""
     provider = runtime.operation_llm
     if not getattr(provider, "uses_model_card", False):
@@ -75,6 +81,11 @@ async def prepare_decision(runtime, message, payload, schema, output):
             continue
         role = "assistant" if entry["direction"] == "out" else "user"
         history.append([{"role": role, "content": dump(entry), "_source_id": entry["source"]}])
+
+    if responses:
+        # Same verified source projection; actual Responses client meters this wire.
+        return [message, *[{k:v for k,v in item.items() if k!="_source_id"} for turn in history for item in turn],
+                {"role":"user","content":dump(body)}]
 
     async def count(items):
         return await count_json_tokens(provider, items, schema, max_tokens=output)

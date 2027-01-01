@@ -125,6 +125,13 @@ def test_comment_timeline_merges_discovery_and_distinguishes_round_outcomes(serv
     assert set(by_id) == {"40", "41", "44", "101", "102"}
     assert set(by_id["41"]["discovered_via"]) == {"comment_visit", "own_comment", "reply"}
     assert by_id["44"]["publication"] == "same_account"
+    assert by_id["44"]["author_origin"] == "unknown"
+    service.store.execute("UPDATE browsing_intents SET source_pipeline='discovery',auto_authorized=1 WHERE id='101'")
+    service.store.execute("UPDATE browsing_intents SET source_pipeline='manual',auto_authorized=0 WHERE id='102'")
+    revised = {entry["comment_id"]: entry for entry in
+               comment_thread(service.store, BV, "40", account_id="100", character_id="whale")["comments"]}
+    assert revised["101"]["author_origin"] == "autonomous"
+    assert revised["102"]["author_origin"] == "owner_manual"
     assert thread["resource_author_uid"] == "100" and thread["root_author_uid"] == "51"
     data = activity(service, day="2026-11-08", kind="comments", round_id=current["id"])
     outcomes = {entry["comment_outcome"]: entry for entry in data["items"]}

@@ -235,34 +235,22 @@ async def test_high_explicit_budget_does_not_strand_body_after_decision_refund(s
         await service.account.close()
 
 
-@pytest.mark.parametrize("diagnostic", [False, True])
-async def test_platform_revision_diagnostic_is_manual_only_but_clean_revision_keeps_auto_delivery(settings, store, runtime, diagnostic):
-    revised = "选默认配置，选默认配置，选默认配置。" if diagnostic else "这锅饭我先替你闻香，火候放慢一点。"
-    service, identity, posted, requests = await prepared_service(settings, store, runtime, revision_text=revised)
+async def test_automatic_long_comment_review_precedes_platform_feedback(settings, store, runtime):
+    service, identity, posted, requests = await prepared_service(settings, store, runtime)
     service.operations.configure({"enabled": True, "max_per_hour": 0, "max_per_day": 0, "recipient_cooldown_seconds": 0},
         account_id="100", character=runtime.character)
     store.set("browsing_policy", BrowsingPolicy(autonomous_window={"enabled": False}, reply_enabled=True, reply_auto_publish=True,
         max_per_hour=0, max_per_day=0, recipient_cooldown_seconds=0).model_dump())
     store.execute("UPDATE drafts SET status='pending_review',account_id='100' WHERE id=?", (identity,))
+    original = store.one("SELECT text FROM drafts WHERE id=?", (identity,))["text"]
     try:
-        result = await service.publish(identity, automatic=True)
-        row = runtime.continuations.find("comments", identity)
-        model_calls = len(requests)
-        assert len([request for request in requests if request["max_tokens"] != 1]) == 2
-        if not diagnostic:
-            assert result["status"] == "published" and row["state"] == "completed" and len(posted) == 2
-            return
-        assert result["status"] == "pending_review" and row["state"] == "awaiting_review"
-        assert row["feedback"]["kind"] == "style_diagnostic" and len(posted) == 1
-        assert store.one("SELECT text FROM drafts WHERE id=?", (identity,))["text"] == revised
-        assert not store.all("SELECT * FROM operation_write_retries")
-        with pytest.raises(ValueError, match="正文诊断"):
-            runtime.continuations.ticket(row["id"], row["trigger_feedback"]["write_token"], {"text": revised}, automatic=True)
-        assert (await service.publish(identity, automatic=True))["status"] == "pending_review"
-        assert len(posted) == 1 and len(requests) == model_calls
-        service.review(identity, "approve")
-        assert (await service.publish(identity))["status"] == "published"
-        assert len(posted) == 2 and len(requests) == model_calls
+        with pytest.raises(ValueError, match="本地风险诊断"):
+            await service.publish(identity, automatic=True)
+        row = store.one("SELECT * FROM drafts WHERE id=?", (identity,))
+        assert row["status"] == "pending_review" and row["text"] == original
+        assert not posted and not requests and not store.all("SELECT * FROM operation_write_attempts")
+        assert json.loads(row["answer_check"])["output"]["needs_review"]
+        assert runtime.continuations.find("comments", identity) is None
     finally:
         await service.close()
         await service.account.close()

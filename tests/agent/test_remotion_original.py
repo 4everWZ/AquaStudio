@@ -350,3 +350,48 @@ async def test_video_tempo_preserves_raw_omni_cache_and_tone(runtime):
     crossings = sum(a <= 0 < b for a, b in zip(samples, samples[1:]))
     assert crossings / default_duration == pytest.approx(440, abs=5)
     assert default_spec == (1, 2, 16000)
+
+
+@pytest.mark.skipif(__import__("os").environ.get("TUBER_TEST_NATIVE_EXPORT") != "1", reason="actual local native draft qualification")
+async def test_native_draft_actual_original_cut_and_caption(runtime, tmp_path):
+    import os
+
+    source = tmp_path / "real-cut.mp4"
+    subprocess.run([
+        "ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-c:v", "libx264", "-c:a", "aac", str(source),
+    ], check=True)
+    register_clip(runtime, media=source.read_bytes())
+    root = Path(__file__).resolve().parents[2]
+    skill = RemotionVideoSkill(runtime, runtime.store, renders_root=tmp_path / "video_renders", studio_dir=root / "remotion-studio")
+    draft = skill.plan_from_highlight("selected", ranges=[{"start_ms": 250, "end_ms": 1250}, {"start_ms": 2000, "end_ms": 3500}])
+    skill.update_job_plan(draft["job_id"], {"width": 1280, "height": 720, "bgm_enabled": False})
+    await skill.generate_remotion_project({"job_id": draft["job_id"]})
+    job = skill.get_job(draft["job_id"])
+    project = Path(job["manifest"]["props_file"]).parent
+    timeline = json.loads((project / "timeline.json").read_text(encoding="utf-8"))
+    assert timeline["total_frames"] == 75 and len(timeline["tracks"]["captions"]) == 1
+    # This project has its own source directory; reuse only the isolated verified dependencies.
+    local_modules = project / "node_modules"
+    modules = root / "remotion-studio/node_modules"
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(local_modules), str(modules)], check=True, capture_output=True)
+    else:
+        local_modules.symlink_to(modules, target_is_directory=True)
+    output = tmp_path / "native"
+    command = ["uv", "run", "--no-project", "--offline", "--with", "pyJianYingDraft==0.3.1", "python",
+               str(project / "tools/export_jianying.py"), str(project), str(output), "--cli-root", str(root / "remotion-studio")]
+    if browser := os.environ.get("REMOTION_BROWSER_EXECUTABLE"):
+        command.extend(["--browser-executable", browser])
+    completed = await __import__("asyncio").to_thread(subprocess.run, command, capture_output=True)
+    assert completed.returncode == 0, completed.stderr.decode(errors="replace")[-3000:]
+    native = json.loads((output / "Aqua-Video/draft_content.json").read_text(encoding="utf-8"))
+    tracks = {track["name"]: track["segments"] for track in native["tracks"]}
+    assert native["duration"] == 2_500_000
+    assert len(tracks["Shots"]) == 2 and len(tracks["Original sound"]) == 2 and not tracks["Narration"]
+    assert [s["target_timerange"] for s in tracks["Captions"]] == [{"start": 1_500_000, "duration": 500_000}]
+    with wave.open(str(output / "assets/master-narration-and-original.wav")) as sound:
+        assert sound.getnframes() == 120000 and max(array("h", sound.readframes(120000))) > 500
+    receipt = json.loads((output / "receipt.json").read_text())
+    assert receipt["frames"] == 75 and receipt["captions"] == 1
+    print("NATIVE_ORIGINAL_REAL", output, native["duration"], len(tracks["Original sound"]), len(tracks["Captions"]))

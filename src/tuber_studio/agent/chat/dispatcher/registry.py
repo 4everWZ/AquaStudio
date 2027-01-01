@@ -155,6 +155,16 @@ class CapabilityDispatcher:
         kind, topic, reference, selection, request, clarification = scope_guard.prepare_dispatch_inputs(
             self.ctx, intent, char, request_id, data, events, tasks, focus, task_context,
         )
+        if kind == "create_image":
+            from fastapi import HTTPException
+
+            from ..owner_commands import owner_command
+            pending = self.ctx.pending.get(request_id)
+            result = await owner_command(self.ctx, data, request_id, char, self.ctx.account(), pending, self._model,
+                                         routed_picture=True,creative_call=intent.creative_call) if pending and not call_origin else None
+            if result is None:
+                raise HTTPException(403, "当前会话没有私聊绘图授权")
+            return result
         if kind == "clarify":
             return {"reply_text": topic or "你指的是哪一件事？", "card": None, **clarification}
         if kind in {"outgoing_queue", "prepare_publication", "dynamic", "edit_dynamic"}:

@@ -526,6 +526,22 @@ describe("Stage2PipelineCards & AutomationDashboardPage", () => {
     expect(screen.getAllByText("发评风控暂停").length).toBeGreaterThanOrEqual(2);
   });
 
+  it("distinguishes confirmed account restriction from timed local review", () => {
+    const { container } = render(
+      <Stage2PipelineCards
+        status={makeStatus({ platform_comment_restricted: true })}
+        account={null} discovery={null} quotas={makeQuotas()} inboxRecords={{ items: [] }} claims={[]}
+        controlPending={false}
+        onToggleInbox={vi.fn()} onToggleDiscovery={vi.fn()} onSaveInboxSettings={vi.fn()}
+        onSaveDiscoverySettings={vi.fn()} onSaveQuotas={vi.fn()}
+      />
+    );
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("平台明确限制该账号评论");
+    expect(alert?.textContent).toContain("待确认解除");
+    expect(alert?.textContent).not.toContain("预计");
+  });
+
   it("shows expired visibility history without an active comment pause", () => {
     const { container } = render(
       <Stage2PipelineCards

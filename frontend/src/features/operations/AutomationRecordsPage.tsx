@@ -273,7 +273,7 @@ export function AutomationRecordsPage({ route }: { route: ParsedRoute }) {
               const sourceLink = item.source_href || item.href;
               const visMeta =
                 item.kind === "comment"
-                  ? getVisibilityMeta(item.visibility) ||
+                  ? getVisibilityMeta(item.current_reply_withdrawn ? "withdrawn" : item.visibility) ||
                     (item.sent_href ? getVisibilityMeta("not_checked") : null)
                   : null;
               const visDetailText =
@@ -306,11 +306,11 @@ export function AutomationRecordsPage({ route }: { route: ParsedRoute }) {
                       {item.sent_href && (
                         <a
                           href={item.sent_href}
-                          data-sent-link-visibility={item.visibility || "not_checked"}
+                          data-sent-link-visibility={item.current_reply_withdrawn ? "withdrawn" : item.visibility || "not_checked"}
                           target={item.sent_href.startsWith("https://") ? "_blank" : undefined}
                           rel={item.sent_href.startsWith("https://") ? "noreferrer" : undefined}
                         >
-                          {sentLinkLabel(item.visibility)}
+                          {sentLinkLabel(item.current_reply_withdrawn ? "withdrawn" : item.visibility)}
                         </a>
                       )}
                       {verifyIntentId && (

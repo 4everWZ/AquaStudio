@@ -7,6 +7,7 @@ import re
 import time
 from uuid import uuid4
 
+from ....core.comment_lifecycle import withdrawal_keys
 from ....core.store import dump as dump_memory
 from .. import sources as memory_sources
 from ..cooperation import applicable_chat_memory, bound_statement
@@ -20,6 +21,7 @@ from .models import (
     contains_memory_credential,
 )
 from .scoring import extract_recall_keywords, front_topic_keywords, score_highlight_match
+from .visibility import permalink_withdrawn, row_withdrawn
 
 
 def _organized_note(source, decision):
@@ -70,8 +72,13 @@ class DailyMemoryOrganizerBridge:
             query += "AND json_extract(source_evidence,'$.memory_kind')=? "
             parameters.append(memory_kind)
         if material_query is not None:
+            # For a current private note, date bounds refer to its current source,
+            # not the creation date of the row that later corrections reused.
+            stamp = ("CASE WHEN json_extract(source_evidence,'$.memory_kind')='private' THEN "
+                     "MAX(COALESCE(json_extract(source_evidence,'$.memory_source.at'),0),"
+                     "COALESCE(json_extract(source_evidence,'$.owner_edit_at'),0)) ELSE created_at END")
             clause, values = material_query.sql(
-                "headline || ' ' || quote || ' ' || anecdote || ' ' || tags", "created_at",
+                "headline || ' ' || quote || ' ' || anecdote || ' ' || tags", stamp,
                 "json_extract(source_evidence,'$.memory_source.thread.resource')",
                 "json_extract(source_evidence,'$.memory_source.thread.root_id')",
             )
@@ -104,6 +111,7 @@ class DailyMemoryOrganizerBridge:
             (*parameters, limit),
         )
         result = []
+        withdrawals = withdrawal_keys(self.store, scope[0])
         for row in rows:
             if proof := self.repo._source_evidence(row):
                 if any(contains_memory_credential(row[key]) for key in ("quote", "headline", "anecdote")):
@@ -117,7 +125,8 @@ class DailyMemoryOrganizerBridge:
                     if row["headline"] in row["quote"] and row["headline"] not in row["anecdote"]:
                         row = row | {"headline": row["anecdote"][:40]}
                     row = row | {"quote": row["anecdote"]}
-                public = self._public_memory_projection(proof, source)
+                withdrawn = row_withdrawn(self.store, scope[0], row, proof, keys=withdrawals)
+                public = None if withdrawn else self._public_memory_projection(proof, source)
                 channels = []
                 if row["status"] == "active":
                     if proof.get("scene") == "live":
@@ -125,7 +134,7 @@ class DailyMemoryOrganizerBridge:
                     elif public and not proof.get("owner_only"):
                         channels = list(MEMORY_CHANNELS)
                 result.append(row | {"memory_kind": proof["memory_kind"], "source": source,
-                                     "channels": channels, "public_memory": public, "proof": proof})
+                                     "channels": channels, "public_memory": public, "proof": proof, "source_withdrawn": withdrawn})
         return result
 
     @staticmethod
@@ -181,6 +190,8 @@ class DailyMemoryOrganizerBridge:
     @staticmethod
     def owner_projection(row):
         """Recall verified wording without replacing ambiguous legacy entries in management."""
+        if row.get("source_withdrawn"):
+            return None
         proof = row["proof"]
         if proof.get("owner_provenance") == _OWNER_PROVENANCE_VERSION or proof.get("scene") == "live":
             return row
@@ -198,6 +209,8 @@ class DailyMemoryOrganizerBridge:
 
     @staticmethod
     def memory_visibility(row):
+        if row.get("source_withdrawn"):
+            return "withdrawn"
         if "live" in row["channels"] and row["proof"].get("scene") == "live":
             return "live_rule"
         return "shared" if row["channels"] else "owner"
@@ -266,6 +279,11 @@ class DailyMemoryOrganizerBridge:
                 return False
             scope = origin
         if self.repo.source_deleted(scope, key, owner):
+            return False
+        if kind == "experience" and row_withdrawn(self.store, scope[0], {"quote": quote}, {
+            "memory_kind": kind, "operation_account_id": scope[0],
+            "memory_source": {"references": source.get("references", []), "thread": source.get("anchor")},
+        }):
             return False
         if existing:
             current = self.organized(scope, item_id=existing["id"])
@@ -400,6 +418,9 @@ class DailyMemoryOrganizerBridge:
             if not rows or rows[0]["status"] != "active" or contains_memory_credential(match["quote"]):
                 continue
             row, = rows
+            if row.get("source_withdrawn") or (row["memory_kind"] == "experience" and permalink_withdrawn(
+                    self.store, scope[0], match["source_key"], anchor=row["source"].get("thread"))):
+                continue
             if channel != "operator":
                 public = row["public_memory"]
                 if (channel not in row["channels"] or not public or match["source_key"] != row["source"]["key"] or
@@ -408,6 +429,65 @@ class DailyMemoryOrganizerBridge:
             result.append({"id": row["id"], "revision": row["revision"],
                            "source_key": match["source_key"], "quote": match["quote"]})
         return result
+
+    def historical_owner_statements(self, scope, query, *, source_id=None):
+        """Read existing verified owner chat originals, never reactivate their old memory.
+
+        Corrections invalidate automatic recall, not a still-authorized explicit
+        recollection. Recover time only from the matching original chat row.
+        Deleted/cleared history, foreign author or origin and unknown legacy dates
+        remain unavailable; do not manufacture snapshots or revive summaries.
+        """
+        owner, db = self.private_owner, self.store.db
+        if (not owner or not self.repo.preference(scope)["enabled"] or query.resource or query.root
+                or not all(memory_sources.has_table(db, name) for name in
+                           ("memory_sources", "operator_chat_turns", "operator_chat_cleared_requests"))):
+            return []
+        where, params = query.sql("s.quote || ' ' || h.headline", "t.created_at", None)
+        args = [scope[1], owner, owner, *params]
+        if source_id:
+            pieces = source_id.split(":", 2)
+            if len(pieces) != 3 or pieces[0] != "private-history" or not pieces[1].isdecimal():
+                return []
+            where += " AND s.item_id=? AND t.request_id=?"
+            args.extend((int(pieces[1]), pieces[2]))
+        if memory_sources.has_table(db, "memory_episodic_tombstones"):
+            where += (" AND NOT EXISTS (SELECT 1 FROM memory_episodic_tombstones d "
+                      "WHERE d.source_kind='owner_chat_turn' AND d.source_key=t.request_id)")
+        rows = self.store.all(
+            "SELECT s.*,t.created_at AS observed_at,t.message AS original,t.request_id "
+            "FROM memory_sources s JOIN daily_highlights h ON h.id=s.item_id "
+            "JOIN operator_chat_turns t ON s.source_key='turn:'||t.request_id "
+            "AND t.character_id=s.character AND t.character_version=s.version "
+            "AND json_extract(t.result,'$.account_id')=s.account "
+            "WHERE h.character_id=? AND h.owner_principal=? AND h.status='active' "
+            "AND json_extract(h.source_evidence,'$.memory_kind')='private' "
+            "AND json_type(h.source_evidence,'$.scene') IS NULL "
+            "AND json_extract(t.result,'$.owner_source')=? "
+            "AND json_extract(t.result,'$.private')=1 "
+            "AND json_type(t.result,'$.call_origin') IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM operator_chat_cleared_requests c WHERE c.request_id=t.request_id) "
+            + where + " ORDER BY t.created_at DESC,t.request_id DESC LIMIT 32",
+            tuple(args),
+        )
+        result = []
+        for row in rows:
+            origin = (row["account"], row["character"], row["version"])
+            if (not self.repo.preference(origin)["enabled"]
+                    or self.repo.source_deleted(origin, row["source_key"], owner)
+                    or not row["quote"] or row["quote"] != row["original"]
+                    or contains_memory_credential(row["quote"])):
+                continue
+            current = self.organized(scope, item_id=row["item_id"])
+            if not current or current[0]["status"] != "active" or not applicable_chat_memory(current[0]):
+                continue
+            item, = current
+            result.append({
+                "id": item["id"], "history_id": f"private-history:{item['id']}:{row['request_id']}",
+                "source_key": row["source_key"], "quote": row["quote"], "observed_at": row["observed_at"],
+                "revision": item["revision"], "current": item["source"]["key"] == row["source_key"],
+            })
+        return result[:8]
 
     def change_organized(self, scope, item_id, *, owner_only=None, headline=None, note=None, delete=False,
                          expected_revision=None):
@@ -531,11 +611,16 @@ class DailyMemoryOrganizerBridge:
     def validate_organized(self, scope, channel, refs):
         for item in refs:
             rows = self.organized(scope, item_id=item["id"])
-            if (not rows or rows[0]["updated_at"] != item["updated_at"] or rows[0]["status"] != "active"
+            if (not rows or rows[0]["updated_at"] != item["updated_at"] or rows[0]["status"] != "active" or rows[0].get("source_withdrawn")
                     or "revision" in item and rows[0]["revision"] != item["revision"]
                     or channel != "operator" and channel not in rows[0]["channels"]):
                 raise MemoryChanged("生成使用的记忆已变更，请重试")
             row, = rows
+            if item.get("source_key") and not any(
+                hit["id"] == row["id"] and hit["source_key"] == item["source_key"]
+                for hit in self.lookup_source(scope, channel, item["source_key"])
+            ):
+                raise MemoryChanged("生成使用的记忆来源已变更，请重试")
             if (channel != "operator" and row["public_memory"] and len(row["source"]["references"]) > 1
                     and item.get("public_projection") != _PUBLIC_PROJECTION_VERSION):
                 raise MemoryChanged("生成使用的记忆已变更，请重试")

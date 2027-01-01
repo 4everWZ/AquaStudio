@@ -54,7 +54,7 @@ def test_video_policy_projection_and_plan_orientation_round_trip(settings):
         planned = client.post(videos + "/plan", json={"topic": "测试画幅切换"}).raise_for_status().json()
         job = f"{videos}/{planned['job_id']}"
         for width, height, aspect in [(1080, 1920, "9:16"), (1920, 1080, "16:9"), (1280, 720, "16:9")]:
-            res = client.patch(job + "/plan", json={"width": width, "height": height}).raise_for_status().json()
+            res = client.patch(job + "/plan", json={"expected_revision": client.get(job).json()["job"]["revision"], "width": width, "height": height}).raise_for_status().json()
             stored = client.get(job).json()["job"]["plan"]
             assert stored == res["job"]["plan"]
             assert (stored["width"], stored["height"], stored["aspect_ratio"]) == (width, height, aspect)
@@ -99,7 +99,7 @@ def test_video_production_routes_full_lifecycle_and_media_serving(settings, tmp_
         # 4. Edit metadata & dimensions via PATCH /plan
         patch_res = client.patch(
             f"/api/v1/operations/videos/{job_id}/plan",
-            json={"title": "修订后的测试视频标题", "tags": ["Aqua", "测试"]},
+            json={"expected_revision": planned["job"]["revision"], "title": "修订后的测试视频标题", "tags": ["Aqua", "测试"]},
         )
         assert patch_res.status_code == 200
         assert patch_res.json()["job"]["title"] == "修订后的测试视频标题"
@@ -193,3 +193,37 @@ def test_video_production_background_render_route(settings, tmp_path):
             asyncio.run(asyncio.sleep(0.05))
         assert detail["status"] == "ready_for_review"
         assert (Path(tmp_path) / "video_renders" / job_id / "output.mp4").is_file()
+
+
+def test_explicit_audio_pack_and_reference_catalog_roundtrip(settings, tmp_path):
+    import json
+    import wave
+
+    from tuber_studio.agent.skills.video_plugins.showcase.audio_packs import FilesystemAudioPackPlugin
+
+    app = create_app(settings, adapter=ControlledPlatform())
+    prefix = '/api/v1/operations/videos'
+    with TestClient(app, headers={'Authorization': 'Bearer ' + settings.admin_token}) as client:
+        runtime = app.state.runtime
+        path = tmp_path / 'assets/bgm/original_impulses'
+        path.mkdir(parents=True)
+        with wave.open(str(path / 'pulse.wav'), 'wb') as audio:
+            audio.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
+            audio.writeframes(b'\0\0' * 16000)
+        (path / 'pack.json').write_text(json.dumps({'name': 'Original local diagnostic pack', 'bgm': 'pulse.wav'}))
+        skill = runtime.remotion_skill
+        skill._video_hub().register_audio_pack(FilesystemAudioPackPlugin(assets_root=tmp_path), replace=True)
+        # Exercise the existing explicit pack resolver; no external audio service.
+        skill._assets_root = lambda: tmp_path
+        choices = client.get(prefix).raise_for_status().json()['environment']['audio_packs']
+        assert choices == [{'id': 'original_impulses', 'name': 'Original local diagnostic pack'}]
+        refs = client.get(prefix + '/motion-references').raise_for_status().json()
+        assert len(refs['cards']) == 124
+        assert sum(len(c['styles']) for c in refs['cards']) == 150
+        planned = client.post(prefix + '/plan', json={'topic':'真实音轨选择','audio_pack_id':'original_impulses','max_scenes':2}).raise_for_status().json()
+        job = prefix + '/' + planned['job_id']
+        assert planned['job']['plan']['audio_pack_id'] == 'original_impulses'
+        assert client.patch(job+'/plan',json={'expected_revision':planned['job']['revision'], 'audio_pack_id':'not_registered'}).status_code == 400
+        cleared = client.patch(job+'/plan',json={'expected_revision':planned['job']['revision'], 'audio_pack_id':None}).raise_for_status().json()
+        assert cleared['structural_changed'] and cleared['job']['plan']['audio_pack_id'] is None
+        assert client.get(job).raise_for_status().json()['job']['plan']['audio_pack_id'] is None

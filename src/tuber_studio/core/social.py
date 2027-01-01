@@ -1,10 +1,12 @@
 """Conversation transports extend the channel registry, independently of visual delivery."""
 
+from hashlib import sha256
 from typing import Any, Literal, Protocol
 
 from pydantic import Field, model_validator
 
 from .channel_plugins import ChannelCapabilities, ChannelPlugin, VisualChannelProfile
+from .contact_restrictions import ContactStop
 from .inbound import InboundKind
 from .models import MAX_MEME_BYTES, StrictModel
 from .plugins import PluginHealth, PluginMeta
@@ -54,6 +56,30 @@ class SocialActionButton(StrictModel):
     callback_data: str = Field(min_length=1, max_length=64)
 
 
+class InboundVisual(StrictModel):
+    """Transport-observed kind. A hint is not a decoded image or visual fact."""
+    kind: Literal["image", "animation", "sticker", "emoji"]
+    hint: str = Field(default="", max_length=80)
+    readable: bool = False
+
+
+class VisualInput(StrictModel):
+    """Ephemeral bytes from the authenticated transport, never a gallery admission."""
+    content: bytes = Field(exclude=True, repr=False, min_length=1, max_length=MAX_MEME_BYTES)
+
+
+class VisualObservation(StrictModel):
+    kind: Literal["image", "animation", "sticker", "emoji"]
+    hint: str = Field(default="", max_length=80)
+    status: Literal["pending", "observed", "metadata_only", "unavailable"] = "pending"
+    description: str = Field(default="", max_length=400)
+    caption_text: str = Field(default="", max_length=240)
+    action_description: str = Field(default="", max_length=200)
+    emotion_progression: str = Field(default="", max_length=200)
+    interaction_direction: str = Field(default="", max_length=200)
+    relationship_context: str = Field(default="", max_length=200)
+
+
 class Inbound(StrictModel):
     id: str = Field(min_length=1, max_length=256)
     scope: Scope
@@ -65,6 +91,7 @@ class Inbound(StrictModel):
     quote: str = Field(default="", max_length=256)
     forwarded: bool = False
     voice: bool = False
+    visuals: list[InboundVisual] = Field(default_factory=list, max_length=4)
     kind: Literal["message", "joined", "left", "revoked", "callback"] = "message"
     callback_data: str = Field(default="", max_length=256)
     callback_query_id: str = Field(default="", max_length=256)
@@ -112,12 +139,30 @@ class Webhook(StrictModel):
 
 
 class SocialImage(StrictModel):
-    """Only the registered identity and fingerprint survive for receipt lookup."""
+    """Registered identity and the exact transmitted representation survive for receipt lookup."""
 
-    meme_id: str = Field(min_length=1)
+    meme_id: str = ""
+    artifact_id: str = ""
     mime: str
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    delivery_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    source_mime: str | None = None
+    credit: str = Field(default="", max_length=1024)
     content: bytes = Field(default=b"", exclude=True, repr=False, max_length=MAX_MEME_BYTES)
+
+    @model_validator(mode="after")
+    def one_origin(self):
+        if bool(self.meme_id) == bool(self.artifact_id):
+            raise ValueError("图片必须来自一份图库素材或一份原创工件")
+        if self.credit and not self.meme_id:
+            raise ValueError("原创工件不能冒用图库署名")
+        if self.delivery_sha256 or self.source_mime:
+            if not (self.meme_id and self.delivery_sha256 and self.source_mime == "image/webp"
+                    and self.mime == "image/png"):
+                raise ValueError("图片投递表示与原登记不符")
+            if self.content and sha256(self.content).hexdigest() != self.delivery_sha256:
+                raise ValueError("图片投递字节完整性已变化")
+        return self
 
 
 class VoiceInput(StrictModel):
@@ -172,6 +217,13 @@ class Delivery(StrictModel):
     state: Literal["verified", "accepted", "uncertain", "rejected"]
     receipt: str = ""
     reason: str = ""
+    contact_stop: ContactStop | None = None
+
+    @model_validator(mode="after")
+    def rejected_contact(self):
+        if self.contact_stop and self.state != "rejected":
+            raise ValueError("联系阻断须来自明确平台拒绝")
+        return self
 
 
 class OwnerChannelPermissions(StrictModel):
@@ -185,6 +237,7 @@ class OwnerChannelPermissions(StrictModel):
     gif_send: bool = False
     voice_send: bool = False
     voice_receive: bool = False
+    visual_receive: bool = False
     quote: bool = False
     mentions: bool = False
     mention_send: bool = False
@@ -276,6 +329,7 @@ class SocialChannel(ChannelPlugin, Protocol):
     async def poll(self, session: dict, cursor: str) -> Batch: ...
     async def callback(self, session: dict, headers: dict[str, str], body: bytes) -> Webhook: ...
     async def download_voice(self, session: dict, context: dict) -> VoiceInput: ...
+    async def download_visual(self, session: dict, context: dict, index: int) -> VisualInput: ...
     async def send(self, session: dict, message: Outbound, before_send: BeforeSend) -> Delivery: ...
     async def readback(self, session: dict, message: Outbound, receipt: str) -> Delivery: ...
     async def logout(self, session: dict) -> None: ...
@@ -287,6 +341,7 @@ class SocialAdapter:
     meta: PluginMeta
     image_mimes: tuple[str, ...] = ()
     image_bytes: int = MAX_MEME_BYTES
+    supports_meme_credit: bool = False
 
     def social_profile(self) -> SocialProfile:
         raise NotImplementedError
@@ -315,7 +370,9 @@ class SocialAdapter:
             max_bytes=self.image_bytes,
             supports_image_only=bool(self.image_mimes),
             supports_image_with_text=False,
-            supports_generated_illustration=False,
+            supports_meme_credit=self.supports_meme_credit,
+            supports_generated_illustration="image/png" in self.image_mimes,
+            deferred_generation_allowed="image/png" in self.image_mimes,
         )
 
     def accepts_content(self, message: Outbound) -> bool:
@@ -339,6 +396,7 @@ class SocialAdapter:
             return bool(message.text.strip())
         return bool(
             image.content
+            and (not image.credit or self.supports_meme_credit)
             and not message.mention
             and not message.quote
             and self.visual_profile().allows_image(
@@ -351,6 +409,9 @@ class SocialAdapter:
 
     async def download_voice(self, session: dict, context: dict) -> VoiceInput:
         raise ValueError("渠道未提供语音读取")
+
+    async def download_visual(self, session: dict, context: dict, index: int) -> VisualInput:
+        raise ValueError("渠道未提供图片读取")
 
     async def answer_callback(self, session: dict, callback_query_id: str, text: str = "") -> None:
         return None

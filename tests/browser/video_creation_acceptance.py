@@ -214,3 +214,69 @@ def test_withdrawn_source_keeps_review_history_and_allows_return(settings, monke
         assert not cut["receipt"]
 
     run_schedule_studio(settings, monkeypatch, check_review, prepare=prepare, verify=verify)
+
+
+def test_motion_graph_in_actual_workbench(settings, monkeypatch, tmp_path):
+    """Real authenticated browser, same MotionShot player, edit/write/reopen."""
+    job = {}
+
+    async def prepare(runtime):
+        plan = {
+            'title': 'Editable motion isolation', 'summary': 'Original demonstration',
+            'tags':['test'], 'sources':[{'source_id':'topic','kind':'operator_topic'}],
+            'width':1280,'height':720,'include_avatar':False,'bgm_enabled':False,
+            'scenes':[{'scene_id':'motion','heading':'Motion editing','template':'MotionScene',
+                       'lines':[],'transition':'cut','visual_props':{'motion':{'duration_seconds':2,
+                       'background':'#102436','layers':[{'id':'title','kind':'text','text':'Original motion title',
+                       'x':.1,'y':.2,'width':.8,'height':.4,'font_size':.07}]}}}],
+        }
+        job.update(runtime.remotion_skill._save_new_draft(plan,'explicit_plan'))
+
+    def check_graph(origin, token, evidence):
+        with sync_playwright() as playwright:
+            browser=playwright.chromium.launch(channel='msedge',args=['--disable-background-networking'])
+            try:
+                context=browser.new_context(viewport={'width':1366,'height':900})
+                context.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') else r.abort())
+                page=context.new_page()
+                page.goto(origin)
+                page.locator('#token').fill(token)
+                page.locator('#login-form button').click()
+                page.locator('#workspace-sidebar').wait_for()
+                page.goto(origin+'/#videos/'+job['job_id']+'/edit')
+                editor=page.get_by_role('region',name='Motion editing 自由动效编辑')
+                editor.get_by_role('button',name='打开实时预览').click()
+                expect(editor.get_by_text('Original motion title',exact=True)).to_be_visible()
+                # Reference metadata is actually exposed as separate documented data;
+                # it must not silently replace the authored motion graph.
+                reference=editor.get_by_label('动效构思参考')
+                reference.fill('deck-deal-flyin')
+                editor.get_by_role('button',name='title',exact=True).click()
+                editor.get_by_label('文本').fill('Edited motion title')
+                expect(editor.get_by_text('Edited motion title',exact=True).first).to_be_visible()
+                editor.get_by_role('button',name='添加关键帧').click()
+                editor.get_by_label('opacity',exact=True).fill('0.8')
+                with page.expect_response(lambda r:r.url.endswith('/'+job['job_id']+'/plan') and r.request.method=='PATCH') as saved:
+                    page.get_by_role('button',name='保存镜头调整').click()
+                assert saved.value.ok,saved.value.text()
+                page.reload()
+                editor=page.get_by_role('region',name='Motion editing 自由动效编辑')
+                expect(editor.get_by_label('动效构思参考')).to_have_value('deck-deal-flyin')
+                editor.get_by_role('button',name='打开实时预览').click()
+                expect(editor.get_by_text('Edited motion title',exact=True).first).to_be_visible()
+                editor.get_by_role('button',name='title',exact=True).click()
+                expect(editor.get_by_label('opacity',exact=True)).to_have_value('0.8')
+                editor.screenshot(path=evidence/'motion-real-editor.png')
+                context.close()
+            finally:
+                browser.close()
+
+    def verify(runtime):
+        saved=runtime.remotion_skill.get_job(job['job_id'])
+        motion=saved['plan']['scenes'][0]['visual_props']['motion']
+        assert motion['recipe_reference']=='deck-deal-flyin'
+        assert motion['layers'][0]['text']=='Edited motion title'
+        assert motion['layers'][0]['keyframes'][0]['pose']['opacity']==.8
+        assert not saved['receipt']
+
+    run_schedule_studio(settings,monkeypatch,check_graph,tmp_path,prepare=prepare,verify=verify)

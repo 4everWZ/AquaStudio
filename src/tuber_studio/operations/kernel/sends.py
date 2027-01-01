@@ -11,6 +11,7 @@ import httpx
 
 from ...core.errors import (
     PlatformAccountExpired,
+    PlatformCommentRestricted,
     PlatformReadError,
     PlatformRejected,
     SendLimitReached,
@@ -685,6 +686,9 @@ class OperationSends:
                     if head["reaction"] and reaction_due > now:
                         continue
                     if self._is_comment_head(head):
+                        if self.control.platform_comment_restriction(scope[0]):
+                            self._defer(head, PlatformCommentRestricted(), now, "review")
+                            continue
                         if comments_due > now:
                             continue
                         if cbase > 0:
@@ -901,6 +905,10 @@ async def verify_intent_visibility_now(publisher, identity: str, *, comment_kind
             result = {"status": "check_failed", "checked_at": time.time(), "reason": "可见性返回格式无效"}
     except Exception as error:
         result = {"status": "check_failed", "checked_at": time.time(), "reason": public_error(error)}
+    if result.get("native_withdrawal") and not publisher._channel("record_visibility_withdrawal")(
+        publisher.browsing.store, row, row["target"], receipt, result,
+    ):
+        result = {"status": "check_failed", "reason": "原生删除回包与原账号或回执不匹配，未核实删除"}
     status = str(result.get("status") or "check_failed")
     checked_at = float(result.get("checked_at") or time.time())
     publisher.browsing.store.execute(

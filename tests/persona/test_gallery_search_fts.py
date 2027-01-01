@@ -295,3 +295,127 @@ async def test_visual_variants_share_confirmed_receipt_cooldown(settings, store)
     other = shortlist(catalog.list("whale"), "打招呼", "早安", store=store,
                       channel="test", session_key="t", account_id="b", character_id="whale")
     assert similar["asset_id"] in {item["asset_id"] for item in other}
+
+
+async def test_bundled_media_action_variants_manual_labels_and_nullable_selection(settings, store):
+    from tuber_studio.persona.assets.harvester.vlm_screener import _sample_frames_bounded
+    from tuber_studio.persona.assets.meme_dhash import dhash_matches
+
+    catalog = MemeCatalog(settings, store)
+    items = await catalog.seed_existing()
+    nap = next(a for a in items if a["title"] == "先睡一会儿")
+    sleeping = next(a for a in items if a["source"]["url"].endswith("/dense-sleep.png") and a["animated"])
+    flower = next(a for a in items if a["source"]["url"].endswith("/issue-32-062.webp"))
+    assert "CC0" in flower["license"]["name"]
+    assert nap["source"]["author"] == sleeping["source"]["author"] == "YunYueSama"
+    nap_bytes = catalog.read(nap["asset_id"], "whale")["content"]
+    gif_bytes = catalog.read(sleeping["asset_id"], "whale")["content"]
+    assert len(_sample_frames_bounded(nap_bytes)) == 1
+    frames = _sample_frames_bounded(gif_bytes)
+    assert len(frames) == 3 and frames[0]["time_ms"] == 0 and frames[0]["time_ms"] < frames[1]["time_ms"] < frames[2]["time_ms"]
+    assert not dhash_matches(nap["dhash"], sleeping["dhash"])  # distinct media, same gesture
+
+    for item in (nap, sleeping):
+        catalog.label(item["asset_id"], {"action_group": "小睡", "standalone_response": "yes",
+                                         "usage_triggers": ["想睡觉", "困了休息"], "avoid_context": "严肃求助"})
+    catalog.label(flower["asset_id"], {"action_group": "送花", "usage_triggers": ["恭喜送花"], "standalone_response": "yes"})
+    catalog.update_labels(nap["asset_id"], {"action_group": "其他", "standalone_response": "no"}, manual=False, retagged=True)
+    nap, sleeping, flower = (catalog.read(a["asset_id"], "whale")["asset"] for a in (nap, sleeping, flower))
+    assert nap["action_group"] == "小睡" and nap["standalone_response"] == "yes"
+    assert "action_group" in nap["manual_fields"] and "standalone_response" in nap["manual_fields"]
+    known = [nap, sleeping, flower]
+    ranked = shortlist(known, "困了休息", "", store=store)
+    assert ranked[0]["asset_id"] in {nap["asset_id"], sleeping["asset_id"]}
+    assert sum(asset["action_group"] == "小睡" for asset in ranked) == 1
+    # Negative-context annotations are available to the model, not positive search features.
+    assert not GalleryFtsIndex(store).query_bm25("严肃求助")
+    assert catalog.select({"asset_id": None}, "whale", offered_ids={a["asset_id"] for a in known}) is None
+
+    receipt = dict(account_id="a", character_id="whale", channel="test", session_key="t", receipt_key="confirmed-real-motion")
+    first = catalog.record_usage(sleeping["asset_id"], **receipt)
+    assert catalog.record_usage(sleeping["asset_id"], **receipt)["id"] == first["id"]
+    after = shortlist(known, "困了休息", "", store=store, channel="test", session_key="t",
+                      account_id="a", character_id="whale")
+    # All relevant action variants are cooled down; an unrelated flower must
+    # not become a replacement merely because it is the remaining image.
+    assert after == []
+    other = shortlist(known, "困了休息", "", store=store, channel="test", session_key="t",
+                      account_id="b", character_id="whale")
+    assert any(asset["action_group"] == "小睡" for asset in other)
+
+    # Eight locally bundled CC0 reactions: human-reviewed visual annotations.
+    # These are real artwork bytes and the actual catalog/ranker, not a VLM accuracy claim.
+    cases = (
+        ("025", ["被戳鼻子", "熟人捏脸", "别戳我脸"], "被碰脸时不满", "别戳我脸啦！"),
+        ("064", ["赖床", "窝在被窝", "不想起床"], "窝在被子", "早上赖床 不想起床"),
+        ("040", ["馋甜点", "想吃蛋糕", "来一块蛋糕"], "想着蛋糕", "馋了来一块蛋糕"),
+        ("065", ["累趴了", "瘫倒", "摆烂"], "趴平", "加班结束，累趴了摆烂"),
+        ("062", ["送花", "表达喜欢", "送束花"], "送花", "谢谢你，给你送束花"),
+        ("060", ["代码报错", "电脑出问题", "对电脑生气"], "对电脑恼火", "代码报错，电脑又炸了"),
+        ("035", ["喊话", "拿喇叭", "通知大家"], "喊话", "各位看过来，我有话喊"),
+        ("071", ["想事情", "陷入思考", "让我想想"], "思考", "让我想想怎么回事"),
+    )
+    curated = []
+    for suffix, triggers, group, incoming in cases:
+        item = next(a for a in items if a["source"]["url"].endswith(f"/issue-32-{suffix}.webp"))
+        assert "CC0" in item["license"]["name"]
+        item = catalog.label(item["asset_id"], {"usage_triggers": triggers, "action_group": group,
+                                                "standalone_response": "yes", "avoid_context": "正式报告"})
+        curated.append(item)
+    top = recall3 = 0
+    mismatches = []
+    for case, expected in zip(cases, curated):
+        picks = shortlist(curated, "", case[-1], store=store)
+        winner = picks[0]["asset_id"] if picks else None
+        hit = winner == expected["asset_id"]
+        top += hit
+        recall3 += expected["asset_id"] in {item["asset_id"] for item in picks[:3]}
+        if not hit:
+            mismatches.append((case[0], picks[0]["title"] if picks else "null"))
+    assert top >= 7 and recall3 >= 7, f"reviewed sticker context recall: {top}/8, {recall3}/8"
+    print(f"bundled CC0 visual/context top-1: {top}/8; top-3: {recall3}/8; top-1 misses: {mismatches}")
+
+def test_short_action_cue_handles_reordered_words_without_matching_distant_characters():
+    from tuber_studio.persona.assets.gallery_search import _short_action_signal
+
+    assert _short_action_signal("挥手", "把手挥起来") > 0
+    assert _short_action_signal("撑伞", "把伞撑开") > 0
+    assert _short_action_signal("挥手", "手里拿着电脑从早上忙到下午终于把衣袖挥开") == 0
+    assert _short_action_signal("挥手", "挥手告别") == 0  # exact phrase already scored
+
+async def test_reviewed_different_real_actions_do_not_share_dhash_cooldown(settings, store):
+    from tuber_studio.persona.assets.meme_dhash import dhash_matches
+    catalog = MemeCatalog(settings, store)
+    items = await catalog.seed_existing()
+    snack = next(item for item in items if item["title"] == "吃一口")
+    sulk = next(item for item in items if item["title"] == "哼，抱手")
+    startled = next(item for item in items if item["title"] == "咦？")
+    assert dhash_matches(snack["dhash"], sulk["dhash"])
+    assert dhash_matches(sulk["dhash"], startled["dhash"])
+    for a, group in ((snack, "吃点心"), (sulk, "抱臂闹别扭"), (startled, "惊讶睁眼")):
+        catalog.label(a["asset_id"], {"action_group": group, "usage_triggers": [group]})
+    picks = [catalog.read(a["asset_id"], "whale")["asset"] for a in (snack, sulk, startled)]
+    catalog.record_usage(sulk["asset_id"], account_id="a", character_id="whale",
+                         channel="test", session_key="test:a", receipt_key="real-samples-isolated")
+    result = shortlist(picks, "吃点心", "吃点心", store=store, channel="test", session_key="test:a",
+                       account_id="a", character_id="whale")
+    assert snack["asset_id"] in {a["asset_id"] for a in result}
+    assert sulk["asset_id"] not in {a["asset_id"] for a in result}
+
+
+async def test_no_generic_visual_match_with_real_reviewed_archive_assets(settings, store):
+    catalog = MemeCatalog(settings, store)
+    root = settings.root / "assets/whale/memes"
+    common = dict(emotions=["idle"], source={"kind": "local_pack", "author": "1cyberlangke1"},
+                  license={"name": "CC0 1.0", "url": "https://github.com/lmy414/ai-girl-stickers/issues/32"})
+    flat = await catalog.register("whale", (root / "archive-flat-whale.webp").read_bytes(), title="原地摊平摸鱼",
+                                  tags=["趴平", "摸鱼"], usage_triggers=["今天想摆烂", "下班躺平"], **common)
+    laptop = await catalog.register("whale", (root / "archive-laptop-rage.webp").read_bytes(),
+                                    title="对电脑抓狂", tags=["报错", "抓狂"], usage_triggers=["代码报错", "电脑报错"],
+                                    description="对电脑露出抓狂表情，情绪变化明显。", **common)
+    allowed = [flat, laptop]
+    assert shortlist(allowed, "今天画了一张合照，月光照着海面。", [], store=store) == []
+    assert shortlist(allowed, "磁通量变化率对应感应电动势。", [], store=store) == []
+    assert shortlist(allowed, "三天多没出来了，今晚终于出来透口气。", [], store=store) == []
+    assert shortlist(allowed, "电脑报错，程序又崩了，气得我抓狂。", [], store=store)[0]["asset_id"] == laptop["asset_id"]
+    assert shortlist(allowed, "今天想摆烂摸鱼", [], store=store)[0]["asset_id"] == flat["asset_id"]

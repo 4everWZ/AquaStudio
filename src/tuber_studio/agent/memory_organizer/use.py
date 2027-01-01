@@ -24,7 +24,7 @@ def check_use(runtime, use):
         raise MemoryChanged("长期记忆已关闭")
     for identity in use.ids:
         matches = memory.organized(scope, item_id=identity)
-        if matches and matches[0]["status"] == "active":
+        if matches and matches[0]["status"] == "active" and not matches[0].get("source_withdrawn"):
             rows.append(matches[0])
     if len(rows) != len(use.ids) or read_stamp(runtime, rows) != use.stamp:
         raise MemoryChanged("引用的记忆或授权已变化，请重新读取")

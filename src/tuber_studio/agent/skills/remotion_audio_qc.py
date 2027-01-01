@@ -257,6 +257,9 @@ def prepare_bgm_and_sfx_kit(
             shutil.copy2(bgm_path, bgm_dst)
             copied_bgm = True
 
+    if pack_id is not None and not copied_bgm:
+        raise ValueError("指定的音轨包不存在、未启用或缺少有效BGM")
+
     if not copied_bgm:
         bgm_src_dir = Path(assets_root) / "assets/bgm"
         if bgm_src_dir.is_dir() and not linked(bgm_src_dir):
@@ -366,7 +369,7 @@ async def probe_rendered_video(
     return probe
 
 
-def validate_qc_probe(probe, output_path, expected_duration, *, expected_frames=None):
+def validate_qc_probe(probe, output_path, expected_duration, *, expected_frames=None, intentional_silence=False):
     size = output_path.stat().st_size if output_path.is_file() else 0
     probed_duration = float(probe.get("duration_seconds") or 0.0)
     drift, mean_db = abs(probed_duration - float(expected_duration)), probe.get("mean_volume_db")
@@ -381,7 +384,7 @@ def validate_qc_probe(probe, output_path, expected_duration, *, expected_frames=
         (probe.get("decode_failed"), "成片解码不完整，无法确认帧数和音轨"),
         (decoded is not None and expected_frames and decoded != expected_frames,
          f"成片帧数不符，预期 {expected_frames} 帧，实测 {decoded} 帧"),
-        (silent, "成片音轨为全静音"),
+        (silent and not intentional_silence, "成片音轨为全静音"),
         (clipped, "成片音轨峰值达到或超过 0 dBFS，存在削波风险"),
         (drift > MAX_DURATION_DRIFT_SECONDS, f"音画时长偏差 {drift:.2f}s 超过 0.5s 上限"),
     ) if condition]

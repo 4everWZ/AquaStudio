@@ -104,8 +104,10 @@ interface RetryState {
 }
 
 export interface SubmitChatOptions {
+  requestId?: string;
   fromComposer?: boolean;
   onAccepted?: () => void;
+  onFailed?: (requestId: string) => void;
 }
 
 export interface UseOperatorChatStreamOptions {
@@ -117,6 +119,11 @@ function buildScopeKey(res: ChatHistoryResponse): string {
   return `${res.character_id || res.character}/${res.character_version ?? ""}/${res.account_id || ""}/${res.conversation_id || ""}`;
 }
 
+function inTimelineOrder(turns: ChatTurn[]): ChatTurn[] {
+  return turns.sort((a, b) => (a.created_at !== undefined && b.created_at !== undefined)
+    ? a.created_at - b.created_at || a.request_id.localeCompare(b.request_id) : 0);
+}
+
 function mergeLatestTurns(prev: ChatTurn[], incoming: ChatTurn[]): ChatTurn[] {
   const incomingIds = new Set(incoming.map((turn) => turn.request_id));
   const hiddenIds = new Set(
@@ -126,7 +133,7 @@ function mergeLatestTurns(prev: ChatTurn[], incoming: ChatTurn[]): ChatTurn[] {
     (turn) => !incomingIds.has(turn.request_id) && !hiddenIds.has(turn.request_id) && !turn.hidden
   );
   const visibleIncoming = incoming.filter((turn) => !turn.hidden);
-  return [...olderPrefix, ...visibleIncoming];
+  return inTimelineOrder([...olderPrefix, ...visibleIncoming]);
 }
 
 function prependOlderTurns(prev: ChatTurn[], older: ChatTurn[]): ChatTurn[] {
@@ -156,11 +163,11 @@ function upsertSingleTurn(prev: ChatTurn[], turn: ChatTurn): ChatTurn[] {
     };
     return next;
   }
-  return [...prev, turn];
+  return inTimelineOrder([...prev, turn]);
 }
 
 function cardNeedsRefresh(turn: ChatTurn): boolean {
-  if (turn.memory_dependent || turn.assistant_only) return true;
+  if (turn.memory_dependent || turn.assistant_only || ["queued", "running", "dispatching"].includes(turn.execution?.status || "")) return true;
   const card = turn.card;
   if (!card) return false;
   const status = String(card.data.status || "");
@@ -259,7 +266,8 @@ export function useOperatorChatStream({
   const [historyNote, setHistoryNote] = useState("");
   const [pending, setPending] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const [transient, setTransient] = useState<TransientTurn | null>(null);
+  const [transients, setTransients] = useState<Record<string, TransientTurn>>({});
+  const transient = Object.values(transients).at(-1) || null;
   const [statusMessage, setStatusMessage] = useState<ChatStatusMessage>({
     text: "",
     isError: false,
@@ -289,7 +297,7 @@ export function useOperatorChatStream({
   const recentRequestRef = useRef(0);
   const historyPendingRef = useRef(false);
   const cardRefreshPendingRef = useRef(false);
-  const inFlightRef = useRef<InFlightState | null>(null);
+  const inFlightRef = useRef(new Map<string, InFlightState>());
   const retryRef = useRef<RetryState | null>(null);
   const openedArtifactRef = useRef<OpenedArtifactRef | null>(null);
   const scrollIntentRef = useRef<ScrollIntent>(null);
@@ -387,8 +395,8 @@ export function useOperatorChatStream({
 
   const resetLocalState = useCallback(() => {
     epochRef.current += 1;
-    inFlightRef.current?.controller.abort();
-    inFlightRef.current = null;
+    for (const flight of inFlightRef.current.values()) flight.controller.abort();
+    inFlightRef.current.clear();
     openedArtifactRef.current = null;
     retryRef.current = null;
     scopeRef.current = null;
@@ -400,13 +408,12 @@ export function useOperatorChatStream({
     setHistoryNote("");
     updatePending(false);
     setStopping(false);
-    setTransient(null);
+    setTransients({});
     setStatusMessage({ text: "", isError: false, canRetry: false });
     setProgressText("");
   }, [updatePending]);
 
   const refresh = useCallback(async () => {
-    if (pendingRef.current) return;
     const request = ++recentRequestRef.current;
     const currentEpoch = epochRef.current;
     try {
@@ -416,8 +423,7 @@ export function useOperatorChatStream({
       if (
         !mountedRef.current ||
         request !== recentRequestRef.current ||
-        currentEpoch !== epochRef.current ||
-        pendingRef.current
+        currentEpoch !== epochRef.current
       ) {
         return;
       }
@@ -425,6 +431,11 @@ export function useOperatorChatStream({
       const nextScope = buildScopeKey(result);
       const scopeChanged = scopeRef.current !== null && scopeRef.current !== nextScope;
       if (scopeChanged) {
+        epochRef.current += 1;
+        for (const flight of inFlightRef.current.values()) flight.controller.abort();
+        inFlightRef.current.clear();
+        setTransients({});
+        updatePending(false);
         openedArtifactRef.current = null;
         retryRef.current = null;
       }
@@ -458,7 +469,7 @@ export function useOperatorChatStream({
         setHistoryNote(`对话读取暂不可用：${calmChatMessage(errorMessage(error))}`);
       }
     }
-  }, [nearEnd, publishHistory]);
+  }, [nearEnd, publishHistory, updatePending]);
 
   const loadOlder = useCallback(async () => {
     if (!nextCursor || historyPendingRef.current) return;
@@ -575,16 +586,16 @@ export function useOperatorChatStream({
 
   const submit = useCallback(
     async (payload: ChatSubmissionPayload, options: SubmitChatOptions = {}) => {
-      if (!payload.message || pendingRef.current) return;
+      if (!payload.message) return;
       const fromComposer = options.fromComposer ?? true;
       const key = JSON.stringify(payload);
-      const reuseRetry = retryRef.current?.key === key ? retryRef.current : null;
+      const reuseRetry = retryRef.current?.request.request_id === options.requestId ? retryRef.current : null;
       const request: ChatRequestPayload = reuseRetry
         ? reuseRetry.request
         : {
-            request_id: createRequestId(),
+            request_id: options.requestId || createRequestId(),
             ...payload,
-            ...(openedArtifactRef.current && !payload.opened_artifact && !payload.intent
+            ...(!options.requestId && openedArtifactRef.current && !payload.opened_artifact && !payload.intent && !payload.reply_to_message_id
               ? { opened_artifact: openedArtifactRef.current }
               : {}),
             ...(conversationIdRef.current ? { conversation_id: conversationIdRef.current } : {}),
@@ -592,7 +603,8 @@ export function useOperatorChatStream({
 
       const currentEpoch = epochRef.current;
       const controller = new AbortController();
-      inFlightRef.current = { request, stopping: false, controller };
+      if (inFlightRef.current.has(request.request_id)) return;
+      inFlightRef.current.set(request.request_id, { request, stopping: false, controller });
       recentRequestRef.current += 1;
 
       updatePending(true);
@@ -603,14 +615,26 @@ export function useOperatorChatStream({
       if (nearEnd()) {
         scrollIntentRef.current = { kind: "bottom" };
       }
-      setTransient({
-        request_id: request.request_id,
-        message: payload.message,
-        stageText: "",
-        partial: "",
-        toolActivities: [],
-        memoryUpdates: [],
-      });
+      const createdAt = turnsRef.current.find((row) => row.request_id === request.request_id)?.created_at ?? Date.now() / 1000;
+      setTurns((prev) => upsertSingleTurn(prev, {
+        request_id: request.request_id, message: payload.message, created_at: createdAt,
+        execution: { execution_id: request.request_id, status: "running" },
+        ...(payload.reply_to_message_id ? { reply_anchor: { message_id: payload.reply_to_message_id } } : {}),
+      }));
+      setTransients((prev) => ({ ...prev, [request.request_id]: {
+        request_id: request.request_id, message: payload.message, stageText: "", partial: "",
+        toolActivities: [], memoryUpdates: [],
+      } }));
+      const setTransient = (update: (prev: TransientTurn | null) => TransientTurn | null) => {
+        setTransients((prev) => {
+          if (!prev[request.request_id]) return prev;
+          const value = update(prev[request.request_id]);
+          if (value) return { ...prev, [request.request_id]: value };
+          const next = { ...prev };
+          delete next[request.request_id];
+          return next;
+        });
+      };
 
       let partial = "";
       let renderFrame = 0;
@@ -704,15 +728,17 @@ export function useOperatorChatStream({
 
         if (!mountedRef.current || currentEpoch !== epochRef.current) return;
         if (result?.stopped) {
-          retryRef.current = null;
+          if (retryRef.current?.request.request_id === request.request_id) retryRef.current = null;
           setProgressText("已停止生成。");
+          setTurns((prev) => upsertSingleTurn(prev, { request_id: request.request_id, message: payload.message,
+            created_at: createdAt, reply_text: "已取消这条回复。", execution: { execution_id: request.request_id, status: "cancelled" } }));
           return;
         }
 
         if (fromComposer) {
           options.onAccepted?.();
         }
-        retryRef.current = null;
+        if (retryRef.current?.request.request_id === request.request_id) retryRef.current = null;
         if (
           request.opened_artifact &&
           openedArtifactRef.current &&
@@ -737,7 +763,7 @@ export function useOperatorChatStream({
         const finalMemories = doneMemories.length > 0 ? doneMemories : collectedMemories;
 
         const mergedTurn: ChatTurn = {
-          message: payload.message,
+          message: payload.message, created_at: createdAt,
           ...result,
           request_id: result?.request_id || request.request_id,
           ...(finalTools.length > 0 ? { tool_activities: finalTools } : {}),
@@ -773,17 +799,19 @@ export function useOperatorChatStream({
           onAccepted: options.onAccepted,
         };
         setProgressText("");
+        setTurns((prev) => upsertSingleTurn(prev, { request_id: request.request_id, message: payload.message,
+          created_at: createdAt, execution: { execution_id: request.request_id, status: "failed", retryable: true },
+          reply_text: calmChatMessage(errorMessage(error)), submission: payload }));
         setMessage(calmChatMessage(errorMessage(error)), true, true);
+        options.onFailed?.(request.request_id);
       } finally {
         if (renderFrame) {
           window.cancelAnimationFrame(renderFrame);
         }
-        if (mountedRef.current) {
-          setTransient(null);
-        }
         if (mountedRef.current && currentEpoch === epochRef.current) {
-          inFlightRef.current = null;
-          updatePending(false);
+          setTransient(() => null);
+          inFlightRef.current.delete(request.request_id);
+          updatePending(inFlightRef.current.size > 0);
           setStopping(false);
           if (result?.tool_receipt?.group === "pets") {
             await Promise.allSettled([refresh(), display.refresh()]);
@@ -821,37 +849,42 @@ export function useOperatorChatStream({
 
   const retryLast = useCallback(() => {
     const saved = retryRef.current;
-    if (!saved || pendingRef.current) return;
+    if (!saved || inFlightRef.current.has(saved.request.request_id)) return;
     void submit(saved.payload, {
+      requestId: saved.request.request_id,
       fromComposer: saved.fromComposer,
       onAccepted: saved.onAccepted,
     });
   }, [submit]);
 
-  const stopGeneration = useCallback(async () => {
-    const current = inFlightRef.current;
-    if (!current || current.stopping) return;
-    current.stopping = true;
+  const retryTurn = useCallback((turn: ChatTurn) => {
+    if (!turn.message || !turn.execution?.retryable || !turn.submission || turn.reply_anchor?.unavailable) return;
+    void submit({ ...turn.submission, message: turn.message }, { requestId: turn.request_id });
+  }, [submit]);
+
+  const stopGeneration = useCallback(async (requestId?: string) => {
+    const identity = requestId || [...inFlightRef.current.keys()].at(-1);
+    if (!identity) return;
+    const current = inFlightRef.current.get(identity);
+    if (current?.stopping) return;
+    if (current) current.stopping = true;
     setStopping(true);
     try {
       const result = await apiPost<
-        "/api/v1/agent/chat/turns/{request_id}/stop-generation",
-        { stopping?: boolean }
-      >("/api/v1/agent/chat/turns/{request_id}/stop-generation", {
-        pathParams: { request_id: current.request.request_id },
-      });
-      if (inFlightRef.current !== current || result?.stopping) return;
-      setProgressText("当前请求正在收尾。");
-    } catch (error) {
-      if (inFlightRef.current === current) {
-        setMessage(`未能停止：${calmChatMessage(errorMessage(error))}`, true, false);
+        "/api/v1/agent/chat/turns/{request_id}/stop-generation", { stopping?: boolean }
+      >("/api/v1/agent/chat/turns/{request_id}/stop-generation", { pathParams: { request_id: identity } });
+      if (!result?.stopping) {
+        setProgressText("当前请求正在收尾。");
+        if (current) current.stopping = false;
       }
-    }
-    if (inFlightRef.current === current) {
-      current.stopping = false;
+      if (!current) void refresh();
+    } catch (error) {
+      if (current) current.stopping = false;
+      setMessage(`未能停止：${calmChatMessage(errorMessage(error))}`, true, false);
+    } finally {
       setStopping(false);
     }
-  }, [setMessage]);
+  }, [refresh, setMessage]);
 
   const clearChat = useCallback(async (): Promise<boolean> => {
     if (
@@ -888,8 +921,8 @@ export function useOperatorChatStream({
     void refreshAttention();
     return () => {
       mountedRef.current = false;
-      inFlightRef.current?.controller.abort();
-      inFlightRef.current = null;
+      for (const flight of inFlightRef.current.values()) flight.controller.abort();
+      inFlightRef.current.clear();
     };
   }, [refresh, refreshAttention]);
 
@@ -911,14 +944,14 @@ export function useOperatorChatStream({
 
   useEffect(() => subscribe?.((event, data) => {
     if (event === "ready" || event === "control_updated") {
-      if (!pendingRef.current) void refresh();
+      void refresh();
       return;
     }
     if (event === "delivery" && data && typeof data === "object" && "request_id" in data) {
       if (nearEnd()) scrollIntentRef.current = { kind: "bottom" };
       setTurns((prev) => upsertSingleTurn(prev, data as ChatTurn));
       void refreshAttention();
-      if (!pendingRef.current) void refresh();
+      void refresh();
     }
   }), [nearEnd, refresh, refreshAttention, subscribe]);
 
@@ -968,8 +1001,10 @@ export function useOperatorChatStream({
 
   return {
     characterTitle,
+    scopeKey: scopeRef.current,
     turns,
     transient,
+    transients,
     nextCursor,
     olderPending,
     historyNote,
@@ -986,6 +1021,7 @@ export function useOperatorChatStream({
     loadOlder,
     submit,
     retryLast,
+    retryTurn,
     stopGeneration,
     clearChat,
     refreshAttention,

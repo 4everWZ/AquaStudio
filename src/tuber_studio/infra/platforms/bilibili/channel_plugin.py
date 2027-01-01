@@ -127,6 +127,7 @@ class BilibiliDynamicChannel(BilibiliCampaigns, BilibiliChannelPlugin):
     def __init__(self, profile):
         super().__init__(profile)
         self.meta.capabilities.extend(ChannelCapabilities(structured_mentions=True).tags())
+        self.meta.capabilities.append("public_video_activity_catalog")
 
 
 class BilibiliDMChannel(BilibiliChannelPlugin):

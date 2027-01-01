@@ -11,6 +11,8 @@ from pydantic import Field, PrivateAttr, model_validator
 from ...core.models import StrictModel
 from ...infra.web_client.fetch import programme_credit_text
 
+EVENT_GRANT_REVOKED = "事件跟进授权或原始来源已变化；已停止后续工作，未交付新内容。"
+
 LABELS = {
     "publish_dynamic_batch": "B 站动态发布",
     "inbox_received": "定向来信入库回执",
@@ -21,6 +23,7 @@ LABELS = {
     "generate_remotion_project": "生成 Remotion 工程与配音",
     "render_remotion_video": "渲染成片与质检",
     "stage_or_publish_bilibili_video": "视频暂存审阅与投稿",
+    "video_workspace": "视频能力、工程编辑与导出",
 }
 OPERATIONS = {
     "off": "未启动", "starting": "正在启动", "running": "运行中", "blocked": "有阻塞",
@@ -444,7 +447,7 @@ def evidence_index(steps):
         result = step.get("result") or {}
         tool = step["tool"]
         evidence.provided_pages.update(dict.fromkeys(url for url in step.get("provided_page_urls", ()) if _source(url)))
-        if tool in {"owner_attachment", "authorized_inbox_text"}:
+        if tool in {"owner_attachment", "authorized_inbox_text", "authorized_comment_text", "authorized_artifact_text"}:
             body = result["text"]
             for offset in range(0, len(body), 800):
                 label = f"{_text(result['name'])} · 字符 {offset + 1}–{min(offset + 800, len(body))}"
@@ -608,6 +611,41 @@ def _previous_rendered_items(task, evidence):
     return rows
 
 
+def render_comment_reply(product, evidence, steps, original):
+    """Only committed, edition-bound reads can supply a clickable citation."""
+    refs, original_link = {}, ""
+    cited = {source for item in product.items for source in item.sources}
+    if not cited.issubset(evidence):
+        raise DelegationError("草稿引用的资料没有本轮读取回执。")
+    for step in steps:
+        result = step.get("result") or {}
+        if step["tool"] == "workshop_lookup":
+            for record in result.get("items", ()):
+                link = _source(record.get("href"))
+                if record.get("identity") == original["identity"] and record.get("source_version") == original["revision"]:
+                    original_link = link
+                elif link and step["id"] in cited:
+                    refs[link] = _text(record.get("title"))
+        elif step["tool"] == "web_page" and step["id"] in cited and result.get("url") in evidence.read_pages:
+            if link := _source(result["url"]):
+                refs[link] = _text(result.get("title"))
+    if not original_link:
+        raise DelegationError("原评读取回执已变化，请重新选定。")
+    blocks = []
+    for index, item in enumerate(product.items, 1):
+        title = "回复草稿（未发送）" if len(product.items) == 1 else f"回复草稿 {index}（未发送）"
+        blocks.append(f"**{title}**\n\n{_text(item.rationale)}")
+    blocks.append(f"原评：{original_link}")
+    refs.pop(original_link, None)
+    if refs:
+        blocks.append("已核对的参考资料：\n" + "\n".join(f"- {name} {url}".strip() for url, name in refs.items()))
+    else:
+        blocks.append("目前只核对到原评，没有查实其他资料。")
+    if product.gaps:
+        blocks.append("待核实：\n" + "\n".join(f"- {_text(gap)}" for gap in product.gaps))
+    return bool(product.items), "\n\n".join(blocks)
+
+
 def render_private_delivery(product, evidence):
     blocks = []
     table = product.table_columns if not evidence.points else None
@@ -756,7 +794,11 @@ def _describe(tool, result):
     if tool == "game_action":
         done = result.get("success") is True
         return ["模拟游戏确认动作已执行。" if done else "模拟游戏未确认执行。", _text(result.get("state"))], done
+    if tool == "video_workspace" and result.get("action") == "capabilities":
+        ready = "渲染环境就绪" if result.get("render_ready") else "渲染环境尚未就绪"
+        return [ready, "支持自由多层动效" if result.get("motion_graph") else "当前没有自由多层动效", "可编辑工程导出已接入"], result.get("ok") is True
     if tool in {
+        "video_workspace",
         "plan_video_script",
         "generate_remotion_project",
         "render_remotion_video",
@@ -784,6 +826,10 @@ def _describe(tool, result):
             lines.append(err)
         if re.fullmatch(r"[A-Za-z0-9_-]{1,80}", raw_job_id):
             lines.append(f"工作台入口：#videos/{raw_job_id}")
+            if tool == "video_workspace" and result.get("action") == "export" and ok:
+                expected = f"/api/v1/operations/videos/{raw_job_id}/media/editable"
+                if result.get("url") == expected and isinstance(result.get("size_bytes"), int):
+                    lines.append(f"已生成可编辑工程 ZIP（{result['size_bytes']} 字节）：[下载]({expected})")
         return lines, ok
     failed = result.get("status") in {"cancelled", "failed", "blocked", "partial"} or result.get("success") is False
     return ["工具未确认完成。" if failed else "已保存工具回执。"], bool(result) and not failed

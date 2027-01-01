@@ -61,6 +61,25 @@ def endpoint(value):
     return value.rstrip("/")
 
 
+def local_inference_endpoint(base_url: str) -> bool:
+    """Only an explicit local/managed device route may receive newly authorized private media."""
+    try:
+        target = urlsplit(endpoint(base_url))
+        host = target.hostname
+        try:
+            address = ipaddress.ip_address(host)
+            return address.is_loopback or any(address in n for n in (*_TAILSCALE_NETWORKS,
+                ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"),
+                ipaddress.ip_network("192.168.0.0/16"), ipaddress.ip_network("fc00::/7")))
+        except ValueError:
+            managed = urlsplit(os.getenv("OMNI_GATEWAY_URL", ""))
+            return host in {"localhost", "host.docker.internal"} or bool(
+                managed.scheme == "http" and target.scheme == "http" and host and "." not in host
+                and (host, target.port) == (managed.hostname, managed.port))
+    except (TypeError, ValueError):
+        return False
+
+
 def project_wav(root, value, *, runtime=None):
     """Resolve an existing WAV without following links or escaping fixed assets."""
     if not isinstance(value, str) or not value or "://" in value:

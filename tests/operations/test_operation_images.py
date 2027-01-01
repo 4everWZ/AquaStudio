@@ -304,7 +304,7 @@ async def test_revoked_gallery_choice_preserves_approved_content(fixture, store,
            "status": "approved", "content": "看海。"}
     scope = image_scope("dynamics", row)
     service.catalog = MemeCatalog(service.settings, store)
-    asset = await service.catalog.register("whale", monitor["selection"].data, title="海边", emotions=["idle"],
+    asset = await service.catalog.register("whale", monitor["selection"].data, title="海边", emotions=["idle"], usage_triggers=["看海"],
                                            source={"kind": "user_upload", "author": "test"},
                                            license={"name": "fixture"})
     store.set("illustration_policy", {"use_memes": True, "generate_images": False})
@@ -337,6 +337,7 @@ async def test_gallery_and_generated_scene_share_scoped_choice(fixture, store, m
         scope = scope.model_copy(update={"source_id": json.dumps([1, "video", "BV1d8pU6xEZX", "42", "0", "0", ""])})
     images.catalog = MemeCatalog(images.settings, store)
     asset = await images.catalog.register("whale", monitor["selection"].data, title="海边", emotions=["idle"],
+                                          usage_triggers=["一起看海", "看海"],
                                           source={"kind": "user_upload", "author": "test"},
                                           license={"name": "test"})
     store.set("illustration_policy", {"use_memes": True, "generate_images": True})
@@ -425,3 +426,89 @@ def test_oversized_image_context_compacts_under_256k_and_preserves_idempotency(f
     # Idempotent repeat with identical oversized payload returns the existing job cleanly.
     repeat = service.decide(scope, request_key="big-compacted", context=huge_context, draft="细节好多。")
     assert repeat["job_id"] == job_big["job_id"]
+
+
+async def test_public_dynamic_visual_choice_uses_draft_not_external_references(fixture, store, monkeypatch):
+    service, scope, monitor = fixture
+    scope = scope.model_copy(update={"channel": "dynamic"})
+    service.catalog = MemeCatalog(service.settings, store)
+    root = service.settings.root / "assets/whale/memes"
+    common = dict(source={"kind": "local_pack", "author": "1cyberlangke1"}, license={"name": "CC0"})
+    angry = await service.catalog.register(
+        "whale", (root / "archive-laptop-rage.webp").read_bytes(), title="电脑抓狂", emotions=["angry"],
+        tags=["电脑报错"], usage_triggers=["电脑报错", "气得抓狂"], **common,
+    )
+    scene = await service.catalog.register(
+        "whale", (root / "archive-flowers.webp").read_bytes(), title="送花插画", emotions=["cheerful"],
+        tags=["送花"], usage_triggers=["送花庆祝"], meme_style="scene_art", **common,
+    )
+    store.set("illustration_policy", {"use_memes": True, "generate_images": False})
+    card = "b" * 64
+    context = [{"type": "public_incident", "text": "原楼有人说电脑报错，给了出处。"}]
+    job = service.decide(scope, request_key="evidence", context=context,
+                         draft="之前误解了这项事实，已经更正。", comment_card=card)
+    row = store.one("SELECT * FROM operation_image_jobs WHERE job_id=?", (job["job_id"],))
+    packet = service._choice_material(scope, row)
+    assert packet["gallery"] == [] and packet["comment_card"] == card
+
+    async def pick_evidence(_, material):
+        assert json.loads(material)["gallery"] == []
+        return ops.CommentCardImage(comment_card_sha256=card)
+
+    monkeypatch.setattr(ops, "choose", pick_evidence)
+    await service._process(row)
+    assert service.status(scope, job["job_id"])["comment_card_sha256"] == card
+
+    positive = service.decide(scope, request_key="expressive", context=context,
+                              draft="电脑报错气得我抓狂，修好了，送花庆祝。", comment_card=card)
+    row = store.one("SELECT * FROM operation_image_jobs WHERE job_id=?", (positive["job_id"],))
+    material = service._choice_material(scope, row)
+    assert {a["asset_id"] for a in material["gallery"]} == {angry["asset_id"], scene["asset_id"]}
+    assert material["combo_gallery_ids"] == [angry["asset_id"]]
+    assert not monitor["posts"]
+
+
+async def test_first_optional_autonomous_dynamic_can_be_text_but_failed_reselection_waits(fixture, store, monkeypatch):
+    service, scope, monitor = fixture
+    scope = scope.model_copy(update={"channel": "dynamic"})
+    service.catalog = MemeCatalog(service.settings, store)
+    asset = await service.catalog.register(
+        "whale", (service.settings.root / "assets/whale/memes/archive-flat-whale.webp").read_bytes(),
+        title="原地摊平摸鱼", tags=["摸鱼"], usage_triggers=["今天想摆烂", "原地摊平"],
+        emotions=["idle"], source={"kind": "local_pack", "author": "1cyberlangke1"},
+        license={"name": "CC0 1.0"},
+    )
+    store.set("illustration_policy", {"use_memes": True, "generate_images": False})
+    monkeypatch.setattr(service, "_autonomous_allowed", lambda *args: True)
+
+    def queued(job):
+        return store.one("SELECT * FROM operation_image_jobs WHERE job_id=?", (job["job_id"],))
+
+    async def no_model(*args):
+        pytest.fail("No suitable visual leaves an autonomous life draft as text without a model call.")
+
+    monkeypatch.setattr(ops, "choose", no_model)
+    life = service.decide(scope, request_key="independent-life", context=[], draft="三天多没出来了，终于透口气。", autonomous=True)
+    await service._process(queued(life))
+    text = service.status(scope, life["job_id"])
+    assert text["status"] == "text_only"
+    assert json.loads(text["plan_json"])["reason"] == "no_qualified_visual_candidate"
+
+    manual = service.decide(scope, request_key="manual-no-media", context=[], draft="三天多没出来了。", autonomous=False)
+    await service._process(queued(manual))
+    assert service.status(scope, manual["job_id"])["status"] == "awaiting_choice"
+
+    async def pick(_, material):
+        return ops.GalleryImage(asset_id=asset["asset_id"], sha256=asset["sha256"])
+
+    monkeypatch.setattr(ops, "choose", pick)
+    reaction = service.decide(scope, request_key="reaction", context=[], draft="今天想摆烂摸鱼。", autonomous=True)
+    await service._process(queued(reaction))
+    assert service.status(scope, reaction["job_id"])["status"] == "gallery"
+    service.catalog.enable(asset["asset_id"], False)
+    service.reselect(scope, reaction["job_id"])
+    monkeypatch.setattr(ops, "choose", no_model)
+    await service._process(queued(reaction))
+    assert service.status(scope, reaction["job_id"])["status"] == "awaiting_choice"
+    assert queued(reaction)["material"] and json.loads(queued(reaction)["material"])["selection_attempted"]
+    assert not monitor["posts"]

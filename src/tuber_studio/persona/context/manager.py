@@ -194,9 +194,9 @@ class ContextManager:
     async def prepare_transcript(
         self, scope, character, head, turns, tail=(), *,
         provider=None, output_tokens, count_tokens=None, context_tokens=None, validate=None, persist=True,
-        maintenance_row=None,
+        maintenance_row=None, reuse_saved=False,
     ):
-        """Fit a verified transcript and cache the projection beside its original sources."""
+        """Fit a verified transcript; independent readers may reuse but not replace the canonical summary."""
         provider = provider or self.provider
         if context_tokens is None:
             if ensure_capacity := getattr(provider, "ensure_capacity", None):
@@ -230,7 +230,8 @@ class ContextManager:
         ):
             raise IncompleteCompaction("整理范围已变化")
         row = (maintenance_row or self.window(scope, character)) if persist else None
-        saved = json.loads(row["transcript_summary"]) if row and row["transcript_summary"] else None
+        saved_row = row or (self.existing(scope, character) if reuse_saved else None)
+        saved = json.loads(saved_row["transcript_summary"]) if saved_row and saved_row["transcript_summary"] else None
         with model_request_guard(validate):
             diagnostic = {"window": context_tokens, "reserve": output_tokens}
             try:
@@ -435,7 +436,7 @@ class ContextManager:
         self, scope, character, event, relationship=None, mode="live", *, evidence=None, output_tokens=None,
         extra=(), daily_memory_enabled=True, on_memory=None, operating_account=None,
         activity_state="", local_clock="", unreadable_media=False,
-        include_rule_anchor=True, finalize=None, count_tokens=None,
+        include_rule_anchor=True, finalize=None, count_tokens=None, memory_account=None, on_highlights=None,
     ):
         row = self.window(scope, character)
         history = self.history_for_model(scope, character, json.loads(row["history"]))
@@ -476,6 +477,7 @@ class ContextManager:
             augmentations = self.tool_registry.collect_context_augmentations(
                 character, event, mode, extra_context={
                     "scope": scope, "daily_memory_enabled": daily_memory_enabled, "on_memory": record_recalled_block,
+                    "memory_account": memory_account, "on_highlights": on_highlights,
                 }
             )
             initial.extend(augmentations)

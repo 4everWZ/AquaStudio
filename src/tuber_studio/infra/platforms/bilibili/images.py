@@ -41,7 +41,7 @@ async def upload_image(adapter, image, *, authorized):
         raise ValueError("上传图片需要SESSDATA和bili_jct")
     mime, content = image.get("mime_type"), image.get("content")
     if mime not in FORMATS or not isinstance(content, bytes) or not 0 < len(content) <= MAX_BYTES:
-        raise ValueError("图片必须来自已验证的本地表情图库")
+        raise ValueError("图片必须来自已验证的本地配图")
     if authorized is not None and not authorized():
         raise ValueError("图片发送授权已停止，保留草稿")
     try:

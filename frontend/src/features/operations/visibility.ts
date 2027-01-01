@@ -48,6 +48,13 @@ const VISIBILITY_META: Record<string, Omit<VisibilityMeta, "code">> = {
     badgeClass: "bad",
     isIssue: true,
   },
+  withdrawn: {
+    label: "已确认撤回",
+    linkLabel: "历史回执（已撤回）",
+    tone: "neutral",
+    badgeClass: "neutral",
+    isIssue: false,
+  },
   not_found: {
     label: "未查到",
     linkLabel: "原回复链接（暂未查到）",

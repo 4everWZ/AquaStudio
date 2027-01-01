@@ -10,21 +10,25 @@ import re
 import secrets
 
 from tuber_studio.core.inbound import InboundKind
+from tuber_studio.core.models import MAX_MEME_BYTES
 from tuber_studio.core.plugins import PluginMeta
 from tuber_studio.core.social import (
     BeforeSend,
     Delivery,
     Inbound,
+    InboundVisual,
     Login,
     LoginField,
     Outbound,
     SessionExpired,
     SocialAdapter,
     SocialProfile,
+    VisualInput,
     Webhook,
 )
 
-from ..social_http import SocialHTTP, TransportError, required
+from ..social_http import SocialHTTP, TransportError, download_media, required
+from .visual import image_url
 
 _CQ_RE = re.compile(r"\[CQ:([a-zA-Z0-9_-]+)(?:,([^\]]*))?\]")
 _NUMERIC_ID_RE = re.compile(r"^[1-9][0-9]{4,19}$")
@@ -93,6 +97,30 @@ def _extract_segments(raw_message, self_id: str) -> tuple[str, bool, str, bool, 
         return "".join(parts).strip(), mentioned, quote, forwarded, voice
 
     return "", False, "", False, False
+
+
+def _visual_segments(raw):
+    if isinstance(raw, list):
+        segments = [(i.get("type"), i.get("data")) for i in raw if isinstance(i, dict)]
+    elif isinstance(raw, str):
+        segments = [(m.group(1), _parse_cq_params(m.group(2))) for m in _CQ_RE.finditer(raw)]
+    else:
+        segments = []
+    visual, sources = [], []
+    for kind, data in segments:
+        if kind not in {"image", "face", "mface"} or not isinstance(data, dict):
+            continue
+        if kind == "face":
+            hint = str(data.get("id") or "")[:80]
+            visual.append(InboundVisual(kind="emoji", hint=hint))
+            sources.append({})
+        else:
+            url = image_url(data.get("url"))
+            visual.append(InboundVisual(kind="sticker" if kind == "mface" else "image", readable=bool(url)))
+            sources.append({"url": url} if url else {})
+        if len(visual) == 4:
+            break
+    return visual, sources
 
 
 def _structured_reply_matches(data, message, receipt):
@@ -170,7 +198,8 @@ def _decode_event(session: dict, payload: dict) -> Inbound | None:
     text, mentioned, quote, forwarded, voice = _extract_segments(payload.get("message"), self_id)
     if voice and text:
         voice = False
-    if not text and not voice:
+    visuals, sources = _visual_segments(payload.get("message")) if not voice and not forwarded else ([], [])
+    if not text and not voice and not visuals:
         return None
     sender_info = payload.get("sender") if isinstance(payload.get("sender"), dict) else {}
     name = str(sender_info.get("card") or sender_info.get("nickname") or "").strip()
@@ -183,18 +212,41 @@ def _decode_event(session: dict, payload: dict) -> Inbound | None:
         name=name,
         text="" if voice else text,
         voice=voice,
+        visuals=visuals,
         mentioned=mentioned if scope == "group" else False,
         quote=quote,
         forwarded=forwarded,
         source_kind=source_kind,
         at=float(payload.get("time") or 0),
-        context={"message_id": str(message_id), "peer": peer, "group": scope == "group"},
+        context={"message_id": str(message_id), "peer": peer, "group": scope == "group", "visual_sources": sources},
     )
+
+
+def _image_matches(data, message, receipt):
+    peer = data.get("group_id") if message.scope == "group" else data.get("target_id")
+    if (str(data.get("message_id") or "") != receipt
+            or data.get("message_type") != ("group" if message.scope == "group" else "private")
+            or str(peer or "") != message.peer):
+        return False
+    raw = data.get("message")
+    text, _, _, forwarded, voice = _extract_segments(raw, "")
+    if isinstance(raw, list):
+        segments = [(item.get("type"), item.get("data")) for item in raw if isinstance(item, dict)]
+    elif isinstance(raw, str):
+        segments = [(m.group(1), _parse_cq_params(m.group(2))) for m in _CQ_RE.finditer(raw)]
+    else:
+        return False
+    if any(kind not in {"text", "image"} or not isinstance(fields, dict) for kind, fields in segments):
+        return False
+    images = [fields for kind, fields in segments if kind == "image"]
+    return (not forwarded and not voice and text == message.image.credit and len(images) == 1
+            and bool(images[0].get("file") or images[0].get("url")))
 
 
 class QQOneBotChannel(SocialAdapter):
     meta = PluginMeta(id="qq_onebot", name="QQ OneBot 协议桥", domain="channel", capabilities=["social"])
     image_mimes = ("image/png", "image/jpeg", "image/gif")
+    supports_meme_credit = True
 
     def __init__(self, transport=None):
         self.http = SocialHTTP(transport)
@@ -233,6 +285,8 @@ class QQOneBotChannel(SocialAdapter):
                 "gif_group",
                 "voice_direct",
                 "voice_group",
+                "receive_visual_direct",
+                "receive_visual_group",
                 "receive_voice_direct",
                 "receive_voice_group",
             ],
@@ -297,6 +351,12 @@ class QQOneBotChannel(SocialAdapter):
         event = _decode_event(session, payload)
         return Webhook(events=[event] if event else [], status=200, body={})
 
+    async def download_visual(self, session: dict, context: dict, index: int) -> VisualInput:
+        url = image_url(context["visual_sources"][index].get("url"))
+        if not url:
+            raise ValueError("OneBot 未提供可核验图片文件")
+        return VisualInput(content=await download_media(self.http.transport, url, limit=MAX_MEME_BYTES))
+
     async def send(self, session: dict, message: Outbound, before_send: BeforeSend) -> Delivery:
         if not self.accepts_content(message):
             return Delivery(state="rejected", reason="QQ OneBot 不支持当前消息内容组合")
@@ -318,6 +378,8 @@ class QQOneBotChannel(SocialAdapter):
         elif message.image:
             encoded = base64.b64encode(message.image.content).decode("ascii")
             segments.append({"type": "image", "data": {"file": f"base64://{encoded}"}})
+            if message.image.credit:
+                segments.append({"type": "text", "data": {"text": message.image.credit}})
         else:
             segments.append({"type": "text", "data": {"text": message.text}})
 
@@ -354,6 +416,7 @@ class QQOneBotChannel(SocialAdapter):
             and data
             and str(sender.get("user_id") or "") == str(session.get("account_id") or "")
             and (not (message.mention or message.quote) or _structured_reply_matches(data, message, receipt))
+            and (not message.image or _image_matches(data, message, receipt))
         ):
             return Delivery(state="verified", receipt=receipt)
         return Delivery(state="uncertain", reason="OneBot 回查未确认该消息")

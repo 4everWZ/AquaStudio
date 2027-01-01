@@ -96,7 +96,8 @@ def register_task_routes(app, tasks, require_admin) -> None:
     @app.delete(prefix + "/tasks/{identity}/attention", dependencies=deps, responses=ERROR_RESPONSES, tags=["agent"])
     async def acknowledge(identity: UUID, updated: float):
         visible(identity)
-        tasks.store.execute("DELETE FROM creative_attention WHERE task_id=? AND updated=?", (str(identity), updated))
+        if tasks.store.execute("DELETE FROM creative_attention WHERE task_id=? AND updated=?", (str(identity), updated)).rowcount:
+            tasks.notify_activity()
         return {"ok": True}
 
     @app.get(prefix + "/tasks", dependencies=deps, responses=ERROR_RESPONSES, tags=["agent"])
@@ -227,7 +228,7 @@ def register_task_routes(app, tasks, require_admin) -> None:
         if result is None or not tasks.recall_edition_available(task["id"], revision):
             raise HTTPException(404, "找不到这个成果版本")
         if download:
-            if not tasks.edition_recallable(task["id"], revision):
+            if not tasks.edition_recallable(task["id"], revision, historical=True):
                 raise HTTPException(404, "这个成果版本当前不可下载")
             return Response(
                 result["body"],

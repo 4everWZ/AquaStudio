@@ -194,11 +194,13 @@ class MemoryOrganizer:
         thread = comment_thread(self.store, anchor["resource"], anchor["root_id"],
                                 account_id=scope[0], character_id=scope[1])
         source = next((item for item in thread["comments"] if item["comment_id"] == anchor["comment_id"]
-                       and item["author_uid"] and item["author_uid"] != scope[0] and item["text"] and item["href"]), None)
+                       and not item.get("withdrawn") and item["author_uid"] and item["author_uid"] != scope[0]
+                       and item["text"] and item["href"]), None)
         if not source:
             return None
         reply = next((item for item in reversed(thread["comments"]) if item["parent_comment_id"] == source["comment_id"]
-                      and item["publication"] == "confirmed" and item["text"] and item["href"]), None)
+                      and not item.get("withdrawn") and item["publication"] == "confirmed"
+                      and item["text"] and item["href"]), None)
         if not reply:
             return None
         fields = ("comment_id", "author_uid", "author_name", "text", "href")

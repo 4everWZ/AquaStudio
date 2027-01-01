@@ -16,9 +16,11 @@ def _media_references(props):
         visuals = scene.get("visual_props") or {}
         yield visuals.get("uploaded_image_file")
         yield visuals.get("uploaded_video_file")
+        yield from (layer.get("asset") for layer in (visuals.get("motion") or {}).get("layers", []))
         yield (scene.get("original") or {}).get("video_file")
     for cue in props.get("cues", []):
         yield cue.get("audio_file")
+    yield from (cue.get("src") for cue in props.get("motionSfx", []))
     for group in ("memeAssets", "avatarAssets"):
         for asset in (props.get(group) or {}).values():
             yield asset.get("file")
@@ -98,6 +100,9 @@ def inspect_render_inputs(project_dir: Path, manifest: dict, props: dict) -> dic
                 frames[name] = file_digest(target)
             else:
                 versions[name] = file_digest(target)
+                if motion := (manifest.get("motion_assets") or {}).get(name):
+                    if motion["sha256"] != versions[name]:
+                        issues.append(f"动效素材 {Path(name).name} 与工程生成时不一致")
                 if binding := (visuals or {}).get("files", {}).get(name):
                     if binding["sha256"] != versions[name]:
                         issues.append(f"素材 {Path(name).name} 与授权的图库版本不符")

@@ -132,6 +132,51 @@ def attach(db, identity, episode, category, operation, previous_id=None):
         history(db, identity, operation, previous_id)
 
 
+def native_withdrawn_ids(store):
+    """Only persisted, source-bound native comment withdrawal facts."""
+    db = store.db
+    if not has_table(db, "saved_evidence"):
+        return set()
+    checks = []
+    if has_table(db, "comment_withdrawals"):
+        # Resolve saved evidence through the authoritative source records, not
+        # the rebuildable index that may already have discarded this entry.
+        if has_table(db, "browsing_comment_timeline"):
+            checks.append(
+                """(e.kind='public_comment_receipt' AND EXISTS(
+                SELECT 1 FROM browsing_comment_timeline t JOIN comment_withdrawals w
+                  ON w.account_id=t.account_id AND w.resource=t.resource AND w.root_id=t.root_id
+                  AND w.comment_id IN(t.root_id,t.comment_id)
+                 WHERE e.source_key='timeline:'||t.account_id||':'||t.character_id||':'||t.resource||':'||t.comment_id))"""
+            )
+        if has_table(db, "browsing_intents"):
+            checks.append(
+                """(e.kind='public_comment_receipt' AND EXISTS(
+                SELECT 1 FROM browsing_intents i JOIN comment_withdrawals w
+                  ON w.account_id=i.account_id
+                  AND w.resource=COALESCE(json_extract(i.target,'$.resource'),json_extract(i.target,'$.bvid'),
+                    CASE json_extract(i.target,'$.resource_type') WHEN 'dynamic' THEN 'dynamic:'||
+                      COALESCE(json_extract(i.target,'$.dynamic_id'),json_extract(i.target,'$.oid'))
+                    WHEN 'article' THEN 'article:'||COALESCE(json_extract(i.target,'$.article_id'),json_extract(i.target,'$.oid')) END)
+                  AND w.root_id=CAST(COALESCE(NULLIF(NULLIF(json_extract(i.target,'$.root'),''),'0'),json_extract(i.receipt,'$.rpid')) AS TEXT)
+                  AND w.comment_id IN(w.root_id,CAST(json_extract(i.receipt,'$.rpid') AS TEXT))
+                 WHERE e.source_key='intent:'||i.id))"""
+            )
+        if has_table(db, "drafts") and has_table(db, "comments"):
+            checks.append(
+                """(e.kind='public_comment_receipt' AND EXISTS(
+                SELECT 1 FROM drafts d JOIN comments c ON c.id=d.comment_id JOIN comment_withdrawals w
+                  ON w.account_id=d.account_id AND w.resource=c.video_id AND w.root_id=c.thread_id
+                  AND w.comment_id IN(w.root_id,CAST(json_extract(d.receipt,'$.rpid') AS TEXT))
+                 WHERE e.source_key='draft:'||d.id))"""
+            )
+    if not checks:
+        return set()
+    sql = ("SELECT DISTINCT e.memory_id FROM saved_evidence e JOIN memories m ON m.id=e.memory_id WHERE "
+           + " OR ".join(checks))
+    return {r[0] for r in db.execute(sql)}
+
+
 def unavailable(store):
     db = store.db
     if not has_table(db, "saved_evidence"):
@@ -143,6 +188,7 @@ def unavailable(store):
     if has_table(db, "memory_episodic_tombstones"):
         checks.append("EXISTS (SELECT 1 FROM memory_episodic_tombstones t "
                       "WHERE t.source_kind=e.kind AND t.source_key=e.source_key)")
+    excluded.update(native_withdrawn_ids(store))
     if has_table(db, "operator_chat_cleared_requests"):
         checks.append("(e.kind='owner_chat_turn' AND EXISTS (SELECT 1 FROM operator_chat_cleared_requests r "
                       "WHERE r.request_id=e.source_key))")

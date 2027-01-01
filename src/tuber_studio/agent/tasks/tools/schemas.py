@@ -8,7 +8,7 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 from ....core.models import StrictModel
 from ....live.facade import live_facade
 from ..delivery import NON_NARRATIVE
-from ..runtime import MAX_STEPS, ReceiptCondition
+from ..planning import MAX_STEPS, ReceiptCondition
 
 LOOKUP_TOOL = "workshop_lookup"
 _CAPTION_TOPICS = (*NON_NARRATIVE, "故事内的人物、动作、对话或反应", "故事事件的起因、经过、结局或分析", "含义不清或混合")

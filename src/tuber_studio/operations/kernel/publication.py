@@ -5,6 +5,7 @@ import json
 import math
 import time
 
+from ...core.contact_restrictions import require_contact_allowed
 from ...core.errors import PlatformRejected, UnknownPublication
 from ...core.identity import runtime_identity
 from ...core.models import content_hash
@@ -15,6 +16,7 @@ from ...infra.platforms.bilibili.client import PublishUncertain
 from ...persona.interaction import Interaction
 from . import send_rejections
 from . import sends as _sends
+from .comment_review import REVIEW_REASON, comment_review
 from .comment_topics import verify_topic_copy
 from .context import read_round
 from .control import canonical_intent
@@ -584,6 +586,15 @@ class IntentPublisher(IntentCreationMixin):
                 grant.verify(self.browsing, row)
             if automatic and not row["auto_authorized"]:
                 raise ValueError("该候选不能自动发送")
+            if automatic and row["kind"] in _COMMENT_KINDS:
+                risk = comment_review(self.browsing.store, row["account_id"], row["target"].get("bvid"),
+                                      row["text"], kind=row["kind"], intent_id=identity)
+                if risk["flagged"]:
+                    self.browsing.store.execute(
+                        "UPDATE browsing_intents SET auto_authorized=0,target=?,error=?,updated_at=? WHERE id=?",
+                        (dump(row["target"] | {"avalon_risk": risk}), REVIEW_REASON, time.time(), identity),
+                    )
+                    raise ValueError(REVIEW_REASON)
             is_like = row["kind"] == "comment_like"
             is_dislike = row["kind"] == "comment_dislike"
             is_dynamic_like = row["kind"] == "dynamic_like"
@@ -688,6 +699,10 @@ class IntentPublisher(IntentCreationMixin):
 
             def authorize():
                 check_like(for_write=True)
+                if row["kind"] in {"reply_public", "comment_like", "comment_dislike"}:
+                    self._channel("assert_active_comment_target")(self.browsing.store, account, row["target"])
+                    if recipient := row["target"].get("recipient"):
+                        require_contact_allowed(self.browsing.store, "bilibili", account, recipient, "comments")
                 if row["kind"] in _COMMENT_KINDS:
                     self._channel("validate_owner_share")(self.browsing, row, character, automatic=automatic)
                 if image:
@@ -770,6 +785,8 @@ class IntentPublisher(IntentCreationMixin):
                 upload_id = record_upload(self.browsing.store, "browsing", identity, ref, picture, payload=payload)
 
             def admit(ticket):
+                if row["kind"] == "reply_public":
+                    self._channel("assert_no_current_reply")(self.browsing.store, account, character["id"], row["target"])
                 if upload_id is not None:
                     self._channel("bind_comment_upload")(self.browsing.store.db, identity, upload_id, ticket)
                 verify_topic_copy(self.browsing, row)
@@ -876,7 +893,8 @@ class IntentPublisher(IntentCreationMixin):
                         error, ValueError
                     )
                     self.browsing.operations.finish(
-                        token, "uncertain" if uncertain else "rejected", receipt=receipt, error=public_error(error)
+                        token, "uncertain" if uncertain else "rejected", receipt=receipt, error=public_error(error),
+                        platform_error=error,
                     )
                     if row["kind"] == "video_coin":
                         self.browsing.quotas.settle_coin(token, "uncertain" if uncertain else "rejected")

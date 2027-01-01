@@ -65,7 +65,7 @@ from ..persona.runtime.bootstrap import build_persona_runtime
 from ..persona.world import WorldState
 from .live_frame import build_live_world_state_messages
 from .plugin_wiring import build_runtime_plugin_hub, wire_media_services
-from .reply_frame import prepare_reply_frame
+from .reply_frame import bind_highlight_dependencies, prepare_reply_frame
 
 
 def _comment_actor_formatter(event):
@@ -113,7 +113,7 @@ class Runtime:
         self._default_chat_llm_tracking = True
         self.voices = VoiceService(settings)
         self.daily_memory = DailyMemoryService(store)
-        self.activity_state = AlwaysOnActivityService(store)
+        self.activity_state = AlwaysOnActivityService(store, memory=self.daily_memory, relationships=self.relationships)
         self.unified_memory = UnifiedMemoryStore(store)
         self.private_sharing = PrivateSharing(store, self.daily_memory, self.unified_memory)
         self.episodic_fts = EpisodicFtsIndex(store)
@@ -568,6 +568,8 @@ class Runtime:
                 "inbox_enabled": bool(control["enabled"] and effective.get("inbox_enabled", False)),
                 "discovery_enabled": bool(control["enabled"] and effective.get("discovery_enabled", False)),
                 "comment_cooldown_until": cooldown_until if cooldown_until > time.time() else None,
+                "platform_comment_restricted": bool(browsing.operations.platform_comment_restriction(account_id)),
+                "platform_comment_cooldown_until": (due if (due := browsing.operations.platform_comment_cooldown_until(account_id)) > time.time() else None),
                 "visibility_risk": browsing.sends.visibility_risk_status(account_id),
                 "active_agent_tasks": len(self.tasks.activity()) if getattr(self, "tasks", None) else 0,
                 "active_schedule": browsing.schedules.active() if getattr(browsing, "schedules", None) else None,
@@ -739,6 +741,9 @@ class Runtime:
                 cognitive_brief=getattr(brain, "brief", None),
                 fictional_life=fictional_life,
                 interrupted_spoken=interrupted_spoken,
+                memory_account=memory_scope[0] if memory_scope else None,
+                on_highlights=lambda items: bind_highlight_dependencies(
+                    self.daily_memory, memory_scope, memory_audit, remember_dependency, items),
             )
             messages = identity_messages(messages, generation_identity)
         else:
@@ -779,7 +784,7 @@ class Runtime:
             source_binding = reply_generation_binding(scope, character, event, mode)
             binding = dict(source_binding)
             binding["self_identity"] = generation_identity
-            for key in ("private_sharing", "memory_preference_revision", "public_saved"):
+            for key in ("private_sharing", "memory_preference_revision", "public_saved", "daily_highlights"):
                 if key in memory_audit:
                     binding[key] = memory_audit[key]
             if memory_refs:

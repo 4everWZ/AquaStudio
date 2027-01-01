@@ -254,19 +254,22 @@ def register_meme_routes(app, settings, runtime, store, memes, require_admin, *,
         return await runtime.meme_harvester.import_local_pack(**parsed, verify_owner=owner_check(request))
 
     @app.post(prefix + "/memes/promote-generated", **rk)
-    async def promote_generated_meme(body: MemePromoteGeneratedRequest):
-        raw_content: bytes | None = None
-        if body.content_base64:
-            try:
-                raw_content = base64.b64decode(body.content_base64, validate=True)
-            except (ValueError, binascii.Error):
-                raise ValueError("图片base64无效") from None
+    async def promote_generated_meme(body: MemePromoteGeneratedRequest, request: Request):
+        verify_owner = owner_check(request)
+        role = runtime.character["id"]
+        def verify():
+            verify_owner()
+            if runtime.character["id"] != role:
+                raise ValueError("当前角色已切换")
+        def read_original():
+            verify()
+            return app.state.dynamics.generated_for_gallery(body.post_id, body.review_key, body.artifact_id)
         try:
             return await runtime.meme_harvester.promote_generated_artifact_to_gallery(
-                artifact_id=body.artifact_id, content=raw_content, title=body.title, emotions=body.emotions,
-                tags=body.tags, description=body.description, caption_text=body.caption_text,
-                usage_triggers=body.usage_triggers, meme_style=body.meme_style, usage_scope=body.usage_scope,
-                character_id=body.character or runtime.character["id"], auto_tag=body.auto_tag, enabled=body.enabled,
+                read_original=read_original, verify_owner=verify, license=body.license.model_dump(),
+                title=body.title, emotions=body.emotions, tags=body.tags, description=body.description,
+                caption_text=body.caption_text, usage_triggers=body.usage_triggers, meme_style=body.meme_style,
+                usage_scope=body.usage_scope, character_id=role, auto_tag=body.auto_tag, enabled=body.enabled,
             )
         except LookupError as error:
             raise HTTPException(404, str(error)) from None

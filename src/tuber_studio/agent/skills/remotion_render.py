@@ -249,7 +249,7 @@ class VideoRenderMixin:
                     "-c:v",
                     "copy",
                     "-af",
-                    "loudnorm=I=-16:TP=-1.5:LRA=11",
+                    f"atrim=duration={expected_duration:.6f},apad=whole_dur={expected_duration:.6f},loudnorm=I=-16:TP=-1.5:LRA=11",
                     "-c:a",
                     "aac",
                     "-b:a",
@@ -409,6 +409,7 @@ class VideoRenderMixin:
             )
             qc_report = report | _raqc.validate_qc_probe(
                 probe, output_path, expected, expected_frames=manifest["total_frames"],
+                intentional_silence=bool(manifest.get("intentional_silence")),
             )
         except (OSError, ValueError, TimeoutError) as error:
             # The encoder completed. Keep this cut available for diagnosis if the probe failed.

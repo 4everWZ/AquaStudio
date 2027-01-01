@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shutil
 import time
 from collections.abc import Sequence
@@ -14,6 +15,7 @@ from uuid import uuid4
 
 from pydantic import Field, StringConstraints, ValidationError, field_validator, model_validator
 
+from ...core.campaigns import ActivityDiscovery
 from ...core.editorial import CHANNEL_TRIAGE_GUIDANCE, DurationPreset, VideoMode, assess_editorial_channel
 from ...core.models import StrictModel, content_hash, tool_function
 from ...core.validation import linked
@@ -45,6 +47,11 @@ from .remotion_assets import (
 )
 from .remotion_audio_qc import MAX_DURATION_DRIFT_SECONDS, MAX_RENDERED_VIDEO_BYTES
 from .remotion_original import OriginalMediaMixin, affected_scenes
+from .remotion_packaging import (
+    PackagingToolArgs,
+    SavePackagingArgs,
+    build_brief,
+)
 from .remotion_project import VideoProjectMixin
 from .remotion_publication import StageOrPublishVideoArgs, StageVideoToolArgs, VideoPublicationMixin
 from .remotion_recap import (
@@ -58,6 +65,7 @@ from .remotion_recap import (
 )
 from .remotion_render import RenderExecution, RenderRemotionVideoArgs, VideoRenderMixin
 from .remotion_sources import VideoSourceMixin, check_observations, memory_audit, memory_ids
+from .remotion_workspace import VideoWorkspaceArgs, create_video_plan_patch, job_revision
 from .video_plugins import get_video_plugin_hub
 
 __all__ = [
@@ -105,6 +113,7 @@ class VideoScriptPlan(StrictModel):
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
     include_avatar: bool = True
     bgm_enabled: bool = True
+    audio_pack_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,48}$")
     line_pause_seconds: float = Field(default=DEFAULT_LINE_PAUSE_SECONDS, ge=0.0, le=2.0)
     scene_pause_seconds: float = Field(default=DEFAULT_SCENE_PAUSE_SECONDS, ge=0.0, le=3.0)
     scenes: list[VideoSceneSpec] = Field(min_length=1, max_length=24)
@@ -123,6 +132,9 @@ class VideoScriptPlan(StrictModel):
         else:
             raise ValueError("不支持的分辨率组合，请使用 1920x1080、1280x720 或 1080x1920")
         return self
+
+
+VideoPlanPatch = create_video_plan_patch(VideoScriptPlan)
 
 
 class VideoProductionPolicy(StrictModel):
@@ -160,6 +172,7 @@ class PlanVideoScriptArgs(StrictModel):
     fps: Literal[30, 60] = Field(default=30, description="视频帧率（30 或 60）。")
     include_avatar: bool = Field(default=True, description="是否附带 Aqua 虚拟主播演出小窗与动作时间轴。")
     bgm_enabled: bool = Field(default=True, description="是否开启浅海轻量 BGM 与转场音效混音。")
+    audio_pack_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,48}$", description="显式选择已登记本地音轨包；为空沿用默认。")
     line_pause_seconds: float = Field(default=DEFAULT_LINE_PAUSE_SECONDS, ge=0.0, le=2.0, description="同一镜内相邻台词句间气口停顿（秒）。")
     scene_pause_seconds: float = Field(default=DEFAULT_SCENE_PAUSE_SECONDS, ge=0.0, le=3.0, description="分镜切换时的停顿留白时长（秒）。")
     max_scenes: int | None = Field(default=None, ge=1, le=20, description="目标分镜数量（不填时按视频类型与时长档位自动推导）。")
@@ -181,7 +194,7 @@ class GenerateRemotionProjectArgs(StrictModel):
 
 
 def assert_public_video_sources(
-    plan: VideoScriptPlan | dict[str, Any], *, store=None, unified_memory=None, character_id: str = "", extra_texts: Sequence[str] = (), hub=None
+    plan: VideoScriptPlan | dict[str, Any], *, store=None, unified_memory=None, character_id: str = "", account_id: str | None = None, extra_texts: Sequence[str] = (), hub=None
 ) -> VideoScriptPlan:
     """Strictly validate that video plan, brief_text & sources contain ZERO owner-private memories or DMs."""
     video_hub = hub or get_video_plugin_hub()
@@ -193,7 +206,7 @@ def assert_public_video_sources(
             raise ValueError("公开视频制作禁止引用私有对话或私信来源")
 
     if store is not None:
-        check_observations(store, validated.sources, character_id=character_id)
+        check_observations(store, validated.sources, character_id=character_id, account_id=account_id)
     texts = [validated.title, validated.summary, *validated.tags, *(str(t) for t in extra_texts if t)]
     for src in validated.sources:
         texts.extend((src.source_id, src.title, src.excerpt))
@@ -266,7 +279,7 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
     def _validate_plan(self, raw):
         return assert_public_video_sources(
             raw, store=self.store, unified_memory=getattr(self.runtime, "unified_memory", None),
-            character_id=self._current_character().get("id") or "", hub=self._video_hub(),
+            character_id=self._current_character().get("id") or "", account_id=self._observation_account(), hub=self._video_hub(),
         )
 
     def verify_original_media(self, plan, *, automatic=False):
@@ -305,6 +318,7 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
                        "mode": ("biliup_cli" if callable(self.biliup_runner) else "web_api") if web_creds_ok else "missing",
                        "web_credentials": web_creds_ok, "cli_installed": cli_ok,
                        "account_verified": bool(getattr(account, "display_account_id", lambda: "")())},
+            "audio_packs": self._video_hub().audio_pack_choices(),
             "omni_llm": {"ready": bool(op_llm is not None and callable(getattr(op_llm, "generate_json", None)) and omni_cfg.get("base_url"))},
             "omni_tts": {"ready": bool(voices is not None and tts_ref_ok and omni_cfg.get("base_url"))},
         }
@@ -441,7 +455,7 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
 
     async def plan_video_script(
         self, arguments: PlanVideoScriptArgs | dict[str, Any], *, watched: dict[str, Any] | None = None,
-        creative_brief: dict | None = None,
+        creative_brief: dict | None = None, review_only: bool = False,
     ) -> dict[str, Any]:
         """Stage 1 & 2: Select strictly public sources, research, and plan a cinematic VideoScriptPlan."""
         args = arguments if isinstance(arguments, PlanVideoScriptArgs) else PlanVideoScriptArgs.model_validate(arguments)
@@ -504,6 +518,8 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
                 "plan_schema": VideoScriptPlan.model_json_schema(), "system_message": sys_msg,
             }
             hub = self._video_hub()
+            if args.audio_pack_id and not hub.resolve_audio_pack(pack_id=args.audio_pack_id, assets_root=self._assets_root()):
+                raise ValueError("指定音轨包未登记或不可用")
             plan_dict, planner_source, planner_error = await _rp.plan_cinematic_script_two_stage(**plan_kw, op_llm=getattr(self.runtime, "operation_llm", None), custom_planner_fn=self.planner_fn)
             try:
                 plan = self._validate_and_normalize_scene_memes(VideoScriptPlan.model_validate(plan_dict, context={"video_hub": hub}), available_memes)
@@ -513,6 +529,7 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
                 planner_error = _ra._sanitize_diagnostic(f"{type(exc).__name__}: {exc}")
                 plan_dict, planner_source, _ = await _rp.plan_cinematic_script_two_stage(**plan_kw, op_llm=None, custom_planner_fn=None)
                 plan = self._validate_and_normalize_scene_memes(VideoScriptPlan.model_validate(plan_dict, context={"video_hub": hub}), available_memes)
+            plan = plan.model_copy(update={"audio_pack_id": args.audio_pack_id})
             if planner_source == "fallback" and len(uploaded_image_files) > 1:
                 bound = [sc for sc in plan.scenes if sc.visual_props.uploaded_image_file]
                 if bound:
@@ -527,6 +544,7 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
                     source_id=creative_brief["id"],
                     kind=creative_brief.get("public_kind", "operator_topic"),
                     title=creative_brief["source_label"][:160], excerpt=creative_brief["evidence"][:500],
+                    url=creative_brief.get("source_url"),
                 )]
             if watched is not None and any(
                 source.bvid != watched["bvid"] or source.kind != "watched_video" for source in plan.sources
@@ -537,7 +555,7 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
             if bound_dir is not None and not project_dir_str:
                 project_dir_str = str(bound_dir)
                 created_project_dir = created_project_dir or bound_dir
-            validated = assert_public_video_sources(plan, store=self.store, unified_memory=unified, character_id=char_id, extra_texts=[args.brief_text, *(str(p.get("excerpt") or "") for p in ref_pages)], hub=hub)
+            validated = assert_public_video_sources(plan, store=self.store, unified_memory=unified, character_id=char_id, account_id=self._observation_account(), extra_texts=[args.brief_text, *(str(p.get("excerpt") or "") for p in ref_pages)], hub=hub)
             self._check_identity(account_id, char_id, int(char.get("version") or 1))
             if projection:
                 identities = memory_ids(validated.sources)
@@ -549,7 +567,9 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
             with self.store.db:
                 self.store.db.execute(
                     "INSERT INTO remotion_video_jobs(id,account_id,character_id,character_version,status,publish_mode,title,content_hash,plan_json,project_dir,planner_source,planner_error,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (job_id, account_id, char_id, int(char.get("version") or 1), "script_planned", self.policy().publish_mode, validated.title, plan_hash, validated.model_dump_json(), project_dir_str, planner_source, planner_error, now, now),
+                    (job_id, account_id, char_id, int(char.get("version") or 1), "script_planned",
+                     "preview_review" if review_only else self.policy().publish_mode,
+                     validated.title, plan_hash, validated.model_dump_json(), project_dir_str, planner_source, planner_error, now, now),
                 )
                 if audit:
                     self.store.db.execute("INSERT INTO remotion_source_audits VALUES (?,?)", (job_id, json.dumps(audit)))
@@ -586,7 +606,7 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
                 },
                 store=self.store,
                 unified_memory=getattr(self.runtime, "unified_memory", None),
-                character_id=character_id,
+                character_id=character_id, account_id=self._observation_account(),
             )
             if args.editorial is not None:
                 estimated = estimate_recap_duration_seconds(
@@ -601,7 +621,7 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
             creator_hints = {it.bvid: it.creator for it in args.editorial_items if it.bvid and it.creator and it.status == "watched"}
             plan, kf_dir = self._attach_watched_keyframes(job_id, None, plan, creator_hints=creator_hints)
             if kf_dir is not None:
-                plan = assert_public_video_sources(plan, store=self.store, unified_memory=getattr(self.runtime, "unified_memory", None), character_id=character_id)
+                plan = assert_public_video_sources(plan, store=self.store, unified_memory=getattr(self.runtime, "unified_memory", None), character_id=character_id, account_id=self._observation_account())
             now = time.time()
             with self.store.db:
                 self.store.db.execute(
@@ -626,7 +646,7 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
         job = self.get_job(job_id)
         if job is None or not job.get("plan"):
             raise ValueError("找不到指定视频任务")
-        if job.get("status") in {"published", "publish_uncertain", "rendering"}:
+        if job.get("receipt") or job.get("status") in {"publishing", "published", "publish_uncertain", "rendering"}:
             raise ValueError(f"当前状态（{job['status']}）不允许{action}")
         self.require_project_available(job)
         return job
@@ -701,26 +721,79 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
         self._touch_video_cache(project_dir)
         return target, media_type
 
-    def update_job_plan(self, job_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+    def update_job_plan(self, job_id: str, patch: dict[str, Any], *, expected_revision: str | None = None) -> dict[str, Any]:
         job = self._require_editable_job(job_id, "修改脚本")
+        revision = job_revision(job)
+        if expected_revision is not None and expected_revision != revision:
+            raise ValueError("工程版本冲突，请重新读取后保存")
+        self.verify_topic_source(job)
         if not isinstance(patch, dict) or not patch or (set(patch) - set(VideoScriptPlan.model_fields)):
             raise ValueError("脚本更新内容为空或包含未知字段")
         char_id = str(self._current_character().get("id") or "")
+        if (pack_id := patch.get("audio_pack_id")) and not self._video_hub().resolve_audio_pack(pack_id=pack_id, assets_root=self._assets_root()):
+            raise ValueError("指定音轨包未登记或不可用")
         merged = dict(job["plan"]) | patch
         if {"width", "height"}.intersection(patch) and "aspect_ratio" not in patch:
             merged.pop("aspect_ratio", None)
-        validated = assert_public_video_sources(merged, store=self.store, unified_memory=getattr(self.runtime, "unified_memory", None), character_id=char_id, hub=self._video_hub())
+        validated = assert_public_video_sources(merged, store=self.store, unified_memory=getattr(self.runtime, "unified_memory", None), character_id=char_id, account_id=self._observation_account(), hub=self._video_hub())
         validated = self._validate_and_normalize_scene_memes(validated, _ra.load_whale_meme_catalog(self._assets_root(), meme_catalog=self._meme_catalog(), character_id=char_id or "whale"))
+        tags = validated.tags
+        if len({t.casefold() for t in tags}) != len(tags) or any(t.startswith("#") or re.search(r"[,，]", t) for t in tags):
+            raise ValueError("普通标签请用独立词条且不要重复")
         originals = self._bind_originals(validated)
         dumped = validated.model_dump(mode="json")
-        structural = any(f in patch and dumped.get(f) != job["plan"].get(f) for f in ("scenes", "fps", "width", "height", "include_avatar", "bgm_enabled", "line_pause_seconds", "scene_pause_seconds"))
+        structural = any(f in patch and dumped.get(f) != job["plan"].get(f) for f in ("scenes", "fps", "width", "height", "include_avatar", "bgm_enabled", "audio_pack_id", "line_pause_seconds", "scene_pause_seconds"))
         updates: dict[str, Any] = {"title": validated.title, "plan_json": validated.model_dump_json(), "status": "script_planned" if structural else job["status"], "error": None}
         if structural:
             updates |= {"content_hash": content_hash(dumped), "qc_json": None}
-        with self._job_media_transaction(job_id, originals):
-            self._update_job(job_id, **updates)
-        return {"ok": True, "job": self.get_job(job_id), "structural_changed": structural,
+        with self._job_media_transaction(job_id, originals) as db:
+            fresh = self._require_editable_job(job_id)
+            if job_revision(fresh) != revision:
+                raise ValueError("工程版本冲突，请重新读取后保存")
+            self.verify_topic_source(fresh)
+            columns = ", ".join(f"{key}=?" for key in updates)
+            changed = db.execute(
+                f"UPDATE remotion_video_jobs SET {columns},updated_at=? WHERE id=? AND updated_at=? AND status=?",
+                [*updates.values(), time.time(), job_id, job["updated_at"], job["status"]],
+            )
+            if changed.rowcount != 1:
+                raise ValueError("工程版本冲突，请重新读取后保存")
+            saved = self.get_job(job_id)
+        return {"ok": True, "job": saved, "structural_changed": structural,
                 "affected_scenes": affected_scenes(job["plan"], dumped)}
+
+    def _packaging_job(self, job_id):
+        from .remotion_review import cut_version
+
+        job = self.get_job(job_id)
+        if not job or not job.get("plan"):
+            raise ValueError("找不到指定视频任务")
+        plan = self.verify_topic_source(job)
+        return job, plan.model_dump(), cut_version(job)
+
+    async def prepare_video_metadata(self, args: PackagingToolArgs):
+        job, plan, version = self._packaging_job(args.job_id)
+        brief = build_brief(plan, audience=args.audience, version=version)
+        if args.discover_activities:
+            service = getattr(self.runtime, "campaigns", None)
+            read = getattr(service, "public_video_activity_catalog", None)
+            catalog = (await read([item.label for item in brief.tags], cut=job.get("qc_report") or {})
+                       if read else {"status": "unavailable"})
+            brief.activities = ActivityDiscovery.model_validate(catalog)
+        return brief.model_dump(mode="json")
+
+    async def save_video_metadata(self, args: SavePackagingArgs):
+        job, _, version = self._packaging_job(args.job_id)
+        if job.get("receipt") or job.get("status") in {"publishing", "publish_uncertain", "published"}:
+            raise ValueError("该稿件已进入投稿回执流程，不能覆盖")
+        if args.expected_version != version:
+            raise ValueError("稿件已更新，请重新读取后保存")
+        saved = self.update_job_plan(args.job_id, {"title": args.title, "summary": args.summary, "tags": args.tags},
+                                     expected_revision=job_revision(job))["job"]
+        from .remotion_review import cut_version
+        plan, version = saved["plan"], cut_version(saved)
+        return {"job_id": args.job_id, "version": version, "title": plan["title"],
+                "summary": plan["summary"], "tags": plan["tags"], "saved": True}
 
     def delete_job(self, job_id: str) -> dict[str, Any]:
         job = self.get_job(job_id)
@@ -735,6 +808,18 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
             db.execute("DELETE FROM remotion_video_jobs WHERE id=?", (str(job_id),))
         return {"ok": True, "deleted": True, "job_id": str(job_id)}
 
+    def workspace_capabilities(self, query=""):
+        from .remotion_workspace import workspace_capabilities
+        return workspace_capabilities(self, query)
+
+    async def video_workspace(self, args):
+        from .remotion_workspace import run_workspace
+        return await run_workspace(self, args, VideoPlanPatch)
+
+    def export_editable_project(self, job_id):
+        from .remotion_export import export_editable
+        return export_editable(self, job_id)
+
     def resolve_job_media(self, job_id: str, kind: str) -> tuple[Path, str]:
         job = self.get_job(job_id)
         if job is None or not (raw_dir := str(job.get("project_dir") or "").strip()):
@@ -743,6 +828,13 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
         project_dir = Path(raw_dir)
         if not project_dir.resolve().is_relative_to(self.renders_root.resolve()) or linked(project_dir):
             raise ValueError("视频工程目录不在受控范围内")
+        if kind in {"timeline", "editable"}:
+            from .remotion_export import checked_timeline
+            project_dir, _, _ = checked_timeline(self, job)
+            path = project_dir / ("timeline.json" if kind == "timeline" else f"editable-{job['project_hash']}.zip")
+            if not path.is_file() or linked(path):
+                raise FileNotFoundError("请先导出当前工程")
+            return path, "application/json" if kind == "timeline" else "application/zip"
         mapping = {
             "video": (Path(job["output_path"]) if job.get("output_path") else project_dir / "output.mp4", "video/mp4"),
             "audio": (project_dir / "public/narration.wav", "audio/wav"),
@@ -792,7 +884,7 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
         if (raw_plan := args.plan if args.plan is not None else (job.get("plan") if job else None)) is None:
             raise ValueError("需要提供有效的 job_id 或 plan")
         hub = self._video_hub()
-        plan = assert_public_video_sources(raw_plan, store=self.store, unified_memory=getattr(self.runtime, "unified_memory", None), character_id=char_id, hub=hub)
+        plan = assert_public_video_sources(raw_plan, store=self.store, unified_memory=getattr(self.runtime, "unified_memory", None), character_id=char_id, account_id=self._observation_account(), hub=hub)
         effective_char_id = char_id or "whale"
         catalog = _ra.load_whale_meme_catalog(self._assets_root(), meme_catalog=self._meme_catalog(), character_id=effective_char_id)
         plan = self._validate_and_normalize_scene_memes(plan, catalog)
@@ -809,7 +901,8 @@ class RemotionVideoSkill(VideoSourceMixin, VideoPublicationMixin, VideoRenderMix
         originals = self._bind_originals(plan)
         duration_ms = sum(item["end_ms"] - item["start_ms"] for item in originals.values())
         # Includes 48 kHz stereo PCM, compressed cuts and their temporary outputs.
-        peak = (16 + len(plan.scenes) * 8) * 1024**2 + estimated_audio + duration_ms * 1024
+        motion_seconds = sum(sc.visual_props.motion.duration_seconds for sc in plan.scenes if sc.visual_props.motion)
+        peak = (16 + len(plan.scenes) * 8) * 1024**2 + estimated_audio + duration_ms * 1024 + int(motion_seconds * 48000 * 4 * 2)
         with budget(self.runtime, peak, purpose="video:project"):
             return await self._prepare_project(args, char, char_id, effective_char_id, job, job_id, project_dir, plan, hub, catalog, originals)
 
@@ -835,10 +928,13 @@ async def capture_job_ui_screenshots(skill: RemotionVideoSkill, job_id: str, *, 
 async def review_job_visuals(skill: RemotionVideoSkill, job_id: str) -> dict[str, Any]: return await skill.review_job_visuals(job_id)
 
 _REMOTION_TOOL_SPECS: tuple[tuple[str, str, type[StrictModel], str], ...] = (
-    ("plan_video_script", "基于公开视频或话题规划结构化 Remotion 脚本与分镜 JSON。", PlanVideoScriptArgs, "plan_video_script"),
-    ("generate_remotion_project", "生成配音 WAV、字幕 SRT、时间轴 Manifest 与 Remotion TSX 工程。", GenerateRemotionProjectArgs, "generate_remotion_project"),
+    ("plan_video_script", "基于获准公开材料或话题规划视频脚本，可用实际注册的自由多层动效、图层/相机关键帧、静默分镜、配音与原声。", PlanVideoScriptArgs, "plan_video_script"),
+    ("generate_remotion_project", "生成或重新生成配音、字幕、分轨帧时间轴和可编辑 Remotion 工程；静默或原声无需配音。", GenerateRemotionProjectArgs, "generate_remotion_project"),
     ("render_remotion_video", "受并发保护地渲染 Remotion 视频并执行 FFprobe 音画质检。", RenderRemotionVideoArgs, "render_remotion_video"),
-    ("stage_or_publish_bilibili_video", "将质检通过的视频放入审核队列。", StageVideoToolArgs, "stage_video_for_review"),
+    ("prepare_video_metadata", "按真实分镜与受众准备投稿文案与标签，可只读查公开活动目录。", PackagingToolArgs, "prepare_video_metadata"),
+    ("save_video_metadata", "保存号主选定的稿件标题、简介和普通标签到原任务，不投稿。", SavePackagingArgs, "save_video_metadata"),
+    ("stage_or_publish_bilibili_video", "将质检通过的视频放入审核队列，不代表投稿。", StageVideoToolArgs, "stage_video_for_review"),
+    ("video_workspace", "查询当前视频能力/动效构思与音轨；inspect 确切任务与单镜头、edit 按原版本修改、export 生成可下载完整分轨可编辑 ZIP（含本地剪映草稿工具）。不外发。", VideoWorkspaceArgs, "video_workspace"),
 )
 
 

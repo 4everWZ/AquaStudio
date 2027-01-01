@@ -208,3 +208,21 @@ async def test_native_browsing_holds_avalon_risk_and_cliche_repeats_without_rewr
     avalon = (decision._mention_selection or {}).get("avalon_risk") or {}
     assert avalon.get("flagged") is True
     assert set(avalon.get("reasons") or []) >= {"length_over_45", "combative_word", "same_bv_burst"}
+
+
+async def test_shared_browsing_intent_holds_original_comment_without_native_generation(browsing):
+    await browsing.configure({"max_replies_per_video": 0, "recipient_cooldown_seconds": 0})
+    await finished(browsing, preview=True)
+    main = browsing.intents()[0]
+    row = browsing.repo.round(main["round_id"])
+    text = "这是一个需要保留原文并交给人审核的评论。" * 4
+    intent = browsing.publication._intent(
+        row, "reply_public",
+        {"type": 1, "oid": "1", "bvid": "BVsharedreview", "root": "41", "parent": "41", "recipient": "400", "source_text": "怎么看这段演示？"},
+        ResponseDecision(action="reply_public", text=text, reason="specific_detail", evidence_ids=main["evidence"]),
+        main["material_keys"], main["evidence"],
+    )
+    assert intent["text"] == text
+    assert intent["target"]["avalon_risk"]["flagged"]
+    assert intent["status"] == "pending_review" and not intent["auto_authorized"]
+    assert intent["error"]

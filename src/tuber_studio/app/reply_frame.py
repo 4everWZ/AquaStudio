@@ -4,6 +4,14 @@ from ..core.identity import identity_messages, operating_account_facts
 from ..core.turns import model_request_guard
 
 
+def bind_highlight_dependencies(memory, scope, audit, remember_dependency, items):
+    if scope:
+        refs = memory.current_highlight_references(items)
+        if refs:
+            audit.setdefault("daily_highlights", []).extend(refs)
+            remember_dependency()
+
+
 async def prepare_reply_frame(
     runtime, context, provider, scope, character, event, relationship, mode, *,
     evidence, extra, daily_memory_enabled, remember_dependency, memory_scope, memory_audit,
@@ -46,6 +54,9 @@ async def prepare_reply_frame(
         return await context.prepare(
             scope, character, event, relationship, mode, evidence=evidence, extra=extra,
             daily_memory_enabled=daily_memory_enabled, on_memory=remember_dependency,
+            memory_account=memory_scope[0] if memory_scope else None,
+            on_highlights=lambda items: bind_highlight_dependencies(
+                runtime.daily_memory, memory_scope, memory_audit, remember_dependency, items),
             operating_account=(operating_account_facts(runtime.account.status())
                                if mode == "operator_chat" and hasattr(runtime, "account") else None),
             activity_state=activity_summary, local_clock=local_clock, finalize=finalize, count_tokens=count,

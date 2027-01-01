@@ -8,6 +8,21 @@ from contextvars import ContextVar
 from copy import deepcopy
 from typing import Literal
 
+
+def operation_author_origin(source_pipeline, auto_authorized):
+    """Execution provenance, not a guess at who typed a platform comment."""
+    if source_pipeline == "manual":
+        return "owner_manual"
+    if source_pipeline in {"discovery", "inbox"} and auto_authorized == 1:
+        return "autonomous"
+    return "unknown"
+
+
+def verified_operation_origin(origin, receipt_confirmed):
+    """A delivery receipt establishes execution provenance only when both are known."""
+    return origin if receipt_confirmed and origin in ("owner_manual", "autonomous") else "unknown"
+
+
 ActorTier = Literal[
     "bound_owner",
     "self_account",

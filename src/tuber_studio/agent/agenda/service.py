@@ -101,7 +101,7 @@ class AgendaService:
         return [m.id for m in self.registry.list_meta() if capability in m.capabilities]
 
     def _mode(self, policy, meta):
-        default = "auto" if {"interaction", "exploration"}.intersection(meta.capabilities) else "off"
+        default = "auto" if {"interaction", "exploration", "ambient_local"}.intersection(meta.capabilities) else "off"
         return policy.modes.get(meta.id, default)
 
     def permits(self, capability):

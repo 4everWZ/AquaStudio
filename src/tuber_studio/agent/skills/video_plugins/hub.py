@@ -30,6 +30,7 @@ ALL_TEMPLATES: tuple[str, ...] = (
     "KineticStatement",
     "SocialThreadCard",
     "UpdateSpotlight",
+    "MotionScene",
 )
 
 _DEFAULT_VIDEO_PLUGIN_HUB: VideoPluginHub | None = None
@@ -370,6 +371,22 @@ class VideoPluginHub:
         if hasattr(plan, "model_validate"):
             return type(plan).model_validate(plan_dict, context={"video_hub": self}), True
         return plan_dict, True
+
+    def audio_pack_choices(self) -> list[dict[str, Any]]:
+        """Discover enabled, owner-curated packs without exposing local paths."""
+        plugins = list(self.audio_packs.enabled_plugins())
+        registry = self.audio_packs
+        if not plugins and self._fallback_hub is not None and self._fallback_hub is not self:
+            registry = self._fallback_hub.audio_packs
+            plugins = list(registry.enabled_plugins())
+        choices: dict[str, dict[str, Any]] = {}
+        for plugin in plugins:
+            outcome = registry.run_isolated(plugin.meta.id, plugin.list_tracks)
+            for pack in outcome.result if outcome.ok and isinstance(outcome.result, list) else []:
+                if isinstance(pack, dict) and pack.get("id") and pack.get("bgm_path"):
+                    key = str(pack["id"])
+                    choices.setdefault(key, {"id": key, "name": str(pack.get("name") or key)})
+        return list(choices.values())
 
     def resolve_audio_pack(
         self,

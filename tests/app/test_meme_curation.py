@@ -148,3 +148,26 @@ async def test_deleted_private_asset_cannot_be_redirected(settings, store):
 def test_historical_placeholders_do_not_grant_permission(label):
     grant, reason = admission(origin="subscription", authorized=True, license_name=label)
     assert grant is None and reason
+
+
+async def test_owner_withdraws_future_gallery_usage_preserves_published_asset_and_receipt(settings, store):
+    from tuber_studio.operations.channels.attachments.usage import dynamic_scope
+
+    catalog = MemeCatalog(settings, store)
+    image = (settings.root / "assets/whale/memes/archive-flowers.webp").read_bytes()
+    asset = await catalog.register(
+        ROLE, image, title="指定原稿附图", emotions=["cheerful"],
+        source={"kind": "user_upload", "author": "fixture"},
+        license={"name": "仅原稿已授权"}, grant=MemeGrant(tier="owner", usage_scope="all_channels"),
+    )
+    item = asset["asset_id"]
+    scope = dynamic_scope({"account_id": "owner", "character_id": ROLE})
+    catalog.record_usage(item, receipt_key="dynamic:original-draft", **scope)
+    catalog.curate(item, command("revoke"))
+    assert item not in ids(catalog.eligible(ROLE, **scope))
+    with pytest.raises(ValueError, match="授权"):
+        catalog.require_usage(item, **scope)
+    assert catalog.read(item, ROLE, allow_disabled=True)["content"] == image
+    assert catalog.recent_usage(session_key=scope["session_key"])[0]["asset_id"] == item
+    with pytest.raises(ValueError, match="回执"):
+        catalog.delete(item)

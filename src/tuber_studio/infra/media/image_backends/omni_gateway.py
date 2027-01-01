@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 from PIL import Image
 
+from ....core.drawing import NoDrawingJob
 from ....core.image_plugins import (
     ImageBackendPlugin,
     ImageCapabilities,
@@ -22,6 +23,7 @@ from ....core.image_plugins import (
 )
 from ....core.plugins import PluginHealth, PluginMeta
 from ....core.validation import endpoint
+from ....core.validation import local_inference_endpoint as local_picture_endpoint
 
 _SIZE_RE = re.compile(r"^(\d{3,4})x(\d{3,4})$")
 _JOB_ID_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -183,6 +185,22 @@ class OmniGatewayImageBackend:
             return self._cached_caps
         return None
 
+    @property
+    def private_workstation(self) -> bool:
+        try:
+            return local_picture_endpoint(self._endpoint_config()[0])
+        except ValueError:
+            return False
+
+    async def ready_capabilities(self) -> ImageCapabilities | None:
+        """Passive live-only query. A cached capability snapshot does not indicate a warm worker."""
+        async with self._async_client(timeout_seconds=5.0) as client:
+            response = await client.get("images/capabilities")
+        if (response.status_code != 200 or response.headers.get("X-Omni-Capabilities-Source") == "cached"
+                or response.headers.get("X-Omni-Lifecycle") in {"cold", "starting"}):
+            return None
+        return self._remember_caps(self._record_probe_result(response))
+
     async def generation_capabilities(self) -> ImageCapabilities:
         """Never silently drop an adapter because a dormant worker has no snapshot."""
         if self.last_probe_status == "ok" and (cached := self._fresh_cached_caps()) is not None:
@@ -247,6 +265,9 @@ class OmniGatewayImageBackend:
 
     async def submit_job(self, req: ImageGenerationRequest) -> ImageJobReceipt:
         """Submit an image generation job to `/v1/images/jobs`."""
+        ready_only = bool(req.extra.get("ready_only"))
+        if ready_only and await self.ready_capabilities() is None:
+            raise NoDrawingJob("图片引擎未就绪")
         width, height = parse_image_size(req.size)
         payload: dict[str, Any] = {"prompt": req.prompt}
         if req.negative_prompt:
@@ -273,6 +294,8 @@ class OmniGatewayImageBackend:
             async with asyncio.timeout(1200):
                 while True:
                     response = await client.post("images/jobs", json=payload)
+                    if ready_only and response.status_code == 429:
+                        raise NoDrawingJob("图片引擎无空闲额度")
                     if response.status_code != 429:
                         response.raise_for_status()
                         break

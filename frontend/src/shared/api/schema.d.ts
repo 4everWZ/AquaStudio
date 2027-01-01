@@ -261,6 +261,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/chat/turns/{request_id}/picture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Private Picture */
+        get: operations["private_picture_api_v1_agent_chat_turns__request_id__picture_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent/chat/turns/{request_id}/refresh-confirmation": {
         parameters: {
             query?: never;
@@ -4545,6 +4562,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operations/dynamics/posts/{post_id}/original-image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attach Dynamic Original */
+        post: operations["attach_dynamic_original_api_v1_operations_dynamics_posts__post_id__original_image_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operations/dynamics/posts/{post_id}/publish": {
         parameters: {
             query?: never;
@@ -5381,6 +5415,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operations/social/messages/{key}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Creative Image Preview */
+        get: operations["creative_image_preview_api_v1_operations_social_messages__key__image_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operations/social/messages/{key}/recheck": {
         parameters: {
             query?: never;
@@ -5501,6 +5552,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operations/social/teahouse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tea Overview */
+        get: operations["tea_overview_api_v1_operations_social_teahouse_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operations/social/teahouse/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tea Action */
+        post: operations["tea_action_api_v1_operations_social_teahouse_actions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operations/social/teahouse/grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tea Grant */
+        post: operations["tea_grant_api_v1_operations_social_teahouse_grant_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operations/social/teahouse/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tea Settings */
+        post: operations["tea_settings_api_v1_operations_social_teahouse_settings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operations/social/teahouse/threads/{thread}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tea Thread */
+        get: operations["tea_thread_api_v1_operations_social_teahouse_threads__thread__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operations/social/teahouse/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tea Seed */
+        post: operations["tea_seed_api_v1_operations_social_teahouse_topics_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operations/tasks": {
         parameters: {
             query?: never;
@@ -5563,6 +5716,23 @@ export interface paths {
         put?: never;
         /** Adapt */
         post: operations["adapt_api_v1_operations_videos_from_highlight_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operations/videos/motion-references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Motion References */
+        get: operations["list_motion_references_api_v1_operations_videos_motion_references_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5774,6 +5944,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operations/videos/{job_id}/export-editable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Export Editable */
+        post: operations["export_editable_api_v1_operations_videos__job_id__export_editable_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operations/videos/{job_id}/feedback/refresh": {
         parameters: {
             query?: never;
@@ -5840,6 +6027,40 @@ export interface paths {
         head?: never;
         /** Edit Video Plan */
         patch: operations["edit_video_plan_api_v1_operations_videos__job_id__plan_patch"];
+        trace?: never;
+    };
+    "/api/v1/operations/videos/{job_id}/publication-brief": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publication Brief */
+        post: operations["publication_brief_api_v1_operations_videos__job_id__publication_brief_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operations/videos/{job_id}/publication-metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Publication Metadata */
+        put: operations["save_publication_metadata_api_v1_operations_videos__job_id__publication_metadata_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/operations/videos/{job_id}/publish": {
@@ -7831,6 +8052,67 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ActivityDiscovery */
+        ActivityDiscovery: {
+            /** Checked At */
+            checked_at?: string | null;
+            /**
+             * Directory
+             * @default
+             */
+            directory: string;
+            /**
+             * Examined
+             * @default 0
+             */
+            examined: number;
+            /** Leads */
+            leads?: components["schemas"]["ActivityLead"][];
+            /** Rules */
+            rules?: components["schemas"]["ActivityRuleCard"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_requested" | "available" | "no_match" | "unavailable" | "partial";
+        };
+        /** ActivityLead */
+        ActivityLead: {
+            /** Listing From */
+            listing_from: string;
+            /** Listing Until */
+            listing_until: string;
+            /** Matched */
+            matched: string[];
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @default rules_required
+             * @constant
+             */
+            status: "rules_required";
+            /** Url */
+            url: string;
+        };
+        /** ActivityRuleCard */
+        ActivityRuleCard: {
+            /** Checks */
+            checks: components["schemas"]["RuleCheck"][];
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "manual_review" | "incompatible";
+            /** Name */
+            name: string;
+            /** Reviewed */
+            reviewed: string;
+            /** Topic */
+            topic: string;
+            /** Url */
+            url: string;
+        };
         /**
          * ActivityStateSettingsUpdate
          * @description T0 toggle payload for always-on activity injection and background memory dreaming.
@@ -8021,9 +8303,20 @@ export interface components {
         Arrangement: {
             /**
              * After Reply
-             * @description 仅在对方明确交代来信后的私有文本工作时，逐字摘录该交付要求。
+             * @description 仅在对方明确交代来信或评论后的私有文本工作时，逐字摘录该交付要求。
              */
             after_reply?: string | null;
+            /**
+             * Comment Requires Link
+             * @description 仅在用户明确要求评论含 HTTPS 链接时填写。
+             * @default false
+             */
+            comment_requires_link: boolean;
+            /**
+             * Comment Terms
+             * @description 仅逐字摘录用户明确要求评论同时包含的原文关键词。
+             */
+            comment_terms?: string[];
             /**
              * Kind
              * @enum {string}
@@ -8038,6 +8331,11 @@ export interface components {
              * @description 仅在对方明确指定提醒媒介（文字/语音消息/语音来电/视频来电）时填写，默认留空。
              */
             media?: ("text" | "voice" | "call" | "video_call") | null;
+            /**
+             * Opened Artifact Quote
+             * @description 仅在用户明确要求使用本轮实际打开的既有成果时，逐字摘录该引用原句。
+             */
+            opened_artifact_quote?: string | null;
             /** Quote */
             quote: string;
             /** Resource */
@@ -8501,6 +8799,16 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** CanvasShape */
+        CanvasShape: {
+            /** Color */
+            color: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "circle" | "triangle" | "square" | "rectangle" | "heart";
+        };
         /** CaptureStart */
         CaptureStart: {
             /** Session Id */
@@ -8548,7 +8856,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "chat" | "clarify" | "identity_read" | "clock" | "activity" | "event_details" | "event_author" | "event_reply" | "video_activity" | "dynamic" | "edit_dynamic" | "browse" | "full_video" | "public_experiences" | "remember_event" | "operation_control" | "start_operations" | "schedule_operations" | "live_status" | "start_live" | "stop" | "resume_video" | "video_details" | "recall_experience" | "inspect_video_frame" | "live_handoff" | "live_preference" | "forget_memory" | "save_memory" | "update_memory" | "delete_memory" | "memory_summary" | "game_status" | "game_handoff" | "live_history" | "owner_profile" | "owner_binding" | "operating_account" | "account_status" | "operation_status" | "web_lookup" | "task_status" | "agent_task" | "steer_task" | "cancel_task" | "pause_task" | "resume_task" | "watch_goal" | "workbench_capabilities" | "meme_gallery_status" | "inspect_self_appearance" | "outgoing_queue" | "prepare_publication" | "workshop_lookup" | "recall_memory" | "configure_control";
+            action: "chat" | "clarify" | "identity_read" | "clock" | "activity" | "event_details" | "event_author" | "event_reply" | "video_activity" | "dynamic" | "edit_dynamic" | "browse" | "full_video" | "public_experiences" | "remember_event" | "operation_control" | "start_operations" | "schedule_operations" | "live_status" | "start_live" | "stop" | "resume_video" | "video_details" | "recall_experience" | "inspect_video_frame" | "live_handoff" | "live_preference" | "forget_memory" | "save_memory" | "update_memory" | "delete_memory" | "memory_summary" | "game_status" | "game_handoff" | "live_history" | "owner_profile" | "owner_binding" | "operating_account" | "account_status" | "operation_status" | "web_lookup" | "task_status" | "agent_task" | "steer_task" | "cancel_task" | "pause_task" | "resume_task" | "watch_goal" | "workbench_capabilities" | "meme_gallery_status" | "inspect_self_appearance" | "create_image" | "outgoing_queue" | "prepare_publication" | "workshop_lookup" | "recall_memory" | "configure_control";
             arrangement?: components["schemas"]["Arrangement"] | null;
             brief?: components["schemas"]["DelegationBrief"] | null;
             /** Clarification Id */
@@ -8559,6 +8867,7 @@ export interface components {
             control_mode?: ("auto" | "read" | "write") | null;
             /** Control Scope Hint */
             control_scope_hint?: ("auto" | "persistent" | "session" | "schedule") | null;
+            creative_call?: components["schemas"]["CreativeCall"] | null;
             /** End Seconds */
             end_seconds?: number | null;
             /** Game */
@@ -8605,6 +8914,8 @@ export interface components {
             /** Message */
             message: string;
             opened_artifact?: components["schemas"]["OpenedArtifact"] | null;
+            /** Reply To Message Id */
+            reply_to_message_id?: string | null;
             /**
              * Request Id
              * Format: uuid
@@ -8719,8 +9030,20 @@ export interface components {
         };
         /** CommentWatch */
         CommentWatch: {
+            /** After Reply */
+            after_reply?: string | null;
+            /** Author Uid */
+            author_uid?: string | null;
+            /** Contains All */
+            contains_all?: string[];
             /** Epoch */
             epoch: number;
+            prior_artifact?: components["schemas"]["EditionReference"] | null;
+            /**
+             * Require Https Link
+             * @default false
+             */
+            require_https_link: boolean;
             /** Resource */
             resource: string;
             /** Revision */
@@ -8911,6 +9234,47 @@ export interface components {
             /** Value */
             value?: unknown;
         };
+        /** CopyOption */
+        CopyOption: {
+            /** Angle */
+            angle: string;
+            /** Evidence */
+            evidence: string[];
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * CreativeCall
+         * @description Explicit capability selected by the agent in the current turn.
+         */
+        CreativeCall: {
+            /** Composition */
+            composition?: components["schemas"]["SceneComposition"] | components["schemas"]["GeometryComposition"] | null;
+            /**
+             * Kind
+             * @default scene
+             * @enum {string}
+             */
+            kind: "scene" | "reaction";
+            /**
+             * Prompt
+             * @default
+             */
+            prompt: string;
+            /**
+             * Tool
+             * @enum {string}
+             */
+            tool: "draw_canvas" | "generate_illustration" | "draw_strokes";
+            /**
+             * Variant
+             * @default q
+             * @enum {string}
+             */
+            variant: "q" | "mature";
+        };
         /** CurationCommand */
         CurationCommand: {
             /**
@@ -8937,7 +9301,7 @@ export interface components {
             /** Material Refs */
             material_refs?: string[];
             /** Profile */
-            profile?: ("meme_harvest" | "video_production" | "article_creation" | "media_inspection" | "general_research") | null;
+            profile?: ("meme_harvest" | "video_production" | "article_creation" | "media_inspection" | "general_research" | "comment_reply_draft") | null;
             /**
              * Read Tools
              * @description 明确只需读取指定对象时填完整读取范围，持续研究、写作或执行计划留空。
@@ -9040,6 +9404,13 @@ export interface components {
             /** Next Before */
             next_before: number | null;
         };
+        /** DynamicOriginalImage */
+        DynamicOriginalImage: {
+            /** Content Base64 */
+            content_base64: string;
+            /** Review Key */
+            review_key: string;
+        };
         /** EditArticle */
         EditArticle: {
             body: components["schemas"]["Article"];
@@ -9052,6 +9423,18 @@ export interface components {
             body: string;
             /** Edition */
             edition: number;
+            /** Task Revision */
+            task_revision: number;
+        };
+        /** EditionReference */
+        EditionReference: {
+            /** Edition */
+            edition: number;
+            /**
+             * Task Id
+             * Format: uuid
+             */
+            task_id: string;
             /** Task Revision */
             task_revision: number;
         };
@@ -9127,6 +9510,7 @@ export interface components {
             after_reply?: string | null;
             /** Epoch */
             epoch: number;
+            prior_artifact?: components["schemas"]["EditionReference"] | null;
             /** Revision */
             revision: number;
             /** Sender Uid */
@@ -9351,6 +9735,19 @@ export interface components {
             timezone: string;
             /** Weekday */
             weekday?: number | null;
+        };
+        /**
+         * GeometryComposition
+         * @description One or two geometric primitives. No scene or subject fields.
+         */
+        GeometryComposition: {
+            /**
+             * Arrow
+             * @default false
+             */
+            arrow: boolean;
+            /** Shapes */
+            shapes: components["schemas"]["CanvasShape"][];
         };
         /** GoalApproveBody */
         GoalApproveBody: {
@@ -10534,6 +10931,16 @@ export interface components {
              */
             action_description: string;
             /**
+             * Action Group
+             * @default
+             */
+            action_group: string;
+            /**
+             * Avoid Context
+             * @default
+             */
+            avoid_context: string;
+            /**
              * Emotion Progression
              * @default
              */
@@ -10544,10 +10951,20 @@ export interface components {
              */
             interaction_direction: string;
             /**
+             * Meme Reference
+             * @default
+             */
+            meme_reference: string;
+            /**
              * Relationship Context
              * @default
              */
             relationship_context: string;
+            /**
+             * Standalone Response
+             * @default
+             */
+            standalone_response: string;
         };
         /** MemeLabelEdit */
         MemeLabelEdit: {
@@ -10556,6 +10973,16 @@ export interface components {
              * @default
              */
             action_description: string;
+            /**
+             * Action Group
+             * @default
+             */
+            action_group: string;
+            /**
+             * Avoid Context
+             * @default
+             */
+            avoid_context: string;
             /** Caption Text */
             caption_text?: string;
             /**
@@ -10576,6 +11003,11 @@ export interface components {
              */
             interaction_direction: string;
             /**
+             * Meme Reference
+             * @default
+             */
+            meme_reference: string;
+            /**
              * Meme Style
              * @enum {string}
              */
@@ -10587,6 +11019,11 @@ export interface components {
             relationship_context: string;
             /** Release Manual Fields */
             release_manual_fields?: string[];
+            /**
+             * Standalone Response
+             * @default
+             */
+            standalone_response: string;
             /** Tags */
             tags?: string[];
             /** Title */
@@ -10612,7 +11049,7 @@ export interface components {
         /** MemePromoteGeneratedRequest */
         MemePromoteGeneratedRequest: {
             /** Artifact Id */
-            artifact_id?: string | null;
+            artifact_id: string;
             /**
              * Auto Tag
              * @default true
@@ -10623,10 +11060,6 @@ export interface components {
              * @default
              */
             caption_text: string;
-            /** Character */
-            character?: string | null;
-            /** Content Base64 */
-            content_base64?: string | null;
             /**
              * Description
              * @default
@@ -10639,12 +11072,17 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+            license: components["schemas"]["MemeLicense"];
             /**
              * Meme Style
              * @default scene_art
              * @enum {string}
              */
             meme_style: "chibi_reaction" | "text_macro" | "gif_motion" | "scene_art";
+            /** Post Id */
+            post_id: number;
+            /** Review Key */
+            review_key: string;
             /** Tags */
             tags?: string[];
             /**
@@ -10654,7 +11092,6 @@ export interface components {
             title: string;
             /**
              * Usage Scope
-             * @default all_channels
              * @enum {string}
              */
             usage_scope: "all_channels" | "interaction_only";
@@ -10746,10 +11183,26 @@ export interface components {
              * @default
              */
             license_url: string;
+            /**
+             * Metadata Only
+             * @default false
+             */
+            metadata_only: boolean;
             /** Name */
             name: string;
+            /**
+             * Source Author
+             * @default
+             */
+            source_author: string;
             /** Sync Interval Hours */
             sync_interval_hours?: number | null;
+            /**
+             * Tag Mode
+             * @default vlm_overwrite
+             * @enum {string}
+             */
+            tag_mode: "vlm_overwrite" | "vlm_enrich" | "trust_manifest";
             /** Target Kind */
             target_kind?: ("manifest" | "github_dir" | "space_dynamic" | "article" | "readlist") | null;
             /** Url */
@@ -10769,8 +11222,12 @@ export interface components {
             license_url?: string | null;
             /** Name */
             name?: string | null;
+            /** Source Author */
+            source_author?: string | null;
             /** Sync Interval Hours */
             sync_interval_hours?: number | null;
+            /** Tag Mode */
+            tag_mode?: ("vlm_overwrite" | "vlm_enrich" | "trust_manifest") | null;
         };
         /** MemeSyncRequest */
         MemeSyncRequest: {
@@ -10784,6 +11241,16 @@ export interface components {
              * @default
              */
             action_description: string;
+            /**
+             * Action Group
+             * @default
+             */
+            action_group: string;
+            /**
+             * Avoid Context
+             * @default
+             */
+            avoid_context: string;
             /** Caption Text */
             caption_text?: string;
             /** Character */
@@ -10811,6 +11278,11 @@ export interface components {
             interaction_direction: string;
             license: components["schemas"]["MemeLicense"];
             /**
+             * Meme Reference
+             * @default
+             */
+            meme_reference: string;
+            /**
              * Meme Style
              * @enum {string}
              */
@@ -10823,6 +11295,11 @@ export interface components {
              */
             relationship_context: string;
             source: components["schemas"]["MemeSource"];
+            /**
+             * Standalone Response
+             * @default
+             */
+            standalone_response: string;
             /** Tags */
             tags?: string[];
             /** Title */
@@ -11473,6 +11950,11 @@ export interface components {
              */
             realtime_call: boolean;
             /**
+             * Visual Receive
+             * @default false
+             */
+            visual_receive: boolean;
+            /**
              * Voice Receive
              * @default false
              */
@@ -11499,6 +11981,44 @@ export interface components {
             occurred_at: number;
             /** Source Id */
             source_id: string;
+        };
+        /** PackagingBrief */
+        PackagingBrief: {
+            activities: components["schemas"]["ActivityDiscovery"];
+            /**
+             * Audience
+             * @enum {string}
+             */
+            audience: "creators" | "developers" | "general";
+            /**
+             * Declaration Url
+             * @default https://www.bilibili.com/opus/1208869908996161576
+             */
+            declaration_url: string;
+            /** Excluded */
+            excluded: string[];
+            /** Notes */
+            notes: string[];
+            /** Options */
+            options: components["schemas"]["CopyOption"][];
+            /** Tags */
+            tags: components["schemas"]["SuggestedTag"][];
+            /** Version */
+            version: string;
+        };
+        /** PackagingOptions */
+        PackagingOptions: {
+            /**
+             * Audience
+             * @default creators
+             * @enum {string}
+             */
+            audience: "creators" | "developers" | "general";
+            /**
+             * Discover Activities
+             * @default false
+             */
+            discover_activities: boolean;
         };
         /** Performance */
         Performance: {
@@ -11559,6 +12079,11 @@ export interface components {
              * @enum {string}
              */
             aspect_ratio: "16:9" | "9:16";
+            /**
+             * Audio Pack Id
+             * @description 显式选择已登记本地音轨包；为空沿用默认。
+             */
+            audio_pack_id?: string | null;
             /**
              * Bgm Enabled
              * @description 是否开启浅海轻量 BGM 与转场音效混音。
@@ -12320,6 +12845,48 @@ export interface components {
             /** Revision */
             revision: number;
         };
+        /** RuleCheck */
+        RuleCheck: {
+            /** Criterion */
+            criterion: string;
+            /** Detail */
+            detail: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "pass" | "fail" | "check";
+        };
+        /** SavePackagingArgs */
+        SavePackagingArgs: {
+            /** Expected Version */
+            expected_version: string;
+            /** Job Id */
+            job_id: string;
+            /** Summary */
+            summary: string;
+            /** Tags */
+            tags: string[];
+            /** Title */
+            title: string;
+        };
+        /**
+         * SceneComposition
+         * @description One scene's subject, setting and object. No geometry-array fields.
+         */
+        SceneComposition: {
+            /**
+             * Accent
+             * @default #659BCB
+             */
+            accent: string;
+            /** Object */
+            object?: ("flower" | "mug" | "book" | "cake") | null;
+            /** Setting */
+            setting?: ("night" | "sunset" | "sea" | "park" | "room" | "studio") | null;
+            /** Subject */
+            subject?: ("pair" | "whale" | "cat" | "human") | null;
+        };
         /** SceneModeUpdate */
         SceneModeUpdate: {
             /**
@@ -12383,6 +12950,11 @@ export interface components {
         };
         /** Send */
         Send: {
+            /**
+             * Artifact Id
+             * @default
+             */
+            artifact_id: string;
             /**
              * Draft Id
              * @default
@@ -12602,6 +13174,16 @@ export interface components {
         };
         /** SocialMessage */
         SocialMessage: {
+            /**
+             * Artifact Id
+             * @default
+             */
+            artifact_id: string;
+            /**
+             * Artifact Url
+             * @default
+             */
+            artifact_url: string;
             /** At */
             at: number;
             /**
@@ -12671,6 +13253,8 @@ export interface components {
              * @default
              */
             topic_source: string;
+            /** Visuals */
+            visuals?: components["schemas"]["VisualObservation"][];
             /**
              * Voice
              * @default false
@@ -12950,6 +13534,13 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** SuggestedTag */
+        SuggestedTag: {
+            /** Evidence */
+            evidence: string;
+            /** Label */
+            label: string;
+        };
         /**
          * T2ApprovalConfirmRequest
          * @description Explicit one-time second confirmation payload for Studio T2 approval execution.
@@ -13044,6 +13635,168 @@ export interface components {
             run_at?: number | null;
             subagent_budget?: components["schemas"]["TaskBudget"] | null;
             video_selection?: components["schemas"]["VideoSelection"] | null;
+        };
+        /** TeaAction */
+        TeaAction: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "bookmark" | "withdraw" | "approve" | "discard";
+            /** Number */
+            number: number;
+            /** Scope Token */
+            scope_token: string;
+            /** Thread */
+            thread: string;
+        };
+        /** TeaDiaryEntry */
+        TeaDiaryEntry: {
+            /** At */
+            at: number;
+            /** Body */
+            body: string;
+            /** N */
+            n: number;
+            /** Parent */
+            parent: number;
+            /** Thread */
+            thread: string;
+            /** Withdrawn */
+            withdrawn: number;
+        };
+        /** TeaDraft */
+        TeaDraft: {
+            /** Draft */
+            draft: string;
+            /** Source */
+            source: number;
+            /** Thread */
+            thread: string;
+        };
+        /** TeaFloor */
+        TeaFloor: {
+            /** At */
+            at: number;
+            /** Body */
+            body: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "owner" | "agent";
+            /** Label */
+            label: string;
+            /** Managed */
+            managed: number;
+            /** N */
+            n: number;
+            /** Parent */
+            parent: number;
+            /** Withdrawn */
+            withdrawn: number;
+        };
+        /** TeaGrant */
+        TeaGrant: {
+            /** Enabled */
+            enabled: boolean;
+            /** Scope Token */
+            scope_token: string;
+        };
+        /** TeaOverview */
+        TeaOverview: {
+            /**
+             * Delivery
+             * @constant
+             */
+            delivery: "committed_local";
+            /** Diary */
+            diary: components["schemas"]["TeaDiaryEntry"][];
+            /** Drafts */
+            drafts: components["schemas"]["TeaDraft"][];
+            policy: components["schemas"]["TeaPolicy"];
+            /** Scope Token */
+            scope_token: string;
+            /** Threads */
+            threads: components["schemas"]["TeaTopicSummary"][];
+            /**
+             * Visibility
+             * @constant
+             */
+            visibility: "local_private";
+        };
+        /** TeaPolicy */
+        TeaPolicy: {
+            /**
+             * Auto Local
+             * @default false
+             */
+            auto_local: boolean;
+            /**
+             * Daily Limit
+             * @default 3
+             */
+            daily_limit: number;
+            /**
+             * Interval Minutes
+             * @default 30
+             */
+            interval_minutes: number;
+            /**
+             * Mode
+             * @default off
+             * @enum {string}
+             */
+            mode: "off" | "read" | "compose";
+        };
+        /** TeaPostReceipt */
+        TeaPostReceipt: {
+            /** N */
+            n: number;
+            /** Thread */
+            thread: string;
+        };
+        /** TeaSeed */
+        TeaSeed: {
+            /** Request Id */
+            request_id: string;
+            /** Scope Token */
+            scope_token: string;
+            /** Text */
+            text: string;
+            /**
+             * Thread
+             * @default
+             */
+            thread: string;
+        };
+        /** TeaSettings */
+        TeaSettings: {
+            policy: components["schemas"]["TeaPolicy"];
+            /** Scope Token */
+            scope_token: string;
+        };
+        /** TeaThread */
+        TeaThread: {
+            /** Posts */
+            posts: components["schemas"]["TeaFloor"][];
+        };
+        /** TeaTopicSummary */
+        TeaTopicSummary: {
+            /** At */
+            at: number;
+            /** Bookmark */
+            bookmark: number;
+            /** Latest */
+            latest: number;
+            /** Replies */
+            replies: number;
+            /** Thread */
+            thread: string;
+            /** Title */
+            title: string;
+            /** Withdrawn */
+            withdrawn: number;
         };
         /** TemporaryMessage */
         TemporaryMessage: {
@@ -13202,6 +13955,47 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** VersionedPlanPatch */
+        VersionedPlanPatch: {
+            /** Audio Pack Id */
+            audio_pack_id?: string | null;
+            /** Bgm Enabled */
+            bgm_enabled?: boolean | null;
+            /** Category Tid */
+            category_tid?: number | null;
+            /** Duration Preset */
+            duration_preset?: ("short" | "standard" | "deep_dive") | null;
+            /** Expected Revision */
+            expected_revision: string;
+            /** Fps */
+            fps?: (30 | 60) | null;
+            /** Height */
+            height?: (1080 | 720 | 1920) | null;
+            /** Include Avatar */
+            include_avatar?: boolean | null;
+            /** Line Pause Seconds */
+            line_pause_seconds?: number | null;
+            /** Scene Pause Seconds */
+            scene_pause_seconds?: number | null;
+            /** Scenes */
+            scenes?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Sources */
+            sources?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Summary */
+            summary?: string | null;
+            /** Tags */
+            tags?: string[] | null;
+            /** Title */
+            title?: string | null;
+            /** Video Mode */
+            video_mode?: ("commentary" | "daily_vlog" | "watched_roundup" | "project_showcase" | "explainer" | "self_intro") | null;
+            /** Width */
+            width?: (1920 | 1280 | 1080) | null;
+        };
         /**
          * VideoCaptureUiBody
          * @description HTTP payload for capturing local Tuber Studio workbench screenshots into a video job.
@@ -13278,46 +14072,6 @@ export interface components {
              * @default 5
              */
             max_ideas: number;
-        };
-        /**
-         * VideoPlanPatch
-         * @description Editable fields on a planned VideoScriptPlan prior to publishing.
-         */
-        VideoPlanPatch: {
-            /** Bgm Enabled */
-            bgm_enabled?: boolean | null;
-            /** Category Tid */
-            category_tid?: number | null;
-            /** Duration Preset */
-            duration_preset?: ("short" | "standard" | "deep_dive") | null;
-            /** Fps */
-            fps?: (30 | 60) | null;
-            /** Height */
-            height?: (1080 | 720 | 1920) | null;
-            /** Include Avatar */
-            include_avatar?: boolean | null;
-            /** Line Pause Seconds */
-            line_pause_seconds?: number | null;
-            /** Scene Pause Seconds */
-            scene_pause_seconds?: number | null;
-            /** Scenes */
-            scenes?: {
-                [key: string]: unknown;
-            }[] | null;
-            /** Sources */
-            sources?: {
-                [key: string]: unknown;
-            }[] | null;
-            /** Summary */
-            summary?: string | null;
-            /** Tags */
-            tags?: string[] | null;
-            /** Title */
-            title?: string | null;
-            /** Video Mode */
-            video_mode?: ("commentary" | "daily_vlog" | "watched_roundup" | "project_showcase" | "explainer" | "self_intro") | null;
-            /** Width */
-            width?: (1920 | 1280 | 1080) | null;
         };
         /**
          * VideoPolicyPatch
@@ -13511,10 +14265,64 @@ export interface components {
              */
             supports_like: boolean;
             /**
+             * Supports Meme Credit
+             * @default false
+             */
+            supports_meme_credit: boolean;
+            /**
              * Supports Native Emoji
              * @default false
              */
             supports_native_emoji: boolean;
+        };
+        /** VisualObservation */
+        VisualObservation: {
+            /**
+             * Action Description
+             * @default
+             */
+            action_description: string;
+            /**
+             * Caption Text
+             * @default
+             */
+            caption_text: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Emotion Progression
+             * @default
+             */
+            emotion_progression: string;
+            /**
+             * Hint
+             * @default
+             */
+            hint: string;
+            /**
+             * Interaction Direction
+             * @default
+             */
+            interaction_direction: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "image" | "animation" | "sticker" | "emoji";
+            /**
+             * Relationship Context
+             * @default
+             */
+            relationship_context: string;
+            /**
+             * Status
+             * @default pending
+             * @enum {string}
+             */
+            status: "pending" | "observed" | "metadata_only" | "unavailable";
         };
         /**
          * VisualSelfAnchorSettings
@@ -14175,7 +14983,9 @@ export interface operations {
     chat_delivery_events_api_v1_agent_chat_events_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Studio-Task-Activity"?: boolean;
+            };
             path?: never;
             cookie?: never;
         };
@@ -15142,6 +15952,100 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Invalid request parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cross-origin write forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict with active generation or environment */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream inference service error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    private_picture_api_v1_agent_chat_turns__request_id__picture_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": unknown;
                 };
             };
             /** @description Invalid request parameters */
@@ -40707,6 +41611,104 @@ export interface operations {
             };
         };
     };
+    attach_dynamic_original_api_v1_operations_dynamics_posts__post_id__original_image_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                post_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DynamicOriginalImage"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Invalid request parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cross-origin write forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict with active generation or environment */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream inference service error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     publish_dynamic_api_v1_operations_dynamics_posts__post_id__publish_post: {
         parameters: {
             query?: never;
@@ -44531,6 +45533,35 @@ export interface operations {
             };
         };
     };
+    creative_image_preview_api_v1_operations_social_messages__key__image_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     social_recheck_api_v1_operations_social_messages__key__recheck_post: {
         parameters: {
             query?: never;
@@ -44767,6 +45798,192 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExternalApprovalDispatch"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tea_overview_api_v1_operations_social_teahouse_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeaOverview"];
+                };
+            };
+        };
+    };
+    tea_action_api_v1_operations_social_teahouse_actions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeaAction"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeaOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tea_grant_api_v1_operations_social_teahouse_grant_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeaGrant"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeaOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tea_settings_api_v1_operations_social_teahouse_settings_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeaSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeaOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tea_thread_api_v1_operations_social_teahouse_threads__thread__get: {
+        parameters: {
+            query: {
+                scope_token: string;
+                after?: number;
+            };
+            header?: never;
+            path: {
+                thread: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeaThread"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tea_seed_api_v1_operations_social_teahouse_topics_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TeaSeed"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeaPostReceipt"];
                 };
             };
             /** @description Validation Error */
@@ -45094,6 +46311,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_motion_references_api_v1_operations_videos_motion_references_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Invalid request parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cross-origin write forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict with active generation or environment */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream inference service error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
@@ -45902,6 +47211,100 @@ export interface operations {
             };
         };
     };
+    export_editable_api_v1_operations_videos__job_id__export_editable_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Invalid request parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cross-origin write forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict with active generation or environment */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream inference service error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     refresh_api_v1_operations_videos__job_id__feedback_refresh_post: {
         parameters: {
             query?: never;
@@ -46037,7 +47440,7 @@ export interface operations {
             header?: never;
             path: {
                 job_id: string;
-                kind: "video" | "audio" | "subtitles" | "subtitles_vtt" | "cover" | "contact_sheet" | "props" | "manifest" | "code";
+                kind: "video" | "audio" | "subtitles" | "subtitles_vtt" | "cover" | "contact_sheet" | "props" | "manifest" | "code" | "timeline" | "editable";
             };
             cookie?: never;
         };
@@ -46137,7 +47540,203 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["VideoPlanPatch"];
+                "application/json": components["schemas"]["VersionedPlanPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Invalid request parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cross-origin write forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict with active generation or environment */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream inference service error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    publication_brief_api_v1_operations_videos__job_id__publication_brief_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PackagingOptions"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackagingBrief"];
+                };
+            };
+            /** @description Invalid request parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cross-origin write forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conflict with active generation or environment */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream inference service error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Upstream service unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    save_publication_metadata_api_v1_operations_videos__job_id__publication_metadata_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavePackagingArgs"];
             };
         };
         responses: {

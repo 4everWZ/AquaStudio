@@ -8,7 +8,7 @@ import httpx
 
 from tests.support.agent_helpers import wait_status
 from tuber_studio.agent.chat.context import ChatContext
-from tuber_studio.agent.chat.front_dialogue import acknowledge_delegation, paraphrase_delivery
+from tuber_studio.agent.chat.front_dialogue import paraphrase_delivery
 from tuber_studio.agent.chat.models import DeliveryPacket
 from tuber_studio.agent.tasks.history import build_shared_task_summary, select_reason_lines
 from tuber_studio.agent.voice import origin as voice_origin
@@ -144,15 +144,6 @@ async def test_text_chat_uses_chat_llm_only_and_never_calls_omni(tmp_path, monke
         assert routed_efforts == ["medium"]
         assert any(b.get("reasoning_effort") == "medium" for b in seen_chat_bodies)
         chat_ctx = ChatContext(runtime, runtime.store, runtime.browsing, app.state.dynamics)
-        ack = await acknowledge_delegation(
-            chat_ctx,
-            runtime.character,
-            str(uuid4()),
-            "帮我看看新闻",
-            DeliveryPacket(kind="task_accepted", summary="已交给后台。"),
-        )
-        assert ack
-
         paraphrased = await paraphrase_delivery(
             chat_ctx,
             runtime.character,
@@ -187,7 +178,7 @@ async def test_text_chat_uses_chat_llm_only_and_never_calls_omni(tmp_path, monke
         if "读这位说话人自己的话" not in body["messages"][0]["content"]
         and OBSERVER_SYSTEM_PROMPT not in body["messages"][0]["content"]
     ]
-    assert len(foreground_bodies) >= 4
+    assert len(foreground_bodies) >= 3
     for body in foreground_bodies:
         assert body["model"] == "llm-default"
         assert body["chat_template_kwargs"]["enable_thinking"] is True, (
@@ -277,7 +268,7 @@ async def test_delegate_persists_task_before_ack_and_isolates_raw_tool_logs(sett
     app = create_app(settings)
     runtime = app.state.runtime
     raw_tool_secret = "RAW_TOOL_LOG_INTERMEDIATE_SECRET_9912"
-    ack_observed_tasks = []
+    front_generations = []
     release_step = asyncio.Event()
 
     async def fake_router(**kwargs):
@@ -298,13 +289,8 @@ async def test_delegate_persists_task_before_ack_and_isolates_raw_tool_logs(sett
         # Verify raw intermediate tool logs from completed background steps never pollute foreground messages.
         serialized = json.dumps(messages, ensure_ascii=False)
         assert raw_tool_secret not in serialized
-        # Verify the newly delegated task row is already persisted with a real task_id before ack runs!
-        active = runtime.tasks.activity()
-        assert active
-        if not ack_observed_tasks:
-            assert runtime.tasks.current(active[0]["id"])["status"] in {"queued", "running"}
-        ack_observed_tasks.append(active[0]["id"])
-        text = "已经记下交给后台查了。"
+        front_generations.append(messages)
+        text = "今天海风有点凉。"
         if on_content:
             on_content(text)
         return text
@@ -361,7 +347,8 @@ async def test_delegate_persists_task_before_ack_and_isolates_raw_tool_logs(sett
             if part.startswith("event: done")
         )
         task_id = done_payload["card"]["data"]["id"]
-        assert ack_observed_tasks == [task_id]
+        assert not front_generations
+        assert runtime.tasks.current(task_id)["status"] in {"queued", "running"}
         release_step.set()
         completed = await wait_status(runtime.tasks, task_id, "completed")
         assert completed["message"] == "码头公开记录已核对完成。"
@@ -380,7 +367,8 @@ async def test_delegate_persists_task_before_ack_and_isolates_raw_tool_logs(sett
             .raise_for_status()
             .json()
         )
-        assert follow["reply_text"] == "已经记下交给后台查了。"
+        assert follow["reply_text"] == "今天海风有点凉。"
+        assert len(front_generations) == 1
 
 
 async def test_voice_delegate_via_omni_survives_hangup_and_shares_task_without_raw_transcript(

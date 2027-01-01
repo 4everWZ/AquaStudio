@@ -237,7 +237,7 @@ def test_context_tree_forks_byte_identical_base_prefix_across_branches():
         confirmed_bot_comment_ids={"1002"},
         timeline=[
             {"comment_id": "1001", "thread_id": "1001", "author_uid": "301", "author_name": "路人甲", "text": "你是不是住Jetson里？"},
-            {"comment_id": "1002", "thread_id": "1001", "parent_comment_id": "1001", "author_uid": "100", "author_name": "Aqua官号", "text": "少扯淡，我跑在工作站服务上。"},
+            {"comment_id": "1002", "thread_id": "1001", "parent_comment_id": "1001", "author_uid": "100", "author_name": "Aqua官号", "text": "少扯淡，我跑在工作站服务上。", "author_origin": "autonomous"},
             {"comment_id": "1003", "thread_id": "1001", "parent_comment_id": "1002", "author_uid": "100", "author_name": "Aqua官号", "text": "补充一句，视频里是机械臂不是Jetson。"},
             {"comment_id": "1004", "thread_id": "1001", "parent_comment_id": "1003", "author_uid": "5001", "author_name": "硬核UP", "text": "哈哈哈没错，这台是我自己焊的。"},
         ],

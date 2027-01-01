@@ -13,10 +13,8 @@ import pytest
 
 from tests.support.operations_helpers import BV, ControlledPlatform
 from tuber_studio.agent.chat import router as turn_router
-from tuber_studio.agent.chat.front_dialogue import paraphrase_task_delivery
 from tuber_studio.agent.chat.lookup import workshop_lookup
 from tuber_studio.agent.chat.lookup.personal_agent import object_scope
-from tuber_studio.agent.chat.models import DeliveryPacket
 from tuber_studio.agent.tasks.delegation import function
 from tuber_studio.agent.voice import work as private_call_work
 from tuber_studio.app import create_app
@@ -383,7 +381,7 @@ async def test_singular_deictic_over_multiple_same_kind_candidates_returns_clari
         assert "1." not in explicit_res["reply_text"]
 
 
-async def test_nonblocking_delegation_push_back_and_task_paraphrase(settings, monkeypatch):
+async def test_nonblocking_delegation_push_back_matches_history(settings, monkeypatch):
     app = create_app(settings, adapter=ControlledPlatform())
     runtime = app.state.runtime
     step_started = asyncio.Event()
@@ -421,7 +419,7 @@ async def test_nonblocking_delegation_push_back_and_task_paraphrase(settings, mo
     ) as client:
         accepted = (await client.post(CHAT, json={"request_id": task_id, "message": "帮我查演播间"})).raise_for_status().json()
         assert accepted["card"]["type"] == "agent_task"
-        assert accepted["reply_text"] == "好咧，先让后台去查看。"
+        assert accepted["reply_text"] == "行，交给我去弄，有结果直接跟你说。"
         await asyncio.wait_for(step_started.wait(), 3)
 
         # Foreground chat succeeds immediately while the delegated task step is blocked.
@@ -445,11 +443,9 @@ async def test_nonblocking_delegation_push_back_and_task_paraphrase(settings, mo
         assert "event: delivery" in delivery_chunk
         payload = json.loads(delivery_chunk.split("data: ", 1)[1].strip())
         assert payload["task_delivery"]["task_id"] == task_id
-        assert payload["reply_text"] == "大肥鱼帮你查完啦，演播间待命中。"
-
-        packet = DeliveryPacket(kind="task_completed", summary="演播间待命", facts={"state": "ready"})
-        voiced = await paraphrase_task_delivery(runtime, runtime.character, packet)
-        assert voiced == "大肥鱼帮你查完啦，演播间待命中。"
+        assert payload["reply_text"] == "演播间待命"
+        history = (await client.get(CHAT)).raise_for_status().json()["turns"]
+        assert [turn for turn in history if turn.get("task_delivery")] == [payload]
 
 
 async def test_voice_utterance_uses_unified_background_router(settings, monkeypatch):

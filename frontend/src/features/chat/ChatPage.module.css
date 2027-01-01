@@ -1320,3 +1320,45 @@
     --pet-size: clamp(76px, 12dvh, 104px);
   }
 }
+
+.bubbleActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+}
+.bubbleActions button, .replyQuote button {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  padding: 0.2rem 0.4rem;
+}
+.replyQuote {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  border-inline-start: 2px solid currentColor;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.8rem;
+  opacity: 0.8;
+  max-height: 3rem;
+  overflow: hidden;
+}
+.replyQuote span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  flex: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :global(.operator-chat-turn)[data-execution-active="false"] .bubbleActions {
+    opacity: 0;
+  }
+  :global(.operator-chat-turn):hover .bubbleActions,
+  :global(.operator-chat-turn):focus-within .bubbleActions {
+    opacity: 1;
+  }
+}

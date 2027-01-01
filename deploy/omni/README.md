@@ -38,7 +38,7 @@ curl --fail http://127.0.0.1:9020/healthz
 
 将 Core、TLS 代理、离线阅读进程、业务卷和独立推理服务部署到同一台工作站。三个工坊进程共用同一个 `workstation` 目标镜像。部署时为 `TUBER_CORE_IMAGE` 指定与本次源码对应的版本标签。将 `TUBER_WORKSTATION_IP` 设为浏览器可达的 IPv4，使用 `TUBER_WORKSTATION_CERT` 和 `TUBER_WORKSTATION_KEY` 指定该 IP SAN 的服务器证书和私钥。浏览器须信任证书。工作站保管私钥和普通应用凭据。
 
-工作站只在该 IPv4 发布 HTTPS，`TUBER_WORKSTATION_HTTPS_PORT` 默认为 `18443`。需要改端口时选用空闲的高位 TCP 端口（1024–65535）。旧 `TUBER_CORE_PORT` 属于独立 Core 示例。工作站覆盖文件已经内置离线阅读进程，升级时从 Compose 文件列表移除 `reading-worker.compose.yml`，避免重复声明阅读服务。已有正式业务卷继续追加 `app-business-data.compose.yml`，继续使用原 Compose 项目名、运行配置和业务卷。 [阅读进程部署](reading-worker/README.md)
+工作站只在该 IPv4 发布 HTTPS，`TUBER_WORKSTATION_HTTPS_PORT` 默认为 `18443`。当前 Debian 镜像的 Nginx 1.22.1 已编译 HTTP/2 与 TLS ALPN 支持，使用 `listen 8443 ssl http2;`（1.25.1 才引入独立 `http2 on;`）。浏览器侧协商 h2，旧 HTTP/1.1 客户端仍可用；上游的 `proxy_http_version 1.1`、SSE 不缓冲、WebSocket Upgrade 和 Omni 凭据剥离保持原约定。[Nginx HTTP/2](https://nginx.org/en/docs/http/ngx_http_v2_module.html) · [WebSocket 代理](https://nginx.org/en/docs/http/websocket.html)需要改端口时选用空闲的高位 TCP 端口（1024–65535）。旧 `TUBER_CORE_PORT` 属于独立 Core 示例。工作站覆盖文件已经内置离线阅读进程，升级时从 Compose 文件列表移除 `reading-worker.compose.yml`，避免重复声明阅读服务。已有正式业务卷继续追加 `app-business-data.compose.yml`，继续使用原 Compose 项目名、运行配置和业务卷。 [阅读进程部署](reading-worker/README.md)
 
 ```sh
 docker compose -f deploy/omni/app-compose.yml -f deploy/omni/workstation.compose.yml config --quiet
@@ -46,7 +46,7 @@ docker compose -f deploy/omni/app-compose.yml -f deploy/omni/workstation.compose
 docker compose -f deploy/omni/app-compose.yml -f deploy/omni/workstation.compose.yml up -d --no-build --wait tuber-core studio-edge reading-worker
 ```
 
-切换前保留原 Compose 文件、环境和镜像标签，按业务备份流程留存快照。上线和回退使用对应版本的整组 Compose 文件同时更新三个容器，使 TLS 代理接入当前 Core 网络。以浏览器所在网络核对 HTTPS、登录、SSE、带票据 WebSocket 及离线阅读后再清理。按名称和引用关系核对退役容器、镜像及旧发布目录。保留当前及回退镜像、业务卷、证书和备份。
+切换前保留原 Compose 文件、环境和镜像标签，按业务备份流程留存快照。上线和回退使用对应版本的整组 Compose 文件同时更新三个容器，使 TLS 代理接入当前 Core 网络。以浏览器所在网络核对 HTTPS（ALPN h2 和 HTTP/1.1 健康回退）、登录、同时两个标签的 SSE/独立请求、带票据 WebSocket 及离线阅读后再清理。按名称和引用关系核对退役容器、镜像及旧发布目录。保留当前及回退镜像、业务卷、证书和备份。
 
 当号主允许使用已有视频原件取材时，可以在相应工坊追加 `-f deploy/omni/private-source.compose.yml`。`TUBER_PRIVATE_SOURCE_DIR` 填工作站上含 `manifest.json` 和原始片段的目录，`TUBER_PRIVATE_SOURCE_URL` 填清单对应的原投稿分 P 完整网址。Core 的 UID 65532 须能读取该目录。只有 Core 获得只读挂载。任务工具在对应分 P 的取材授权内使用原件，来源回执注明归档。
 

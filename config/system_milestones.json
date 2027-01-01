@@ -49,5 +49,25 @@
       "interests",
       "creation"
     ]
+  },
+  {
+    "id": "milestone_editable_motion_video",
+    "date": "2027-01-01",
+    "scope": "public",
+    "title": "创作工坊能做自由动效和分轨剪辑了",
+    "plain_fact": "我的视频制作工具新增了可编辑的多层动效、相机关键帧、按实际音轨节拍对齐和分轨工程导出。创作时可以选一张图、做运动设计、调整每镜时间，不必只用固定字卡。这是工具现在支持的能力，还不说明我已经亲手做过一部新片或发过它。",
+    "self_relevance": 0.88,
+    "tags": [
+      "creation",
+      "video"
+    ],
+    "requires": [
+      "task:video_workspace",
+      "task:plan_video_script",
+      "task:generate_remotion_project",
+      "task:render_remotion_video",
+      "plugin:video_template:composable_motion",
+      "service:video_editable_motion"
+    ]
   }
 ]

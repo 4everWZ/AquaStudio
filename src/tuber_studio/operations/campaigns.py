@@ -6,7 +6,13 @@ import time
 
 from pydantic import Field, StrictBool
 
-from ..core.campaigns import CampaignChannel, CampaignOffer, CampaignReceipt
+from ..core.campaigns import (
+    ActivityDiscovery,
+    CampaignChannel,
+    CampaignOffer,
+    CampaignReceipt,
+    PublicActivityCatalog,
+)
 from ..core.errors import SendLimitReached
 from ..core.models import StrictModel, content_hash
 from ..core.store import dump
@@ -81,6 +87,23 @@ class CampaignService:
             return offers
         result = await self.channels.arun_isolated(channel, collect, timeout_seconds=4)
         return result.result if result.ok else []
+
+    async def public_video_activity_catalog(self, labels, *, cut):
+        """Read the public listing only. Never enters the account invitation/participation queue."""
+        for meta in self.channels.list_meta():
+            if "public_video_activity_catalog" not in meta.capabilities or not self.channels.is_enabled(meta.id):
+                continue
+            async def collect(channel=meta.id):
+                plugin = self.channels.get(channel)
+                if not isinstance(plugin, PublicActivityCatalog):
+                    raise ValueError("缺少公开活动目录协议")
+                raw = await plugin.public_video_activity_catalog(labels, cut=cut)
+                return ActivityDiscovery.model_validate(raw).model_dump(mode="json")
+
+            result = await self.channels.arun_isolated(meta.id, collect, timeout_seconds=12)
+            if result.ok:
+                return result.result
+        return {"status": "unavailable"}
 
     async def discover(self, character, account):
         if not account or not character or (character, account) != self.scope():

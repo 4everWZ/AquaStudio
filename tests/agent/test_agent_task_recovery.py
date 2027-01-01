@@ -6,15 +6,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from tuber_studio.agent.tasks.runtime import (
-    PlannedStep,
-    ReceiptCondition,
-    TaskDecision,
-    TaskPlan,
-    TaskRuntime,
-    Tool,
-    ToolWait,
-)
+from tuber_studio.agent.tasks.planning import PlannedStep, ReceiptCondition, TaskDecision, TaskPlan
+from tuber_studio.agent.tasks.runtime import TaskRuntime, Tool, ToolWait
 from tuber_studio.app.routes.agent_tasks import register_task_routes
 from tuber_studio.core.models import StrictModel
 from tuber_studio.core.store import Store

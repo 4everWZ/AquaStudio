@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import time
 from typing import Any
@@ -27,6 +26,7 @@ from .comment_evidence import (
     require_comment_evidence,
     viewing_issue,
 )
+from .comment_review import same_video_comment_count
 from .comment_topics import TOPIC_INSTRUCTION
 from .control import canonical_intent
 from .generation import generate_with_recovery, hold_comment_body
@@ -131,22 +131,7 @@ def _recent_account_context(engine: Any, account_id: str, bvid: str) -> tuple[li
         (account_id,),
     )
     recent_texts = [str(item.get("text") or "") for item in recent_rows if item.get("text")]
-    same_bv_count = 0
-    if bvid:
-        bv_rows = engine.browsing.store.all(
-            f"SELECT target FROM browsing_intents WHERE account_id=? AND status IN {active_statuses} AND target LIKE ?",
-            (account_id, f"%{bvid}%"),
-        )
-        for item in bv_rows:
-            raw_target = item.get("target")
-            if not isinstance(raw_target, str):
-                continue
-            try:
-                parsed = json.loads(raw_target)
-            except Exception:
-                continue
-            if str(parsed.get("bvid") or "") == bvid:
-                same_bv_count += 1
+    same_bv_count = same_video_comment_count(engine.browsing.store, account_id, bvid)
     return recent_texts, same_bv_count
 
 

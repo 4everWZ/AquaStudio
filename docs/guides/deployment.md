@@ -35,11 +35,13 @@ GitHub Actions 工作流（`.github/workflows/ci.yml`）按 `song-component`、`
 
 ## 业务部署与服务接入
 
-大肥鱼工坊的正式入口部署在工作站。Core（`src/tuber_studio/app/__init__.py`）在同一进程提供打包后的 React 前端（`src/tuber_studio/web_dist/`）、静态资源与 `/api/v1/*` 业务 API，工作站同时承载数据库、推理与 Avatar。笔电浏览器打开如 `https://192.0.2.10:18443/dafeiyu/` 的带端口 HTTPS 地址。端口由 `TUBER_WORKSTATION_HTTPS_PORT` 控制，麦克风需要信任该 IP 对应的服务器证书。切换后同步更新书签和 OBS 浏览器源。 [工作站 IP 部署](../../deploy/omni/README.md#工作站-ip-入口)
+大肥鱼工坊的正式入口部署在工作站。Core（`src/tuber_studio/app/__init__.py`）在同一进程提供打包后的 React 前端（`src/tuber_studio/web_dist/`）、静态资源与 `/api/v1/*` 业务 API，工作站同时承载数据库、推理与 Avatar。笔电浏览器打开如 `https://192.0.2.10:18443/dafeiyu/` 的带端口 HTTPS 地址。端口由 `TUBER_WORKSTATION_HTTPS_PORT` 控制，麦克风需要信任该 IP 对应的服务器证书。TLS 边缘对支持的浏览器以 ALPN 协商 HTTP/2，让各标签的常驻控制、聊天、私有通话事件和普通 API 请求共用多路复用连接；保留 HTTP/1.1 客户端回退、Core 与 Omni 的 HTTP/1.1 上游及 WebSocket 升级契约。直接明文 HTTP 的开发浏览器不具备此 TLS 多路复用资格。切换后同步更新书签和 OBS 浏览器源。 [工作站 IP 部署](../../deploy/omni/README.md#工作站-ip-入口)
 
 工作站生产构造遵循统一代码目录与运行时隔离约定：
 
-- **统一代码与镜像：** 在 `<code-root>/Tuber_Studio`（与 `<code-root>/omni-avatar-api` 同级）用 Compose 工作站覆盖文件构建一次 `tuber-core`。同一版本镜像供 Core、TLS 代理和离线阅读进程使用。React 资源在镜像构建期间生成。
+- **统一代码与镜像：** 容器内应用源码和静态资源由 Dockerfile 统一设为非 root 服务账号可读、目录可遍历；正式业务卷和密钥权限不随构建改变。发布前用镜像默认 UID 导入应用入口，健康失败回退原镜像。
+
+   在 `<code-root>/Tuber_Studio`（与 `<code-root>/omni-avatar-api` 同级）用 Compose 工作站覆盖文件构建一次 `tuber-core`。同一版本镜像供 Core、TLS 代理和离线阅读进程使用。React 资源在镜像构建期间生成。
 - **可选社交接入**　最后叠加 [workstation-social.compose.yml](../../deploy/omni/workstation-social.compose.yml)。为本次提交设置 `TUBER_WECHATY_IMAGE`，与核心分别构建 `wechaty-host` 和 `tuber-core`。先启动宿主并检查健康，再启动主栈，使私有 IPC 卷由宿主初始化。宿主待命无需平台凭据，不应通过启动探针发起登录。检查独立 QQ 回调端口和[连接步骤](../specs/operations/social-transports.md)。回退到未接入版本需恢复原 Compose 文件列表和环境配置。
 - **状态、密钥与备份分离：** 业务 SQLite 与运行状态持久化挂载在 `/data/business`；网关令牌、环境配置与正式备份目录保留在 `<state-root>/{secrets,backups}`，严格脱离代码树与 Git 仓库。
 - **切换前清理清单：** 正式上线切换前，在 `<code-root>/` 保留好回滚归档包再退役旧解包发布目录，并提前停止占用失效本地路径与未使用端口的旧静态文件进程。

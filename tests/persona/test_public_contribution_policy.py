@@ -615,3 +615,76 @@ def test_independent_question_not_discarded_on_contradictory_self_assessment(sto
                 history=[], participation="discussion", allowed=("reply",))
     assert service.review_needed(**turn, proposed="reply", reply="两侧独立的电路板和外壳会增加制造和装配成本。",
                                  signals={"question": True, "resolved": True, "novelty": False})
+
+
+async def test_resolved_share_review_gate_with_frozen_real_candidate_and_positive_controls(store):
+    """Replays the completed Qwen controlled candidate, without a model or platform send."""
+    service = Interaction(store)
+    source = "我画了半年帧动画，今天终于做出一段看起来有重量感的落地动画，之前一直飘。"
+    generated = (
+        "半年才磨出这一段，恭喜。飘这事十有八九不是画得不像，是节奏给得太平均："
+        "触地帧前后快慢一样，落下去和弹回来一样长，眼睛就不认重量。"
+        "可以试试落地前一两帧收紧、触地那一下压到底、回弹拖慢半拍，"
+        "再让头发和衣服晚一两帧跟上，重量感基本就立住了。"
+    )
+    observed = {
+        "novelty": True, "correction": False, "emotion_changed": True,
+        "question": False, "pending": False, "resolved": True, "relevant": True,
+        "desire": 0.4, "topic": "帧动画落地动画的重量感", "acknowledgement": True,
+        "contribution": "肯定对方半年练习的成果，并从节奏差与次要动作角度补充落地不飘的关键点",
+        "evidence": source.rstrip("。"),
+    }
+    scope = dict(channel="video_comment", account="42", character=store.character()["id"],
+                 actor="viewer", thread="share", event="positive", text=source,
+                 resource="demo", participation="direct", allowed=("reply", "like"),
+                 history=[], preview=True)
+    assert service.review_needed(**scope, proposed="reply", reply=generated, signals=observed)
+    assert service.decide(**scope, proposed="reply", reply=generated, signals=observed).action == "silence"
+    packets = []
+
+    async def reject_unseen_diagnosis(packet):
+        packets.append(packet)
+        return {"supported": False, "reason": "只分享已取得成果，未见动画，不能诊断节奏"}
+
+    candidate = ResponseDecision(action="reply_public", reason="specific_detail", text=generated, interaction=InteractionSignals(**observed))
+    out = await apply_public_turn(
+        (service, scope | {"source_materials": {"video_segments": [], "attachments": []}}, None),
+        candidate, reviewer=reject_unseen_diagnosis,
+    )
+    assert out.action == "skip"
+    assert packets[0]["available_source_materials"] == {"video_segments": [], "attachments": []}
+
+    # A short acknowledgement remains possible. Legitimate independent reflection
+    # can also proceed after the existing bounded review: no rule forbids sharing.
+    short = "半年没白熬，恭喜！"
+    assert not service.review_needed(**scope, proposed="reply", reply=short, signals=observed)
+    assert service.decide(**scope, proposed="reply", reply=short, signals=observed).action == "reply"
+
+    verified = "这类成果的成就感就在于终于能用运动轨迹让一张平面的画显出重量。"
+    review = PublicContributionReview(supported=True, reason="贴合原话的独立感想，没有声称观看过作品")
+    assert service.decide(**scope, proposed="reply", reply=verified, signals=observed, review=review).action == "reply"
+
+    # A genuine question and concrete correction are not a resolved share even if
+    # the model marks a reply resolved; they retain normal admission.
+    request = scope | {"event": "request", "text": "落地动画还是一直飘，怎么改缓冲节奏？"}
+    ask_signals = observed | {"question": True, "acknowledgement": False, "evidence": ""}
+    assert service.decide(**request, proposed="reply", reply="先检查接触帧前后的位移和速度曲线。", signals=ask_signals).action == "reply"
+    correction = scope | {"event": "correction", "text": "刚才写反了，触地不是第12帧而是第14帧。"}
+    assert service.decide(**correction, proposed="reply", reply="是第14帧，我刚才说错了。", signals=observed | {"correction": True}).action == "reply"
+
+
+@pytest.mark.parametrize("candidate,desire", [
+    ("搞定就行，选区这步没跑偏后面就顺了。", 0.2),
+    ("解决了就好，下次遇到选区不听话的情况先停下来重选一遍再说", 0),
+])
+def test_actual_resolved_public_candidates_still_skip(store, candidate, desire):
+    service = Interaction(store)
+    source = "好了，刚按你说的选区再替换，已经解决，谢了。"
+    turn = dict(channel="video_comment", account="42", character=store.character()["id"],
+                actor="viewer", thread="resolved", event="done", text=source, resource="demo",
+                participation="direct", allowed=("reply",), history=[], preview=True)
+    signals = dict(novelty=False, question=False, correction=False, resolved=True,
+                   pending=False, acknowledgement=True, relevant=True, desire=desire,
+                   contribution="对方回报已解决并道谢，简短收尾确认",
+                   evidence="刚按你说的选区再替换，已经解决")
+    assert service.decide(**turn, proposed="reply", reply=candidate, signals=signals).action == "silence"

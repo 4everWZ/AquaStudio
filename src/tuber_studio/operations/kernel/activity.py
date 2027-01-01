@@ -6,6 +6,7 @@ import math
 import time
 from zoneinfo import ZoneInfo
 
+from ...core.comment_lifecycle import comment_withdrawn
 from .quotas import publication_time
 from .repository import main_decision_summary, resolve_history_scope
 
@@ -286,6 +287,10 @@ def _video_data(browsing, *, day=None, visible_since=None, round_id=None):
             continue
         reply = {key: item[key] for key in ("id", "kind", "status", "text", "error")} | _vis_fields(item)
         reply.update(recipient_name=target.get("recipient_name") or "", receipt=_json(item["receipt"], item["receipt"]), updated_at=at)
+        if isinstance(reply["receipt"], dict) and comment_withdrawn(
+            store, account, target.get("bvid"), target.get("root"), reply["receipt"].get("rpid"),
+        ):
+            reply["current_reply_withdrawn"] = True
         result["replies"].append(reply)
         if item["status"] == "published":
             result["main_replies" if item["kind"] == "top_level" else "comment_replies"] += 1
@@ -538,6 +543,9 @@ def activity(
             "source_href": source_href,
             "sent_href": comment_href(resource, replied_id) if comment_id_pattern.fullmatch(str(replied_id)) else None,
             "comment_outcome": outcome,
+            **({"current_reply_withdrawn": True} if any(
+                item.get("withdrawn") and item["comment_id"] == str(replied_id) for item in thread["comments"]
+            ) else {}),
             "visibility": vis,
             "visibility_checked_at": row.get("visibility_checked_at"),
             "visibility_detail": _json(row.get("visibility_detail")) if "visibility_detail" in row else None,

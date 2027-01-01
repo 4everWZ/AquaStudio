@@ -10,6 +10,7 @@ from .approvals import SocialApprovals
 from .authorization import SocialAuthorization
 from .decision import Decisions
 from .identity import Identities
+from .inbound_media import InboundMedia
 from .inbox import Inbox
 from .media import Media
 from .outbox import Outbox
@@ -32,6 +33,7 @@ class SocialService(
     Decisions,
     ContactSharing,
     Media,
+    InboundMedia,
     VoiceMessages,
 ):
     def __init__(self, runtime):

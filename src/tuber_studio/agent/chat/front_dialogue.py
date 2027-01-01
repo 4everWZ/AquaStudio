@@ -9,7 +9,7 @@ import httpx
 from fastapi import HTTPException
 
 from ...core.errors import ContextWindowExceeded
-from ...core.identity import operating_account_facts, owner_address_label, without_model_identity
+from ...core.identity import operating_account_facts, owner_address_label
 from ...core.models import content_hash
 from ...core.store import dump
 from ...core.turns import model_request_guard
@@ -394,7 +394,8 @@ async def generate_chat_reply(context: ChatContext, char, account, request_id, d
                 turns = dialogue_turns(history)
                 wire = await runtime.context.prepare_transcript(
                     context.scope(char), char, prefix, turns, [directive_msg, current], provider=provider,
-                    output_tokens=maximum, validate=check_transcript_scope, persist=not data.temporary,
+                    output_tokens=maximum, validate=check_transcript_scope, persist=False,
+                    reuse_saved=not data.temporary and not data.reply_to_message_id,
                 )
             else:
                 wire = [*prefix, *PersonaPromptCompiler.strip_runtime_directives(history), directive_msg, current]
@@ -429,48 +430,27 @@ async def generate_chat_reply(context: ChatContext, char, account, request_id, d
         raise HTTPException(503, "这轮回复未完成，可以重试。") from error
 
 
-async def acknowledge_delegation(context: ChatContext, char, request_id, user_message, packet: DeliveryPacket, *,
-                                 generation_slot=None) -> str:
-    """Voice a brief natural foreground ack after background task creation; deterministic fallback."""
-    if packet.kind != "task_accepted" or "已预约" in packet.summary:
-        return packet.summary
-    provider = chat_model_provider(context.runtime)
-    if not getattr(provider, "uses_model_card", False) or not (
-        callable(getattr(provider, "generate_text_stream", None)) or callable(getattr(provider, "generate_text", None))
-    ):
-        return packet.summary
-    messages = _thin_system_messages(char, request_id, user_message)
-    messages.extend([
-        {
-            "role": "system",
-            "content": (
-                f"后台已正式立项并开始处理{owner_address_label(char)}交办的这件事（受理信息：{packet.summary}）。"
-                f"请你用角色口吻说一两句简短、自然的承接语，明确告诉{owner_address_label(char)}已经交给后台去做、做好后会在当前对话回交，不要编造进度或提前给结论。"
-            ),
-        },
-        {"role": "user", "content": user_message},
-    ])
-    slot = generation_slot() if generation_slot else text_generation_slot(context.runtime)
-    try:
-        async with asyncio.timeout(10), slot:
-            context.check_scope(char, context.account())
-            text = await _generate_plain_text(provider, messages, max_tokens=160, char=char, request_id=request_id)
-            return text or packet.summary
-    except (ValueError, TimeoutError, httpx.HTTPError, HTTPException):
-        return packet.summary
-
-
 async def paraphrase_delivery(context: ChatContext, char, account, request_id, data, result, packet: DeliveryPacket,
                               audit, *, generation_slot=None):
     """Voice a DeliveryPacket / tool read result with thin Omni plain text while preserving receipts."""
-    if not context.recall_visible(result):
-        raise HTTPException(409, "记忆来源或授权已变化，请重新读取")
+    runtime = context.runtime
+
+    def verify_sources():
+        if not context.recall_visible(result):
+            raise HTTPException(409, "记忆来源或授权已变化，请重新读取")
+        try:
+            runtime.validate_memory_delivery(result.get("organized_memory"))
+        except ValueError as error:
+            raise HTTPException(409, "记忆来源或授权已变化，请重新读取") from error
+
+    verify_sources()
+    if any(item.get("statement_kind") == "historical_owner_quote" for item in result.get("recalled_sources", [])):
+        return result  # Exact original owner wording is already rendered and verified.
     receipt = result.get("tool_receipt") or {}
     if receipt.get("state") in {"empty", "unavailable", "forbidden"}:
         return result
     if result.get("clarification_request") or not result.get("reply_text"):
         return result
-    runtime = context.runtime
     provider = chat_model_provider(runtime)
     slot = generation_slot() if generation_slot else text_generation_slot(runtime)
 
@@ -499,6 +479,7 @@ async def paraphrase_delivery(context: ChatContext, char, account, request_id, d
             ])
             try:
                 async with asyncio.timeout(12), slot:
+                    verify_sources()
                     opening = await _generate_plain_text(provider, messages, max_tokens=160, char=char, request_id=request_id)
             except (ValueError, TimeoutError, httpx.HTTPError):
                 opening = ""
@@ -506,6 +487,7 @@ async def paraphrase_delivery(context: ChatContext, char, account, request_id, d
         runtime.validate_memory_delivery(audit)
         if scope != (object_scope(runtime), history_preference(runtime)):
             raise HTTPException(409, "读取权限已变化，请重新查询")
+        verify_sources()
         sections, sources = workshop_lookup.present(chosen, opening)
         return result | {
             "lookup_items": chosen,
@@ -543,45 +525,13 @@ async def paraphrase_delivery(context: ChatContext, char, account, request_id, d
     ])
     try:
         async with asyncio.timeout(24), slot:
+            verify_sources()
             reply = await _generate_plain_text(provider, messages, max_tokens=1024, char=char, request_id=request_id)
     except (ValueError, TimeoutError, httpx.HTTPError):
-        return result
+        reply = None
     context.check_scope(char, account)
     runtime.validate_memory_delivery(audit)
-    if not context.recall_visible(result):
-        raise HTTPException(409, "记忆来源或授权已变化，请重新读取")
+    verify_sources()
+    if reply is None:
+        return result  # The original receipt is safe only after the same delivery checks.
     return result | {"reply_text": reply, "reply_format": "markdown"}
-
-
-async def paraphrase_task_delivery(runtime, char, packet: DeliveryPacket) -> str:
-    """Role-voice an asynchronous background task delivery packet for Push Back."""
-    if not packet.summary:
-        return ""
-    provider = chat_model_provider(runtime)
-    if not getattr(provider, "uses_model_card", False) or not (
-        callable(getattr(provider, "generate_text_stream", None)) or callable(getattr(provider, "generate_text", None))
-    ):
-        return packet.summary
-    status_label = {
-        "task_completed": "已完成并交回成果",
-        "task_waiting_approval": "待确认下一步发布或操作",
-        "task_failed": "未能顺利完成",
-    }.get(packet.kind, "已有进展更新")
-    messages = _thin_system_messages(char, "delivery", "同步后台任务交付")
-    owner = owner_address_label(char)
-    messages.extend([
-        {
-            "role": "system",
-            "content": (
-                f"后台任务当前{status_label}。请用角色口吻简短转述下面这份核验回执给{owner}，忠于原结论、状态与限制，不编造链接、文件或额外细节："
-                + dump({"status": status_label, "summary": packet.summary, "facts": packet.facts})
-            ),
-        },
-        {"role": "user", "content": "向我同步刚才任务的结果。"},
-    ])
-    try:
-        async with asyncio.timeout(10), text_generation_slot(runtime):
-            with without_model_identity():
-                return await _generate_plain_text(provider, messages, max_tokens=220, char=char, request_id="delivery")
-    except (ValueError, TimeoutError, httpx.HTTPError):
-        return packet.summary

@@ -803,3 +803,61 @@ def test_thread_http_filter_and_compaction_address_exact_scope_without_creating_
         )
         assert response.status_code == 200
         assert captured == [(Comments.context_scope(payload["video_id"], "root-a"), "comment_draft")]
+
+
+async def test_direct_platform_comment_rejection_holds_all_programmatic_writes(comments, store):
+    from tuber_studio.core.errors import PlatformRejected, SendLimitReached
+    from tuber_studio.operations.kernel.control import OperationsControl, canonical_intent
+
+    row = await draft(comments, store)
+    comments.review(row["id"], "approve")
+    comments.account.credentials = {"sessdata": "test", "csrf": "test"}
+    comments.account.adapter.failure = PlatformRejected(-509, "platform rate limit")
+    with pytest.raises(PlatformRejected):
+        await comments.publish(row["id"])
+    account = await comments.account.account_id()
+    control = OperationsControl(store)
+    due = control.platform_comment_cooldown_until(account)
+    assert due > 0 and len(comments.account.adapter.sent) == 1
+    with pytest.raises(SendLimitReached) as caught:
+        await comments.publish(row["id"])
+    assert caught.value.next_at == due and len(comments.account.adapter.sent) == 1
+    character = store.character()
+    with pytest.raises(SendLimitReached):
+        control.reserve(account, character, canonical_intent("bilibili", "BVother", "42", character["id"]), "comments")
+    assert control.platform_comment_cooldown_until("different-account") == 0
+    assert store.one("SELECT COUNT(*) AS n FROM operation_write_attempts")["n"] == 1
+
+
+async def test_imported_legacy_auto_comment_stays_in_review_without_writing(comments, store):
+    from tuber_studio.operations.kernel.comment_review import REVIEW_REASON
+    comments.account.credentials = {"sessdata": "test", "csrf": "test"}
+    store.set("browsing_policy", {"autonomous_window": {"enabled": False},
+                                  "reply_enabled": True, "reply_auto_publish": True})
+    comments.operations.configure({"enabled": True}, account_id=await comments.account.account_id(),
+                                  character=comments.runtime.character)
+    row = await draft(comments, store)
+    text = "这是已有的原文，先保留内容，交给人工审核。" * 4
+    store.execute("UPDATE drafts SET text=?,answer_check='{}' WHERE id=?", (text, row["id"]))
+    with pytest.raises(ValueError, match=REVIEW_REASON):
+        await comments.publish(row["id"], automatic=True)
+    held = store.one("SELECT * FROM drafts WHERE id=?", (row["id"],))
+    assert held["text"] == text and held["status"] == "pending_review"
+    assert json.loads(held["answer_check"])["output"]["avalon_risk"]["flagged"]
+    assert not comments.account.adapter.sent
+
+
+async def test_new_imported_generation_persists_shared_review_without_auto_write(comments, store, monkeypatch):
+    body = "今天准备煮一锅南瓜燕麦粥，南瓜蒸软以后压成泥，再加一点水和燕麦一起慢慢煮，最后尝一下甜味够不够，不够就放几颗葡萄干。"
+    async def generate(*args, **kwargs):
+        return Reply(spoken_text=body, interaction={"novelty": True, "contribution": "具体早餐做法"}), {}
+    monkeypatch.setattr(comments.runtime, "generate_reply", generate)
+    comments.account.credentials = {"sessdata": "test", "csrf": "test"}
+    store.set("browsing_policy", {"autonomous_window": {"enabled": False},
+                                  "reply_enabled": True, "reply_auto_publish": True})
+    comments.operations.configure({"enabled": True}, account_id=await comments.account.account_id(),
+                                  character=comments.runtime.character)
+    row = await draft(comments, store, automatic=True)
+    assert row["text"] == body and row["status"] == "pending_review", row
+    assert json.loads(row["answer_check"])["output"]["avalon_risk"]["flagged"]
+    assert not comments.account.adapter.sent

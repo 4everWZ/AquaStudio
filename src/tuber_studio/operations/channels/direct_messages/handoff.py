@@ -5,7 +5,9 @@ import json
 import sqlite3
 import time
 
+from ....core.contact_restrictions import require_contact_allowed
 from ....core.time import day_window
+from ....persona.conversation_review import holds_private_share
 from ...kernel.control import canonical_intent
 from ...kernel.draft_governance import refresh_draft
 from ..attachments import image_scope
@@ -13,11 +15,27 @@ from ..attachments.usage import message_scope
 from .sources import require_reply_sources
 
 
+def direct_waiting(service, draft):
+    """Earlier direct inbox work retains precedence over a comment handoff."""
+    if not getattr(service.runtime, "browsing", None):
+        return False
+    scope = (draft["account_id"], draft["character_id"], draft["character_version"], draft["platform_user_id"])
+    return bool(service.store.one(
+        """SELECT 1 FROM dm_drafts d WHERE account_id=? AND character_id=? AND character_version=?
+           AND platform_user_id=? AND source_kind='message'
+           AND (status='publishing' OR EXISTS (SELECT 1 FROM dm_reply_sources r WHERE r.id=d.id AND r.reply_eligible))
+           AND (status IN ('queued','generating','publishing')
+             OR EXISTS(SELECT 1 FROM operation_send_queue q WHERE q.channel='messages'
+                       AND q.source_id=CAST(d.id AS TEXT) AND q.wake_at<=?))
+           LIMIT 1""", (*scope, time.time()),
+    ))
+
+
 def _route(service, draft, check, automatic, epoch, selection_failed):
     if selection_failed:
         return "review", "表情选择失败，正文已保存"
     if check.get("output", {}).get("needs_review"):
-        return "review", "输出检查要求人工审核"
+        return "review", "分享中的新增实质判断需人工核对" if holds_private_share(check.get("private_share_review")) else "输出检查要求人工审核"
     if not automatic:
         return "review", "此次生成未授权自动发送"
     if not service.policy()["auto_send"] or not service.policy()["enabled"]:
@@ -51,6 +69,8 @@ def save_generated(service, draft, check, *, automatic, epoch, selected, selecti
     try:
         with service.store.db as db:
             db.execute("BEGIN IMMEDIATE")
+            require_contact_allowed(service.store, draft["platform"], draft["account_id"],
+                                    draft["platform_user_id"], "messages")
             if decide:
                 outcome = decide()
                 check["interaction"] = outcome.model_dump()

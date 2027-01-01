@@ -12,6 +12,7 @@ from ...operations.facade import (
     observation_own_post_followups,
     observation_watched_highlights,
 )
+from ...persona.memory.account_feedback import project_account_feedback
 from ...persona.memory.observations import ObservationLedger, observation_policy
 
 
@@ -112,14 +113,12 @@ class BilibiliSightingsPlugin:
                 dynamic_id = row.get("dynamic_id")
                 bvid = row.get("bvid")
                 target_label = "动态" if dynamic_id else "视频"
-                excerpt_for_fact = verbatim[:220] or "（图片/表情评论）"
-                plain_fact = (
-                    f"观众「{author_name}」在我的{target_label}下评论：「{excerpt_for_fact}」（{source_url}）"
-                )[:600]
                 evidence: dict[str, Any] = {
                     "comment_id": comment_id,
                     "source_url": source_url,
                     "author_name": author_name,
+                    "author_uid": row.get("author_uid"),
+                    "root_id": row.get("root_id"),
                     "verbatim_excerpt": verbatim[:300],
                     "preferred_visual_hint": "chibi_reaction",
                 }
@@ -127,6 +126,12 @@ class BilibiliSightingsPlugin:
                     evidence["dynamic_id"] = str(dynamic_id)
                 elif bvid:
                     evidence["bvid"] = str(bvid)
+                projection = project_account_feedback(db_store, {"kind": "own_post_followup", "scope": "public",
+                    "fictional": False, "account_id": ctx.account_id, "character_id": ctx.character_id,
+                    "evidence": evidence, "surface_policy": "proactive_eligible"})
+                if not projection["evidence"]["account_feedback_verified"]:
+                    continue
+                evidence, plain_fact = projection["evidence"], projection["plain_fact"]
                 target_id = str(dynamic_id or bvid or row.get("resource") or "")
                 dedup_key = f"own_post_followup:{target_id}:{comment_id}"
                 occurred_at = float(row.get("created_at") or ctx.now_ts)

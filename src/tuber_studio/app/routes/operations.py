@@ -651,7 +651,8 @@ def register_operations_routes(
             row = store.one("SELECT * FROM dm_drafts WHERE id=?", (identity,))
         else:
             row = store.one("SELECT * FROM dynamic_posts WHERE id=?", (identity,))
-        if not row or row["account_id"] != account.display_account_id():
+        if (not row or row["account_id"] != account.display_account_id()
+                or row["character_id"] != runtime.character["id"]):
             raise HTTPException(404)
         image = illustration_for_row(comments.runtime, comments.memes, channel, row, artifact_id=artifact_id)
         if not image:

@@ -168,6 +168,32 @@
       "supports_media_slot": true,
       "required_visual_fields": ["before_after"],
       "rotation_pool": true
+    },
+    {
+      "id": "MotionScene",
+      "plugin_id": "motion_scene",
+      "name": "自由多层动效",
+      "description": "可编辑场景图、分组、关键帧、2.5D 运镜、媒体遮罩、数据与音效轨。",
+      "default_theme": "cinema",
+      "default_camera": "static",
+      "default_avatar_layout": "hidden",
+      "supported_aspects": [
+        "16:9",
+        "9:16"
+      ],
+      "suitable_modes": [
+        "project_showcase",
+        "explainer",
+        "daily_vlog",
+        "self_intro",
+        "commentary",
+        "watched_roundup"
+      ],
+      "supports_media_slot": false,
+      "required_visual_fields": [
+        "motion"
+      ],
+      "rotation_pool": false
     }
   ]
 }

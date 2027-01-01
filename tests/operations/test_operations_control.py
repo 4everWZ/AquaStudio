@@ -348,3 +348,35 @@ async def test_legacy_final_http_check_blocks_emergency_during_platform_preparat
     finally:
         await comments.close()
         await comments.account.close()
+
+
+def test_local_visibility_cooldown_is_not_a_confirmed_platform_restriction(store):
+    control, character = OperationsControl(store), store.character()
+    store.set("browsing_policy", {"autonomous_window": {"enabled": False}})
+    control.configure({"enabled": True}, account_id="900", character=character)
+    due = time.time() + 60
+    store.set("operation_comments_resume:900", due)
+    with pytest.raises(SendLimitReached):
+        control.reserve("900", character, intent(character, "auto"), "comments", automatic=True)
+    token = control.reserve("900", character, intent(character, "reviewed"), "comments")
+    control.finish(token, "rejected", error="ambiguous failure")
+    assert control.platform_comment_cooldown_until("900") == 0
+    assert control.comments_cooldown_until("900") == due
+
+
+def test_confirmed_account_hold_survives_control_restart_but_target_restriction_is_not_global(store):
+    from tuber_studio.core.errors import PlatformCommentRestricted, PlatformRejected
+    control, character = OperationsControl(store), store.character()
+    control.configure({"max_per_hour": 0, "max_per_day": 0, "recipient_cooldown_seconds": 0})
+    target = control.reserve("900", character, intent(character, "one"), "comments")
+    control.finish(target, "rejected", platform_error=PlatformRejected(12035, "target restriction"))
+    assert control.platform_comment_restriction("900") is None
+    token = control.reserve("900", character, intent(character, "two"), "comments")
+    control.finish(token, "rejected", platform_error=PlatformRejected(-102, "account restricted"))
+    restored = OperationsControl(store)
+    assert restored.platform_comment_restriction("900")["code"] == -102
+    assert restored.platform_comment_cooldown_until("900") == 0
+    with pytest.raises(PlatformCommentRestricted):
+        restored.reserve("900", character, intent(character, "three"), "comments")
+    assert restored.platform_comment_restriction("901") is None
+    assert store.one("SELECT COUNT(*) AS n FROM operation_write_attempts")["n"] == 2

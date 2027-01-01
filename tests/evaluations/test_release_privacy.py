@@ -17,3 +17,11 @@ def test_only_exact_synthetic_endpoint_in_fixture_is_accepted():
     assert "private-address" in categories(str(TAILNET_FIXTURE), evidence=True)
     assert "tailnet-identifier" in categories(f"{host} other.{host}", fixture=True)
     assert "private-address" in categories(f"{TAILNET_FIXTURE} {TAILNET_FIXTURE + 1}", fixture=True)
+
+
+def test_only_literal_standard_network_declarations_are_public():
+    declaration = 'ipaddress.ip_network("192.168.0.0/16")'
+    assert not list(categories(declaration))
+    assert "private-address" in categories(declaration, evidence=True)
+    for line in ('192.168.0.0/16', 'ipaddress.ip_network("192.168.0.0/24")', declaration + ' 192.168.0.10'):
+        assert "private-address" in categories(line)

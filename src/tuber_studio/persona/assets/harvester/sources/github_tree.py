@@ -154,6 +154,8 @@ class GitHubTreeSourcePlugin:
         tree_sha = ""
 
         if isinstance(payload, dict) and isinstance(payload.get("tree"), list):
+            if payload.get("truncated") is True:
+                raise ValueError("GitHub 树不完整；不按缺失项撤销许可")
             tree_sha = str(payload.get("sha") or "")
             if tree_sha and prev_tree_sha == tree_sha:
                 if isinstance(meta_out, dict):
@@ -185,7 +187,7 @@ class GitHubTreeSourcePlugin:
                         source_url=download_url,
                         external_ref=blob_sha[:40] or blob_path,
                         title="",
-                        author=sub_name[:300],
+                        author=str(source_cfg.get("source_author") or sub_name)[:300],
                         license_name=license_name,
                         license_url=license_url,
                         usage_scope="all_channels",
@@ -193,6 +195,8 @@ class GitHubTreeSourcePlugin:
                         extra={
                             "filename": filename,
                             "relative_path": blob_path,
+                            "source_item": blob_path, "source_revision": blob_sha,
+                            "declared_git_blob_sha": blob_sha, "author_declared":bool(source_cfg.get("source_author")),
                             "source_kind": "remote_feed",
                             "provenance_url": html_url[:2048],
                             "revision": blob_sha[:40],
@@ -203,11 +207,13 @@ class GitHubTreeSourcePlugin:
                     )
                 )
             new_cursor = json.dumps({"tree_sha": tree_sha, "blobs": current_blobs}, sort_keys=True)
-            return MemePullResult(items=candidates, next_cursor=new_cursor, has_more=False)
+            return MemePullResult(items=candidates, next_cursor=new_cursor, has_more=False, snapshot=current_blobs)
 
         if not isinstance(payload, list):
             raise ValueError("GitHub 目录 API 应返回树对象或文件列表")
 
+        if len(payload)>=1000:
+            raise ValueError("GitHub 目录可能被截断；不按缺失项撤销许可")
         for entry in payload:
             if not isinstance(entry, dict) or entry.get("type") != "file":
                 continue
@@ -230,13 +236,15 @@ class GitHubTreeSourcePlugin:
                     source_url=download_url,
                     external_ref=blob_sha[:40] or name,
                     title="",
-                    author=sub_name[:300],
+                    author=str(source_cfg.get("source_author") or sub_name)[:300],
                     license_name=license_name,
                     license_url=license_url,
                     usage_scope="all_channels",
                     tag_mode=tag_mode,
                     extra={
                         "filename": name,
+                        "source_item": name, "source_revision": blob_sha,
+                        "declared_git_blob_sha": blob_sha, "author_declared":bool(source_cfg.get("source_author")),
                         "source_kind": "remote_feed",
                         "provenance_url": str(entry.get("html_url") or raw_url)[:2048],
                         "revision": blob_sha[:40],
@@ -249,4 +257,4 @@ class GitHubTreeSourcePlugin:
         new_cursor = json.dumps(current_blobs, sort_keys=True)
         if not candidates and current_blobs == prev_blobs and prev_blobs and isinstance(meta_out, dict):
             meta_out["not_modified"] = True
-        return MemePullResult(items=candidates, next_cursor=new_cursor, has_more=False)
+        return MemePullResult(items=candidates, next_cursor=new_cursor, has_more=False, snapshot=current_blobs)

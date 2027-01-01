@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 from contextlib import aclosing
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import httpx
-from fastapi import Body, Depends, Header, HTTPException, Path, Query
+from fastapi import Body, Depends, Header, HTTPException, Path, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import Field
 
-from ...core.models import StrictModel
+from ...core.models import MAX_MEME_BYTES, StrictModel
 from ...core.sse import encode_event
 from ...infra.inference.providers import public_error
 from ...operations.channels.comments.workbench import (
@@ -27,8 +29,14 @@ from ...operations.channels.comments.workbench import (
 from ...operations.channels.direct_messages import MessagePolicy
 from ...operations.channels.mentions import bind_mentions
 from ...persona.interests import InterestAction
-from .control_sync import control_dependencies
+from ...persona.memory.life_facts import LifeConsentScopeChanged
+from .control_sync import control_dependencies, session_binding
 from .system import ERROR_RESPONSES
+
+
+class DynamicOriginalImage(StrictModel):
+    review_key: str = Field(min_length=64, max_length=64)
+    content_base64: str = Field(min_length=4, max_length=((MAX_MEME_BYTES + 2) // 3) * 4)
 
 
 class ReviewMessage(StrictModel):
@@ -85,7 +93,7 @@ def _compact_messages_payload(payload: dict[str, Any]) -> dict[str, Any]:
     return compacted
 
 
-def register_operations_channel_routes(app, store, account, comments, browsing, dynamics, messages, require_admin) -> None:
+def register_operations_channel_routes(app, store, account, comments, browsing, dynamics, messages, require_admin, *, admin_guard) -> None:
     """Register `/api/v1/operations/{account,comments,dynamics,messages}/*` channel routes."""
     deps = [Depends(require_admin)]
     prefix = "/api/v1/operations"
@@ -355,13 +363,17 @@ def register_operations_channel_routes(app, store, account, comments, browsing, 
         return dynamics.interest_action(identity, data)
 
     @app.get(prefix + "/dynamics/policy", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
-    async def dynamic_policy():
-        return dynamics.rhythm_preview()
+    async def dynamic_policy(request: Request):
+        return dynamics.rhythm_preview(authority_session=session_binding(request).hex())
 
     @app.put(prefix + "/dynamics/policy", dependencies=control_dependencies(deps, getattr(browsing, 'runtime', None), "operations"), responses=ERROR_RESPONSES, tags=["operations"])
-    async def set_dynamic_policy(data: dict = Body(...)):
-        await dynamics.set_policy(data)
-        return dynamics.rhythm_preview()
+    async def set_dynamic_policy(request: Request, data: dict = Body(...)):
+        authority_session = session_binding(request).hex()
+        try:
+            await dynamics.set_policy(data, authority_session=authority_session)
+        except LifeConsentScopeChanged as error:
+            raise HTTPException(409, str(error)) from None
+        return dynamics.rhythm_preview(authority_session=authority_session)
 
     @app.get(prefix + "/dynamics/posts", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
     async def dynamic_posts(status: str | None = None, limit: int = Query(50, ge=1, le=100)):
@@ -433,6 +445,21 @@ def register_operations_channel_routes(app, store, account, comments, browsing, 
             except Exception as exc:
                 results.append({"id": post_id, "status": "failed", "error": public_error(exc)})
         return {"items": results}
+
+    @app.post(
+        prefix + "/dynamics/posts/{post_id}/original-image", dependencies=deps,
+        responses=ERROR_RESPONSES, tags=["operations"],
+    )
+    async def attach_dynamic_original(post_id: int, body: DynamicOriginalImage, request: Request):
+        authority = admin_guard(request)
+        def verify():
+            if not authority():
+                raise HTTPException(403, "号主授权已撤回")
+        try:
+            content = base64.b64decode(body.content_base64, validate=True)
+        except (ValueError, binascii.Error):
+            raise ValueError("图片base64无效") from None
+        return await dynamics.set_original_image(post_id, body.review_key, content, verify_owner=verify)
 
     @app.post(
         prefix + "/dynamics/posts/{post_id}/review", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"]

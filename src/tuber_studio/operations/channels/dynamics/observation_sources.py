@@ -9,6 +9,7 @@ from typing import Any
 from ....core.observations import is_desktop_observation
 from ....infra.platforms.bilibili.dynamics import validate_text
 from ....infra.platforms.bilibili.urls import comment_href
+from ....persona.memory.account_feedback import current_feedback_scope
 from ....persona.memory.observations import ObservationLedger, SaliencyGate, observation_policy
 from ....persona.memory.recall import resolve_timezone
 from .materials import MaterialFilter
@@ -91,9 +92,11 @@ def _format_observation_source(row: dict[str, Any]) -> dict[str, Any]:
         source["participants"] = [{"uid": author_uid, "name": author_name}]
 
     if row["kind"] == "own_post_followup" and comment_id:
+        source["account_feedback_verified"] = evidence.get("account_feedback_verified") is True
+        source["publication_origin"] = evidence.get("publication_origin", "unknown")
         source["original_comment"] = {
             "id": comment_id,
-            "text": str(evidence.get("verbatim_excerpt") or row["plain_fact"]),
+            "text": str(evidence.get("verbatim_excerpt") or ""),
         }
     return source
 
@@ -170,7 +173,9 @@ def public_observation_sources(
             tuple(params),
         )
         for raw in extra_rows:
-            decoded = ledger._decode_row(raw)
+            if not current_feedback_scope(raw, account_id, character_id):
+                continue
+            decoded = ledger._decode_row(raw, store)
             rows_by_id[decoded["id"]] = decoded
 
     active_query = query or MaterialFilter()
@@ -179,7 +184,8 @@ def public_observation_sources(
     results: list[dict[str, Any]] = []
     for row in rows_by_id.values():
         if (is_desktop_observation(row) or row.get("scope") != "public"
-                or row.get("fictional") or row.get("archived")):
+                or row.get("fictional") or row.get("archived")
+                or not current_feedback_scope(row, account_id, character_id)):
             continue
         formatted = _format_observation_source(row)
         if row["kind"] == "system_evolution":
@@ -193,6 +199,14 @@ def public_observation_sources(
                         or not registry.is_enabled(meta.id) or not row["evidence"].get("change_key")
                         or not SaliencyGate.is_proactive_eligible(row, policy=policy)):
                     continue
+                if milestone := row["evidence"].get("qualified_milestone"):
+                    plugin = registry.get(meta.id)
+                    verify = getattr(plugin, "milestone_available", None)
+                    if not callable(verify):
+                        continue
+                    outcome = registry.run_isolated(meta.id, verify, milestone, mark_success=False)
+                    if not outcome.ok or outcome.result is not True:
+                        continue
                 formatted["public_upgrade"] = True
         if row["id"] in bound_raw_ids or _matches_filter(row, formatted, active_query):
             results.append(formatted)
@@ -231,12 +245,25 @@ def promote_observation_to_dynamic_draft(
     if target_char_id and char.get("id") != target_char_id:
         raise ValueError("观察记录所属角色与当前激活角色不一致")
 
-    target_account_id = str(account_id or raw_dynamics._source_account() or item.get("account_id") or "")
+    current_account = str(raw_dynamics._source_account() or "")
+    if not current_feedback_scope(item, current_account, char.get("id")):
+        raise PermissionError("账号观众反馈需绑定当前账号与角色")
+    if item["kind"] == "own_post_followup" and not item["evidence"].get("account_feedback_verified"):
+        raise PermissionError("账号观众反馈的原楼尚未核实")
+    target_account_id = str(account_id or current_account or item.get("account_id") or "")
     if item.get("account_id") and target_account_id and item["account_id"] != target_account_id:
         raise ValueError("观察记录不属于当前账号")
 
     source = _format_observation_source(item)
     source_id = source["id"]
+    if item["kind"] == "system_evolution" and item["evidence"].get("qualified_milestone"):
+        verified = public_observation_sources(
+            db_store, character_id=char["id"], account_id=current_account,
+            bound_ids=[source_id], plugins=getattr(raw_dynamics.runtime, "plugins", None),
+        )
+        source = next((candidate for candidate in verified if candidate["id"] == source_id), None)
+        if source is None or target_account_id != current_account:
+            raise PermissionError("当前账号、角色或实时能力已变化，请重新核对升级事实")
     existing = db_store.one(
         "SELECT id FROM dynamic_posts WHERE account_id=? AND character_id=? AND source_ids=? "
         "AND status IN ('pending_review','approved') ORDER BY id DESC LIMIT 1",

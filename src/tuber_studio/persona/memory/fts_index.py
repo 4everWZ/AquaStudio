@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core.agent_types import MemoryScope, parse_memory_scope
+from ...core.comment_lifecycle import has_withdrawals
 from ...core.storage_accounting import optional_space
 from ...core.store import dump
 from .daily.models import contains_memory_credential
@@ -633,6 +634,14 @@ class EpisodicFtsIndex:
             "COALESCE(json_extract(e.metadata_json, '$.event_id'), '') NOT GLOB 'voice:*')"
         )
 
+        if has_withdrawals(self.store):
+            clauses.append(
+                "(e.source_kind!='public_comment_receipt' OR NOT EXISTS (SELECT 1 FROM comment_withdrawals w "
+                "WHERE w.account_id=e.account_id AND w.resource=e.resource AND w.root_id=COALESCE("
+                "NULLIF(NULLIF(e.root_id,''),'0'),json_extract(e.metadata_json,'$.receipt_id')) "
+                "AND w.comment_id IN (w.root_id,json_extract(e.metadata_json,'$.comment_id'),"
+                "json_extract(e.metadata_json,'$.receipt_id'))))"
+            )
         filter_sql = " AND ".join(clauses) if clauses else "1=1"
         cleaned_query = (query or "").strip()
         needle = cleaned_query.casefold()

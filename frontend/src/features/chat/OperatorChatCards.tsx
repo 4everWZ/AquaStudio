@@ -6,6 +6,7 @@ import { MarkdownText } from "@/shared/ui/MarkdownText";
 import { MentionLinks, type PublicMention } from "@/shared/ui/MentionLinksAndEditor";
 import { StatusPill, type StatusPillTone } from "@/shared/ui/StatusPill";
 import { ResourceProposalCard, type ResourceProposal } from "@/shared/resources/ResourceProposalCard";
+import { OriginalDraftImageButton } from "@/shared/ui/OriginalDraftImageButton";
 import { AssistantAnswer, MemoryUpdatedPill } from "./AssistantAnswer";
 import { ControlBatchCard } from "./ControlBatchCard";
 import { DynamicPublicationApproval } from "./DynamicPublicationApproval";
@@ -157,6 +158,7 @@ function EventContent({ item, heading }: { item: OperationEventItem; heading: "h
           </div>
         );
       })}
+      {item.reply?.state === "withdrawn" && <p className="hint">原回复已撤回（历史回执仍保留）</p>}
       {item.reply?.state === "confirmed" && item.reply.text && (
         <>
           {isPlatformLink(item.reply.href) ? (
@@ -334,6 +336,13 @@ function DynamicDraftCard({ initial }: { initial: DynamicDraftCardData }) {
             <p className="hint">已收到 {data.image_uploads.length} 条图片上传回执</p>
           ) : null}
           <div className="actions">
+            {editable && (
+              <OriginalDraftImageButton<DynamicDraftCardData>
+                postId={data.id} reviewKey={data.review_key} busy={busy} setBusy={setBusy}
+                onSaved={(saved) => { setOverride(saved); setOutcome("原图已附在本次草稿，待审核"); }}
+                onError={(error) => setOutcome(calmChatMessage(error))}
+              />
+            )}
             {(editable || data.status === "publish_uncertain") && (
               <button
                 type="button"
@@ -344,7 +353,7 @@ function DynamicDraftCard({ initial }: { initial: DynamicDraftCardData }) {
                 {editable ? "发布" : "核对回执"}
               </button>
             )}
-            <a href="#dynamics">打开动态工作台</a>
+            <a href={`#dynamics/posts/${data.id}`}>打开动态工作台</a>
           </div>
           {data.error && <p className="muted">{calmChatMessage(data.error)}</p>}
           {data.status === "published" && receiptId != null && /^\d+$/.test(String(receiptId)) && (
@@ -917,6 +926,17 @@ export function OperatorChatCards({
   if (!card) return null;
   const { type, data } = card;
 
+  if (type === "original_picture") {
+    const url = studioPath(`/api/v1/agent/chat/turns/${encodeURIComponent(turn.request_id)}/picture`);
+    return (
+      <figure>
+        <img src={url} alt={`${turn.character_name || "角色"} 为这段对话新画的作品`} style={{ maxWidth: "100%", height: "auto" }} />
+        <figcaption>
+          {data.source_kind === "drawing" ? (data.plan_origin === "procedural" ? "程序绘图" : "画布手绘") : "模型插画"} · <a href={url} download="原创画.png">保存原图</a>
+        </figcaption>
+      </figure>
+    );
+  }
   if (type === "history_artifact") {
     return (
       <HistoryArtifactCard
@@ -950,6 +970,9 @@ export function OperatorChatCards({
       <>
         <div className="chat-card-header">
           <StatusPill label={statusText} tone={statusTone(status)} role="status" />
+          {["queued", "running", "waiting", "scheduled"].includes(status) && (
+            <span className="hint">可以继续聊天，结果会回到这里</span>
+          )}
           {showReceiptHint && <span className="hint">已整理核对记录</span>}
         </div>
         {message && (

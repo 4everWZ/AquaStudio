@@ -340,6 +340,8 @@ export interface AutomationStatus extends OperationCapabilityStatus {
   } | null;
   send_error?: string | null;
   comment_cooldown_until?: number | null;
+  platform_comment_cooldown_until?: number | null;
+  platform_comment_restricted?: boolean;
   automatic_sending_ready?: boolean;
   discovery?: DiscoveryStatus | null;
   inbox?: InboxPipelineStatus | null;
@@ -465,6 +467,9 @@ export interface DynamicPolicy {
     account_limits: { max_per_day?: number; max_per_hour?: number };
   };
   quiet_window_enabled?: boolean;
+  share_late_chat_fact?: boolean;
+  share_workbench_late_chat_fact?: boolean;
+  consent_scope_token?: string;
   enabled?: boolean;
   auto_publish?: boolean;
   evaluate_interval_seconds?: number;
@@ -476,6 +481,8 @@ export interface DynamicPolicy {
   last_error?: string | null;
   base?: {
     quiet_window_enabled?: boolean;
+    share_late_chat_fact?: boolean;
+    share_workbench_late_chat_fact?: boolean;
     enabled?: boolean;
     auto_publish?: boolean;
     evaluate_interval_seconds?: number;

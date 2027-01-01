@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .delivery import comment_scope
 from .temporal import coarse_period_for_hour
 
 LOGGER = logging.getLogger(__name__)
@@ -71,6 +72,10 @@ class RecentAnecdotesTool(BaseAgentTool):
         if "id" not in character:
             return []
         query = event.get("text", "") if event else ""
+        public_floor = comment_scope(context_info.get("scope")) or ()
+        if public_floor and (not public_floor[0] or public_floor[1] != "bilibili"):
+            public_floor = ()
+        account = public_floor[0] if public_floor else context_info.get("memory_account") or (event or {}).get("account_id")
         anecdotes = self.daily_memory.get_active_anecdotes(
             character["id"],
             character.get("version", 1),
@@ -79,21 +84,14 @@ class RecentAnecdotesTool(BaseAgentTool):
             limit=2,
             max_tokens=150,
             include_incidents=False,
+            account_id=account,
         )
-        scope = context_info.get("scope", "")
-        try:
-            public_floor = (
-                json.loads(scope.removeprefix("comments:")) if scope.startswith("comments:") else []
-            )
-        except (TypeError, ValueError):
-            public_floor = []
-        if len(public_floor) != 4 or not public_floor[0] or public_floor[1] != "bilibili":
-            public_floor = []
         experiences = self.daily_memory.context(
             character,
             query,
             video_id=public_floor[2] if public_floor else None,
             thread_id=public_floor[3] if public_floor else None,
+            account_id=account,
         )
         incident_ids = {int(item["id"].split(":")[1]) for item in experiences}
         return experiences + [item for item in anecdotes if item["id"] not in incident_ids]
@@ -132,12 +130,16 @@ class HistoricalRecallTool(BaseAgentTool):
             return None
         query = event.get("text", "") if event else ""
         exclude_ids = context_info.get("active_anecdote_ids", set())
+        public_floor = comment_scope(context_info.get("scope")) or ()
+        account = (public_floor[0] if public_floor and public_floor[1] == "bilibili"
+                   else context_info.get("memory_account") or (event or {}).get("account_id"))
         return self.daily_memory.recall_historical_highlight(
             character["id"],
             character.get("version", 1),
             query,
             exclude_ids=exclude_ids,
             max_chars=65,
+            account_id=account,
         )
 
     def render_context(self, data: dict[str, Any] | None) -> str | None:
@@ -304,6 +306,8 @@ class ToolRegistry:
                         block = {"role": "user", "kind": "context", "content": rendered}
                         if tool.name in {"recent_anecdotes", "historical_recall"} and ctx_info.get("on_memory"):
                             ctx_info["on_memory"](block)
+                        if tool.name in {"recent_anecdotes", "historical_recall"} and ctx_info.get("on_highlights"):
+                            ctx_info["on_highlights"](res)
                         context_blocks.append(block)
             except Exception as e:
                 LOGGER.warning("Tool %s execution failed: %s", tool.name, e)

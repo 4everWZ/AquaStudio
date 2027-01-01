@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import io
 import json
 import zipfile
@@ -49,7 +50,7 @@ def test_animation_retag_samples_past_intro():
     buffer = io.BytesIO()
     images[0].save(buffer, format="GIF", save_all=True, append_images=images[1:], duration=100)
     frames = _sample_frames_bounded(buffer.getvalue(), max_frames=3)
-    assert [f["time_ms"] for f in frames] == [0, 1900, 3900]
+    assert [f["time_ms"] for f in frames] == [0, 2000, 3900]
     assert Image.open(io.BytesIO(frames[-1]["image"])).getpixel((50, 50))[0] > 180
 
 
@@ -114,6 +115,8 @@ class _PragmaticVision:
             "emotion_progression": "从忙碌到轻松",
             "interaction_direction": "自我调侃，向对方示意",
             "relationship_context": "熟悉的同事",
+            "action_group":"摊平摸鱼", "meme_reference":"无明确梗",
+            "avoid_context":"严肃告知", "standalone_response":"yes",
         }
 
 
@@ -249,7 +252,7 @@ async def test_github_tree_recursive_nested_subdirs_and_tree_sha_cursor(settings
                     "sha": state["tree_sha"],
                     "truncated": False,
                     "tree": [
-                        {"path": "packs/sub/deep/wave.png", "type": "blob", "sha": "blob_sha_1", "size": len(img_nested)},
+                        {"path": "packs/sub/deep/wave.png", "type": "blob", "sha": hashlib.sha1(f"blob {len(img_nested)}\0".encode()+img_nested).hexdigest(), "size": len(img_nested)},
                         {"path": "packs/README.md", "type": "blob", "sha": "readme_sha", "size": 50},
                         {"path": "other/ignored.png", "type": "blob", "sha": "other_sha", "size": 100},
                     ],
@@ -274,7 +277,8 @@ async def test_github_tree_recursive_nested_subdirs_and_tree_sha_cursor(settings
             "kind": "remote_feed",
             "target_kind": "github_dir",
             "name": "NestedGitHubPack",
-            "license_name": "样本许可",
+            "source_author":"PackAuthor", "license_name": "样本许可",
+            "license_url":"https://github.com/org/memes/LICENSE",
             "url": "https://github.com/org/memes/tree/main/packs",
             "auto_approve": True,
         }
@@ -377,35 +381,11 @@ def test_persona_meme_phase3_routes_retag_import_pack_and_promote_generated(sett
     with TestClient(app) as client:
         client.post("/api/v1/system/auth/login", json={"token": settings.admin_token}).raise_for_status()
 
-        # 1. Seed a generated operation_image_artifacts row & promote it
-        png_gen = _make_png(color=(50, 200, 120), pattern=5)
-        with app.state.store.db:
-            app.state.store.db.execute(
-                "INSERT INTO operation_image_jobs(job_id,scope,request_key,material,status,brief,created) "
-                "VALUES('job_1','{}','rk1','{}','ready',?,1.0)",
-                (json.dumps({"prompt": "海边看星星"}),),
-            )
-            app.state.store.db.execute(
-                "INSERT INTO operation_image_artifacts(artifact_id,scope,job_id,sha256,content,model,revision,variant,reference_sha256) "
-                "VALUES('art_1','{}','job_1','sha',?,'flux2','rev1','q','ref')",
-                (png_gen,),
-            )
-
-        prom1 = client.post("/api/v1/persona/memes/promote-generated", json={"artifact_id": "art_1"})
-        prom1.raise_for_status()
-        assert prom1.json()["promoted"] is True
-        assert prom1.json()["asset"]["source"]["kind"] == "generated"
-
-        # Promoting identical PNG again triggers dHash dedup
-        prom2 = client.post(
-            "/api/v1/persona/memes/promote-generated",
-            json={"content_base64": base64.b64encode(png_gen).decode()},
-        )
-        prom2.raise_for_status()
-        assert prom2.json()["promoted"] is False and prom2.json()["duplicate"] is True
-
-        # Missing artifact_id returns 404
-        assert client.post("/api/v1/persona/memes/promote-generated", json={"artifact_id": "missing_art"}).status_code == 404
+        # A legacy naked artifact lookup or raw promotion no longer supplies the original grant.
+        assert client.post("/api/v1/persona/memes/promote-generated", json={"artifact_id": "art_1"}).status_code == 422
+        assert client.post("/api/v1/persona/memes/promote-generated", json={
+            "content_base64": base64.b64encode(_make_png()).decode(),
+        }).status_code == 422
 
         # 2. Multipart .zip import-pack
         png_pack = _make_png(color=(210, 40, 150), pattern=6)
@@ -505,8 +485,6 @@ async def test_private_retry_dedup_and_retag_are_scoped(settings, store):
     assert [i["asset_id"] for i in catalog.list("whale", audience=scope | {"private": True})] == [item["asset_id"]]
     duplicate = await harvester.import_local_pack(files=[("public.png", image)], license_name="其他许可")
     assert duplicate["skipped"] == 1 and not catalog.list("whale")
-    promotion = await harvester.promote_generated_artifact_to_gallery(content=image)
-    assert promotion["duplicate"] and not promotion["asset"]
     assert (await retag_existing_gallery(harvester, only_missing=False))["processed"] == 0
     assert len(vision.calls) == 2
 
@@ -648,6 +626,8 @@ async def test_queue_does_not_reuse_retracted_subscription_or_disabled_plugin(se
     item, = harvester.list_inbox()["items"]
     assert item["usage_scope"] == "interaction_only" and item["review_reason"]
     harvester.delete_source(key)
+    assert not harvester.list_inbox()["items"]
+    assert harvester.list_inbox(status="all")["items"][0]["status"]=="withdrawn"
     with pytest.raises(ValueError, match="订阅"):
         await harvester.approve_inbox_item(item["item_id"])
 
@@ -685,3 +665,108 @@ async def test_approval_and_pack_verify_owner_after_wait(settings, store):
     with pytest.raises(PermissionError, match="授权失效"):
         await harvester.batch_inbox_action("approve", [pending["item_id"]], verify_owner=verify_owner)
     assert harvester.list_inbox()["pending_count"] == 1 and not catalog.list("whale")
+
+
+async def test_community_catalog_metadata_only_never_reads_original(settings, store, monkeypatch):
+    catalog, harvester = _setup(settings, store)
+    source = harvester.add_source({
+        "kind": "remote_feed", "name": "公开清单", "url": "https://example.org/stickers/index.json",
+        "auto_approve": True, "license_name": "CC0",
+    })
+    source_id = source["source_id"]
+    row = {
+        "alt": "挥手", "tags": ["问候"], "original": "https://example.org/media/one.gif",
+        "page": "https://example.org/gallery", "credit": "目录整理者", "selfMade": True,
+    }
+    payload = {"site": "https://example.org", "count": 1,
+               "license": {"name": "CC BY-NC-SA", "note": "图像权利归作者"}, "stickers": [row]}
+    calls = []
+
+    async def fetch(url, **kwargs):
+        calls.append(url)
+        assert url == source["url"], "metadata-only inventory cannot fetch asset originals"
+        return {"status_code": 200, "etag": "", "content": json.dumps(payload).encode(), "url": url}
+
+    monkeypatch.setattr(harvester, "_safe_fetch_bytes", fetch)
+    one = await harvester.sync_source(source_id)
+    assert one["processed"] == 0 and one["indexed_count"] == 1
+    assert one["inventory_delta"] == {"added": 1, "changed": 0, "withdrawn": 0}
+    report, = harvester.list_sources()["items"]
+    assert report["metadata_only"] and not report["auto_approve"]
+    saved = json.loads(store.one("SELECT last_inventory FROM meme_subscriptions")["last_inventory"])
+    assert saved[row["original"]]["declared_license"] == ""
+    assert saved[row["original"]]["notes"]["collection_notice"] == "CC BY-NC-SA"
+    repeated = await harvester.sync_source(source_id)
+    assert repeated["status"] == "not_modified" and repeated["indexed_count"] == 1
+
+    # Same-source live changes retain original rights and never widen to asset imports.
+    item2 = row | {"original": "https://example.org/media/two.png", "alt": "睡觉"}
+    payload = payload | {"count": 2, "stickers": [row | {"alt": "挥手告别"}, item2]}
+    two = await harvester.sync_source(source_id)
+    assert two["inventory_delta"] == {"added": 1, "changed": 1, "withdrawn": 0}
+    payload = payload | {"count": 1, "stickers": [item2]}
+    three = await harvester.sync_source(source_id)
+    assert three["inventory_delta"] == {"added": 0, "changed": 0, "withdrawn": 1}
+    with pytest.raises(ValueError, match="仅索引"):
+        harvester.update_source(source_id, {"auto_approve": True})
+    payload = [{"url": "https://example.org/media/one.gif", "license": {"name": "CC0"}}]
+    assert (await harvester.sync_source(source_id))["status"] == "error"
+    assert len(calls) == 5
+    assert not catalog.list("whale") and not harvester.list_inbox()["items"]
+
+
+def test_community_knowledge_catalog_labels_not_image_licenses():
+    from tuber_studio.persona.assets.harvester.sources.community_metadata import native_inventory
+
+    payload = {
+        "kit": "public annotations", "version": "v1", "packs": [{}],
+        "attribution": {"author": "artist"}, "stickers": [{
+            "id": "pair/test", "tags": ["问候"], "text": "嗨", "emotion": "开心",
+            "use": "遇见熟人", "desc": "一方向另一方挥手", "dir": "A→B", "meme": "", "hash": "012345",
+        }],
+    }
+    entry, = native_inventory(payload, "https://example.org/metadata.json")
+    assert entry.external_ref == "pair/test" and entry.notes["dir"] == "A→B"
+    assert not entry.declared_license and entry.source_url.endswith("metadata.json")
+    assert native_inventory(payload | {"version": "v2"}, entry.source_url) == [entry]
+    with pytest.raises(ValueError, match="重复"):
+        native_inventory(payload | {"stickers": payload["stickers"] * 2}, entry.source_url)
+
+
+async def test_explicit_metadata_only_pins_first_fetch_and_cannot_become_pack(settings, store, monkeypatch):
+    catalog, harvester = _setup(settings, store)
+    source = harvester.add_source({"kind":"remote_feed", "target_kind":"manifest", "name":"目录",
+        "url":"https://example.org/stickers/index.json", "metadata_only":True, "auto_approve":False})
+    assert source["metadata_only"] and not source["auto_approve"] and source["indexed_count"] == 0
+    payload = [{"url":"https://example.org/asset.png", "license":{"name":"CC0"}}]
+    calls = []
+    async def fetch(url, **kwargs):
+        calls.append(url)
+        assert url == source["url"]
+        return {"status_code":200, "etag":"", "content":json.dumps(payload).encode(), "url":url}
+    monkeypatch.setattr(harvester, "_safe_fetch_bytes", fetch)
+    result = await harvester.sync_source(source["source_id"])
+    assert result["status"] == "error" and calls == [source["url"]]
+    assert harvester.list_sources()["items"][0]["metadata_only"] and not harvester.list_inbox()["items"]
+    assert not catalog.list("whale")
+    with pytest.raises(ValueError, match="仅索引"):
+        harvester.update_source(source["source_id"], {"auto_approve":True})
+    payload = {"site":"https://example.org", "count":1, "license":{"name":"metadata"},
+        "stickers":[{"original":"https://example.org/asset.png","alt":"挥手"}]}
+    result = await harvester.sync_source(source["source_id"])
+    assert result["indexed_count"] == 1 and result["processed"] == 0 and calls == [source["url"]]*2
+    assert not catalog.list("whale") and not harvester.list_inbox()["items"]
+
+async def test_complete_reviewed_labels_skip_only_missing(settings, store):
+    vision = _PragmaticVision()
+    catalog, harvester = _setup(settings, store, vision=vision)
+    asset = await catalog.register("whale", _make_png(pattern=7), title="审图完成", emotions=["idle"],
+        source={"kind":"user_upload","author":"owner"}, license={"name":"local"},
+        usage_triggers=["安静陪伴"], interaction_labels={
+            "action_description":"坐着", "emotion_progression":"安静", "interaction_direction":"自处",
+            "relationship_context":"普通闲聊", "meme_reference":"无明确梗", "avoid_context":"正式报告",
+            "action_group":"安静坐着", "standalone_response":"no"})
+    receipt = await retag_existing_gallery(harvester, only_missing=True, asset_ids=[asset["asset_id"]])
+    assert receipt["processed"] == 0 and not vision.calls
+    forced = await retag_existing_gallery(harvester, only_missing=False, asset_ids=[asset["asset_id"]])
+    assert forced["processed"] == 1 and len(vision.calls) == 1

@@ -171,7 +171,7 @@ class ResourceCommand:
         # Read the enabled catalog on the host event loop, where the store lives.
         if not re.search(_EDIT + "|" + _ASSIGN + "|历史|记录|撤销|取消|拒绝|确认|反馈", text):
             return None
-        matches = [req for cap in self.runtime.resources.catalog() if (req := parse_request(text, cap))]
+        matches = [req for cap in self.runtime.resources.chat_catalog() if (req := parse_request(text, cap))]
         if len(matches) > 1:
             return Request(matches[0].capability, "ambiguous")
         return matches[0] if matches else None

@@ -35,6 +35,12 @@ def _make_dynamics(settings, store, *, account_id: str = "900") -> Dynamics:
 
 
 def _seed_items(store, *, character_id: str, account_id: str = "900") -> ObservationLedger:
+    from tuber_studio.operations.channels.comments.timeline import observe_thread
+
+    observe_thread(store, {"account_id": account_id, "character_id": character_id, "round_id": "observation-fixture"},
+                   "dynamic:44556677", [{"comment_id": "100200300", "thread_id": "44556677", "platform_user_id": "55501",
+                   "display_name": "海风", "content": "这套浅蓝色配色看着好清爽！", "parent_verified": True}],
+                   via="own_comment", resource_author_uid=account_id)
     ledger = ObservationLedger(store)
     ledger.record_many([
         ObservationItem(

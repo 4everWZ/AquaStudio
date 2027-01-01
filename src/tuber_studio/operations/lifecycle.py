@@ -357,6 +357,11 @@ def status(svc):
             if (due := svc.sends.comments_cooldown_until(svc.account or control["account_id"])) > time.time()
             else None
         ),
+        "platform_comment_restricted": bool(svc.operations.platform_comment_restriction(svc.account or control["account_id"])),
+        "platform_comment_cooldown_until": (
+            due if (due := svc.operations.platform_comment_cooldown_until(svc.account or control["account_id"])) > time.time()
+            else None
+        ),
         "waiting_round": svc.waiting_round(),
         "discovery": svc.discovery.status() | {
             "enabled": svc.discovery.enabled,

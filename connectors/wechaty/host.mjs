@@ -21,7 +21,7 @@ if (existsSync(socket)) {
 
 const tokenFile = process.env.PUPPET_SERVICE_TOKEN_FILE;
 const native = ["direct", "group", "unmentioned", "proactive_direct", "proactive_group",
-  "image_direct", "image_group", "receive_voice_direct", "receive_voice_group"];
+  "image_direct", "image_group", "receive_voice_direct", "receive_voice_group", "receive_visual_direct", "receive_visual_group"];
 const capabilities = process.env.HOST_CAPABILITIES?.split(",").map(v => v.trim()).filter(Boolean)
   ?? (tokenFile ? [] : native);
 if (!tokenFile && capabilities.some(v => !native.includes(v))) {

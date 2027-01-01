@@ -1,13 +1,18 @@
 """Public text plus one local image, controlled HTTP and real durable pins."""
 
 import asyncio
+import hashlib
 import json
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
+from tuber_studio.core.channel_plugins import ChannelPluginRegistry
+from tuber_studio.core.plugins import PluginHub
+from tuber_studio.infra.platforms.bilibili.channel_plugin import register_builtin_channel_plugins
 from tuber_studio.infra.platforms.bilibili.client import BilibiliAdapter
+from tuber_studio.operations.channels.attachments.images import OperationImages
 from tuber_studio.operations.channels.dynamics import Dynamics
 from tuber_studio.persona.assets.memes import MemeCatalog
 from tuber_studio.persona.memory.core_memory import GroundedMemory
@@ -67,6 +72,8 @@ async def dynamic_memes(settings, store):
         gif,
         title="开心表情",
         emotions=["cheerful"],
+        # A cheerful clap/jump is a suitable reaction to good news; the image does not depict food.
+        usage_triggers=["开饭啦"],
         source={"kind": "user_upload", "author": "test operator"},
         license={"name": "fixture only"},
     )
@@ -118,10 +125,10 @@ async def dynamic_memes(settings, store):
                 json={
                     "code": 0,
                     "data": {
-                        "image_url": "https://i0.hdslb.com/bfs/new_dyn/known.gif",
-                        "image_width": 384,
-                        "image_height": 384,
-                        "img_size": len(gif) / 1024,
+                        "image_url": state.get("original_url", "https://i0.hdslb.com/bfs/new_dyn/known.gif"),
+                        "image_width": state.get("original_width", 384),
+                        "image_height": state.get("original_height", 384),
+                        "img_size": state.get("original_size", len(gif)) / 1024,
                     },
                 },
             )
@@ -219,6 +226,51 @@ async def test_text_plus_one_image_has_one_final_scene2_post_and_keeps_caption(d
         "SELECT asset_id FROM meme_usage_log WHERE channel='dynamics' AND receipt_key=?",
         (f"dynamic:{identity}",),
     ) == [{"asset_id": asset["asset_id"]}]
+
+
+@pytest.mark.parametrize("withdraw", [False, True])
+async def test_one_shot_original_wire_receipt_and_channel_revocation(dynamic_memes, withdraw):
+    service, catalog, _, state, _ = dynamic_memes
+    service.account.display_account_id = lambda: "900"
+    identity = await draft(dynamic_memes, image=False)
+    assert service._post(identity)["account_id"] == "900"
+    registry = ChannelPluginRegistry(store=service.store)
+    register_builtin_channel_plugins(registry)
+    hub = PluginHub()
+    hub.register_registry("channel", registry)
+    service.runtime.plugins = hub
+    service.runtime.operation_images = OperationImages(service.settings, service.store, plugins=hub)
+    content = (service.settings.root / "assets/whale/sing_open.png").read_bytes()
+    info = await service.runtime.operation_images.originals.inspect(content)
+    count = service.store.one("SELECT COUNT(*) AS n FROM meme_assets")["n"]
+    attached = await service.set_original_image(identity, service._post(identity)["review_key"], content,
+                                                 verify_owner=lambda: None)
+    ref = attached["illustration"]
+    assert ref["sha256"] == hashlib.sha256(content).hexdigest()
+    service.review(identity, "approve", review_key=attached["review_key"])
+    state.update(original_url="https://i0.hdslb.com/bfs/new_dyn/known.png",
+                 original_width=info["width"], original_height=info["height"], original_size=len(content))
+    if withdraw:
+        state["after_upload"] = lambda: registry.set_enabled("bilibili_dynamic", False)
+        with pytest.raises(ValueError):
+            await service.publish(identity)
+        assert len(uploads(state)) == 1 and not posts(state)
+        assert not service.store.all("SELECT * FROM account_writes")
+    else:
+        result = await service.publish(identity)
+        assert result["status"] == "published" and result["meme_id"] is None
+        assert len(posts(state)) == 1
+        sent = json.loads(posts(state)[0].content)["dyn_req"]
+        assert sent["scene"] == 2 and sent["content"]["contents"][0]["raw_text"] == CAPTION
+        assert sent["pics"][0]["img_src"] == state["original_url"]
+        receipt = service.store.one("SELECT asset_id,sha256 FROM operation_image_uploads WHERE channel='dynamics' "
+                                    "AND draft_id=?", (str(identity),))
+        assert receipt == {"asset_id":ref["artifact_id"],"sha256":ref["sha256"]}
+        await service.publish(identity)
+        assert len(posts(state)) == 1 and len(service.store.all("SELECT * FROM account_writes")) == 1
+    assert len(uploads(state)) == 1 and content in uploads(state)[0].content
+    assert service.store.one("SELECT COUNT(*) AS n FROM meme_assets")["n"] == count
+    assert not catalog.recent_usage(channel="dynamics")
 
 
 async def test_dynamic_gallery_ref_uses_submitted_image_for_receipt(dynamic_memes):
@@ -424,6 +476,22 @@ async def test_cancel_during_final_post_is_uncertain_and_retains_pin(dynamic_mem
     assert service._post(identity)["status"] == "publish_uncertain" and service.store.all(
         "SELECT * FROM meme_pins"
     )
+
+
+async def test_generic_cheerful_image_without_matching_use_leaves_optional_post_text_only(dynamic_memes):
+    service, catalog, asset, state, _ = dynamic_memes
+    # Preserve the original unlabelled cheerful fixture as a negative control.
+    catalog.update_labels(asset["asset_id"], usage_triggers=[])
+    service.operations.configure({"enabled": True}, account_id="900", character=service.store.character())
+    service.account.display_account_id = lambda: "900"
+    service.store.set("illustration_policy", {"use_memes": True, "generate_images": False})
+    await service.set_policy({"enabled": True, "auto_publish": True})
+    service.runtime.operation_llm.selection = {"asset_id": asset["asset_id"]}
+    decision = await service.evaluate()
+    row = service._post(decision["post_id"])
+    assert row["status"] == "published" and row["content"] == CAPTION and row["meme_id"] is None
+    assert not uploads(state) and len(posts(state)) == 1
+    assert not [call for call in service.runtime.operation_llm.requests if "asset_id" in call[1].get("properties", {})]
 
 
 @pytest.mark.parametrize("bad", ["foreign_asset", "model_error"])

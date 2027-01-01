@@ -8,7 +8,8 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from ...core.errors import SendLimitReached
+from ...core.contact_restrictions import require_contact_allowed
+from ...core.errors import PlatformCommentRestricted, PlatformRejected, SendLimitReached
 from ...core.identity import owner_uids, resolve_actor_identity
 from ...core.models import StrictModel
 from ...core.storage_pressure import StoragePressure
@@ -418,13 +419,24 @@ class OperationsControl:
             raise ValueError("定时视频的角色版本已变化")
         return policy
 
-    def comments_cooldown_until(self, account):
+    def _comment_cooldown_value(self, key, account):
         if not account:
             return 0.0
         try:
-            return float(self.store.get(f"operation_comments_resume:{account}", 0) or 0)
+            return float(self.store.get(f"{key}:{account}", 0) or 0)
         except (TypeError, ValueError):
             return 0.0
+
+    def platform_comment_restriction(self, account):
+        evidence = self.store.get(f"operation_comments_platform_restriction:{account}", {}) if account else {}
+        return evidence if isinstance(evidence, dict) and evidence.get("code") == -102 else None
+
+    def platform_comment_cooldown_until(self, account):
+        return self._comment_cooldown_value("operation_comments_platform_resume", account)
+
+    def comments_cooldown_until(self, account):
+        return max(self._comment_cooldown_value("operation_comments_resume", account),
+                   self.platform_comment_cooldown_until(account))
 
     def assert_allowed(self, *, automatic, channel, account_id, character, epoch=None, recipient=None,
                        verified_owner_contact=False):
@@ -433,8 +445,14 @@ class OperationsControl:
             channel == "messages" and (verified_owner_contact or str(recipient or "") in owner_uids(character))
         ):
             raise ValueError("当前不在每日自主运营窗口，保留草稿")
-        if automatic and channel == "comments" and (due := self.comments_cooldown_until(account_id)) > time.time():
-            raise SendLimitReached("评论临时暂停，保留草稿", due)
+        if channel == "comments":
+            if self.platform_comment_restriction(account_id):
+                raise PlatformCommentRestricted()
+            due = self.platform_comment_cooldown_until(account_id)
+            if due > time.time():
+                raise SendLimitReached("平台明确限制评论发送，保留草稿", due)
+            if automatic and (due := self.comments_cooldown_until(account_id)) > time.time():
+                raise SendLimitReached("评论本地冷却中，保留草稿", due)
         if automatic and self.agenda:
             # Both discovery and direct interaction can produce public comments.
             permitted = self.permits("exploration") if channel == "dynamics" else self.permits("interaction")
@@ -562,6 +580,10 @@ class OperationsControl:
             ).fetchone():
                 raise ValueError("同一私信会话有在途或待核对的发送")
             target = (binding or {}).get("target", {})
+            if target.get("platform") and channel in {"comments", "messages", "comment_likes", "comment_dislikes"}:
+                require_contact_allowed(self.store, target["platform"], account_id,
+                                        target.get("recipient_uid") or recipient,
+                                        "messages" if channel == "messages" else "comments")
             if channel == "comments" and target.get("root") not in (None, "", "0", 0) and db.execute(
                 "SELECT 1 FROM operation_write_attempts w JOIN operation_write_bindings b ON b.root_token=w.root_token "
                 "WHERE w.account_id=? AND w.channel='comments' AND w.resolved_status IN ('sending','uncertain') "
@@ -653,10 +675,11 @@ class OperationsControl:
             self.on_reserved()
         return token
 
-    def finish(self, token, status, *, receipt=None, error=None):
+    def finish(self, token, status, *, receipt=None, error=None, platform_error=None):
         if status not in {"published", "rejected", "uncertain", "cancelled"}:
             raise ValueError("无效发送结果")
         with self.store.db:
+            self.store.db.execute("BEGIN IMMEDIATE")
             row = self.get_attempt(token)
             if row is None:
                 raise ValueError("发送预约不存在")
@@ -667,6 +690,22 @@ class OperationsControl:
                 f"UPDATE {table} SET status=?,receipt=?,error=? WHERE token=?",
                 (status, json.dumps(receipt, ensure_ascii=False) if receipt else None, error, token),
             )
+            if (status == "rejected" and row["channel"] == "comments"
+                    and isinstance(platform_error, PlatformRejected) and platform_error.code == -102):
+                # The adapter explicitly identifies an account-wide restriction, not a target restriction.
+                # No inferred expiry; restoration requires separate confirmed platform resolution.
+                if not self.platform_comment_restriction(row["account_id"]):
+                    self.store.db.execute("INSERT OR REPLACE INTO kv VALUES (?,?)",
+                                          (f"operation_comments_platform_restriction:{row['account_id']}",
+                                           json.dumps({"code": -102, "observed_at": time.time()})))
+            if (status == "rejected" and row["channel"] == "comments"
+                    and isinstance(platform_error, PlatformRejected) and platform_error.wait_for == "rate_limit"):
+                # Only the platform's structured rejection of this actual write qualifies.
+                # Preserve established expiry; never move a previous deadline earlier.
+                cooldown = 900 if platform_error.code in {12014, 12015, -352, -412} else 60
+                due = max(self.platform_comment_cooldown_until(row["account_id"]), time.time() + cooldown)
+                self.store.db.execute("INSERT OR REPLACE INTO kv VALUES (?,?)",
+                                      (f"operation_comments_platform_resume:{row['account_id']}", json.dumps(due)))
             self.browsing_quotas.settle_reply(token, status, receipt=receipt)
 
     def status(self):

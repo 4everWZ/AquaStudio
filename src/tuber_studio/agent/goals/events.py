@@ -13,7 +13,17 @@ from pydantic import Field
 from ...core.models import StrictModel
 from ...core.store import dump
 from ..tasks.delivery import deliver_from_receipts
+from ..tasks.edition_sources import EditionReference, read_edition_reference
 from .comment_events import GoalCommentEvents
+from .event_continuation import (
+    authorize_prior_artifact,
+    event_material,
+    granted,
+    prior_artifact_state,
+    queue_private_work,
+    rebind_watch_chat,
+    watch_chat_origin,
+)
 
 log = logging.getLogger(__name__)
 BATCH = 16
@@ -25,6 +35,7 @@ class EventGrant(StrictModel):
     epoch: int = Field(strict=True, ge=1)
     revision: int = Field(strict=True, ge=0)
     after_reply: str | None = Field(default=None, min_length=1, max_length=400)
+    prior_artifact: EditionReference | None = None
 
 
 class GoalEvents:
@@ -45,6 +56,10 @@ class GoalEvents:
         """)
         if "after_reply" not in {row[1] for row in self.store.db.execute("PRAGMA table_info(goal_event_watches)")}:
             self.store.execute("ALTER TABLE goal_event_watches ADD COLUMN after_reply TEXT")
+        if "artifact_ref" not in {row[1] for row in self.store.db.execute("PRAGMA table_info(goal_event_watches)")}:
+            self.store.execute("ALTER TABLE goal_event_watches ADD COLUMN artifact_ref TEXT")
+        if "chat_origin" not in {row[1] for row in self.store.db.execute("PRAGMA table_info(goal_event_watches)")}:
+            self.store.execute("ALTER TABLE goal_event_watches ADD COLUMN chat_origin TEXT")
 
     def get(self, identity):
         goal = self.tasks.workspace.goal(identity)
@@ -52,13 +67,15 @@ class GoalEvents:
             raise HTTPException(404, "找不到这个长期目标")
         scope = self.tasks.scope()
         row = self.store.one("SELECT * FROM goal_event_watches WHERE goal_id=?", (identity,))
+        bound = bool(row and row["scope"] == dump(scope))
         return {"source": "bilibili_inbox", "account": scope[0], "character": scope[1] if self.tasks.identity else None,
                 "epoch": scope[-1] if self.tasks.identity else None, "closed": bool(goal["closed"]),
-                "enabled": bool(row and row["enabled"] and row["scope"] == dump(scope) and not goal["closed"]),
-                "sender_uid": row["sender_uid"] if row else None, "revision": row["revision"] if row else 0,
-                "cursor": row["cursor"] if row else None, "after_reply": row["after_reply"] if row else None}
+                "enabled": bool(bound and row["enabled"] and not goal["closed"]),
+                "sender_uid": row["sender_uid"] if bound else None, "revision": row["revision"] if row else 0,
+                "cursor": row["cursor"] if bound else None, "after_reply": row["after_reply"] if bound else None,
+                **prior_artifact_state(self.tasks, row, bound)}
 
-    def configure(self, identity, grant):
+    def configure(self, identity, grant, *, chat_origin=None):
         state = self.get(identity)
         if state["closed"] or grant.epoch != state["epoch"] or state["revision"] != grant.revision:
             raise HTTPException(409, "目标、授权或配置已变化，请刷新")
@@ -68,15 +85,20 @@ class GoalEvents:
             raise HTTPException(409, "私信收件箱未接入")
         if grant.after_reply and ("delegate_text" not in self.tasks.tools or not grant.after_reply.strip()):
             raise HTTPException(409, "请提供来信后要完成的私有文本工作")
+        binding = authorize_prior_artifact(self.tasks, grant.prior_artifact, grant.after_reply)
         if (state["enabled"] and state["sender_uid"] == grant.sender_uid
-                and state["after_reply"] == grant.after_reply):
+                and state["after_reply"] == grant.after_reply
+                and state["prior_artifact"] == (grant.prior_artifact.model_dump(mode="json") if binding else None)
+                and (not binding or state["prior_artifact_available"])):
+            rebind_watch_chat(self.tasks, "inbox", identity, grant.revision, chat_origin)
             return state
         scope = dump(self.tasks.scope())
         self.store.execute("""
             INSERT OR REPLACE INTO goal_event_watches(
-                goal_id,scope,account,character,sender_uid,enabled,revision,cursor,consumed_at,after_reply)
-            SELECT ?,?,?,?,?,1,?,COALESCE(MAX(id),0),0,? FROM dm_inbox
-        """, (identity, scope, state["account"], state["character"], grant.sender_uid, grant.revision + 1, grant.after_reply))
+                goal_id,scope,account,character,sender_uid,enabled,revision,cursor,consumed_at,after_reply,artifact_ref,chat_origin)
+            SELECT ?,?,?,?,?,1,?,COALESCE(MAX(id),0),0,?,?,? FROM dm_inbox
+        """, (identity, scope, state["account"], state["character"], grant.sender_uid, grant.revision + 1, grant.after_reply,
+              dump(binding) if binding else None, chat_origin))
         self.tasks.wake.set()
         return self.get(identity)
 
@@ -84,8 +106,9 @@ class GoalEvents:
         state = self.get(identity)
         if state["revision"] != revision:
             raise HTTPException(409, "配置已变化，请刷新")
-        self.store.execute("UPDATE goal_event_watches SET enabled=0,revision=revision+1 WHERE goal_id=? AND enabled=1",
-                           (identity,))
+        self.store.execute("UPDATE goal_event_watches SET enabled=0,after_reply=NULL,artifact_ref=NULL,chat_origin=NULL,revision=revision+1 "
+                           "WHERE goal_id=? AND revision=? AND (enabled=1 OR after_reply IS NOT NULL)", (identity, revision))
+        self.tasks.wake.set()
         return self.get(identity)
 
     def tick(self):
@@ -127,50 +150,42 @@ class GoalEvents:
                     self.queue_after_reply(db, watch, scope, event_key, result, receipt["content"], now)
                 else:
                     self.record(db, watch["goal_id"], scope, event_key, "inbox_received", result,
-                                f"UID {watch['sender_uid']} 的来信已入库", now)
+                                f"UID {watch['sender_uid']} 的来信已入库", now,
+                                chat_origin=watch_chat_origin(watch, "inbox"))
             db.execute(
                 "UPDATE goal_event_watches SET cursor=?,consumed_at=?,enabled=?,revision=revision+? WHERE goal_id=?",
                 (receipts[-1]["id"], now, 0 if watch["after_reply"] else 1, int(bool(watch["after_reply"])), watch["goal_id"]),
             )
 
     def queue_after_reply(self, db, watch, scope, source, receipt, body, now):
-        run_id = str(uuid5(UUID(watch["goal_id"]), source))
-        material = str(uuid5(UUID(run_id), "authorized-inbox-text"))
-        text = body[:8000]
-        if len(body) != len(text):
-            text += "\n［来信后续内容已截断］"
-        steps = [
-            {"id": material, "revision": 0, "tool": "authorized_inbox_text", "arguments": {},
-             "result": {"name": f"来信 {receipt['message_id']}.txt", "text": text}},
-            {"id": run_id, "revision": 1, "tool": "inbox_received", "arguments": {}, "result": receipt},
-        ]
-        goal = watch["after_reply"]
-        plan = {"backend": "responses", "prior_goals": [], "delegation_brief": {
-            "goal": goal, "deliverable": "交回工坊私有文本成果", "read_tools": ["delegate_text"],
-        }}
-        db.execute("""
-            INSERT OR IGNORE INTO agent_tasks(id,scope,goal,revision,status,steps,message,source_key,due,created,updated,
-                                             creative_goal_id,plan)
-            VALUES(?,?,?,1,'queued',?,'收到指定来信，已排入事先交办的后续工作。',?,?,?,?,?,?)
-        """, (run_id, scope, goal, dump(steps), source, now, now, now, watch["goal_id"], dump(plan)))
+        queue_private_work(db, watch, scope, source, receipt, body, now, kind="inbox")
 
-    def record(self, db, goal_id, scope, event_key, tool, result, title, now):
+    def continuation_granted(self, task):
+        return granted(self.store, self.tasks.scope(), task,
+                       artifact_read=lambda binding: read_edition_reference(self.tasks, binding))
+
+    def record(self, db, goal_id, scope, event_key, tool, result, title, now, *, notify=True, chat_origin=None):
         run_id = str(uuid5(UUID(goal_id), event_key))
         steps = [{"id": run_id, "revision": 1, "tool": tool, "arguments": {}, "result": result}]
         _, message = deliver_from_receipts(steps, 1)
+        if not notify:
+            message = title
         inserted = db.execute("""
             INSERT INTO agent_tasks(id,scope,goal,revision,status,steps,message,source_key,due,created,updated,creative_goal_id)
             VALUES(?,?,?,1,'completed',?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING
         """, (run_id, scope, title, dump(steps), message, event_key, now, now, now, goal_id))
-        if inserted.rowcount:
+        if inserted.rowcount and notify:
             self.tasks.workspace.notify(db, run_id, now)
             if self.tasks.record_chat_delivery:
                 self.tasks.record_chat_delivery(db, {
                     "id": run_id, "scope": json.loads(scope), "revision": 1, "creative_goal_id": goal_id,
+                    "event_chat_origin": chat_origin,
                 }, "completed", steps, now)
 
 
 def attach_goal_events(tasks):
     """Attach persistent goal and comment event watchers onto tasks."""
     events = tasks.goal_events = GoalEvents(tasks)
+    tasks.validate_event_grant = events.continuation_granted
+    tasks.event_material = lambda task: event_material(tasks, task)
     return events

@@ -168,13 +168,23 @@ class GalleryCuration:
         )
         self.store.db.execute("UPDATE meme_assets SET enabled=? WHERE asset_id=?", (int(not restriction), asset_id))
 
-    def revoke_source(self, source_id):
+    def source_revision_record(self, asset_id, source_id):
+        """Return the recorded original and grant only for this exact source."""
+        return self.store.one(
+            "SELECT a.sha256,a.source,a.license,a.usage_scope "
+            "FROM meme_assets a JOIN meme_grants g USING(asset_id) "
+            "WHERE a.asset_id=? AND g.source_id=?", (asset_id, source_id),
+        )
+
+    def revoke_source(self, source_id, *, asset_ids=None):
         if not source_id:
             raise ValueError("缺少要撤销的来源")
         with self.store._lock, nullcontext() if self.store.db.in_transaction else self.store.db:
             rows = self.store.all(
                 "SELECT asset_id FROM meme_grants WHERE source_id=? AND restriction<>'blocked'", (source_id,),
             )
+            if asset_ids is not None:
+                rows = [row for row in rows if row["asset_id"] in asset_ids]
             for row in rows:
                 self._restriction(row["asset_id"], "revoked")
             if self.store.one("SELECT 1 FROM sqlite_master WHERE name='meme_gallery_fts'"):

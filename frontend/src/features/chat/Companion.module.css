@@ -181,3 +181,55 @@
     position: static;
   }
 }
+
+.petTasks {
+  position: absolute;
+  inset-inline-end: calc(50% + var(--pet-size) / 2 + 0.25rem);
+  margin-inline: 0.25rem;
+  max-width: min(11rem, calc(50% - var(--pet-size) / 2 - 0.5rem));
+  color: var(--win-ink-secondary);
+  font-size: 0.78rem;
+}
+
+.petTasks > summary {
+  cursor: pointer;
+  padding: 0.35rem 0.5rem;
+  background: var(--panel);
+  border: 1px solid var(--win-border-light);
+  border-radius: 0.3rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.petTasks > ul {
+  position: absolute;
+  z-index: 13;
+  inset-inline-start: 0;
+  margin: 0.15rem 0;
+  padding: 0.2rem;
+  list-style: none;
+  width: min(17rem, 80vw);
+  max-height: min(23rem, 54dvh);
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--win-border);
+  border-radius: 0.3rem;
+}
+
+.companionDock .petTasks { position: relative; inset-inline-end: auto; max-width: min(11rem, 42vw); }
+.companionDock .petTasks > ul { inset-block-end: 100%; inset-inline: auto 0; }
+
+.petTasks li + li { border-top: 1px solid var(--win-border-light); }
+.petTasks li a {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  color: inherit;
+  text-decoration: none;
+}
+.petTasks li a:hover, .petTasks li a:focus-visible { text-decoration: underline; }
+.petTasks li a span { overflow-wrap: anywhere; }
+.petTasks li a small { flex: none; color: var(--win-ink-secondary); }

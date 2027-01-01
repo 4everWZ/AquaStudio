@@ -43,6 +43,7 @@ from .comment_card import render_comment_card
 from .drafter import DynamicsDrafterMixin
 from .evaluator import DynamicsEvaluatorMixin
 from .inspiration import InspirationMixin
+from .materials import public_card_sources
 from .mention_intent import retained_selection, validate_dynamic_mentions
 from .repository import DynamicsRepositoryMixin, _content_hash, _delivery_key, _json
 
@@ -138,7 +139,8 @@ class Dynamics(
             if row["account_id"] != self._source_account() or not self._valid_sources(row):
                 raise ValueError("切换到草稿所属账号，或重新核对来源后再选图")
             candidate = row.get("source_comment_card") or row["comment_card"] or self._comment_card(
-                row["sources"], json.loads(row.get("generation_identity") or "null"),
+                public_card_sources(row["sources"], row.get("presentation")),
+                json.loads(row.get("generation_identity") or "null"),
             )
             ref = row.get("image_ref")
             if not ref or "job_id" not in ref:
@@ -629,6 +631,11 @@ class Dynamics(
                             raise ValueError("配图原文已变化")
                     except ValueError:
                         raise PublishCancelled("当前配图已禁用、解绑或变化，取消发送") from None
+                elif (fresh.get("illustration") or {}).get("artifact_id"):
+                    try:
+                        self._publication_images(fresh)
+                    except ValueError:
+                        raise PublishCancelled("当前原图已失效或渠道能力变化，取消发送") from None
                 try:
                     self._quota(autonomous=autonomous)
                     if self._duplicate_delivery(post_id, str(account_id), delivery, row["content_hash"]):
@@ -788,6 +795,9 @@ class Dynamics(
             return self._post(post_id)
 
     def _check_automatic_draft(self, row, policy):
+        from .life_sources import automatic_draft_surface_allowed
+        if not automatic_draft_surface_allowed(row):
+            raise ValueError("此稿仅为外部作品评价，不自动升级成动态")
         if not (policy["enabled"] and policy["auto_publish"]) or row["manual"] or row.get("owner_reviewed") or self._automatic_post_id != row["id"]:
             raise ValueError("未授权自动发布此动态")
         if row["status"] != "pending_review":

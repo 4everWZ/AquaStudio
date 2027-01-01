@@ -30,8 +30,10 @@ from .gallery_search import (
     _score,
     _terms,
     _texts,
+    draft_semantic_cue,
     shortlist,
 )
+from .meme_attribution import attribution_allowed
 from .workstation_images import size_for_aspect_ratio
 
 _CHANNEL_ALIAS_MAP: dict[str, str] = {
@@ -69,6 +71,8 @@ def filter_gallery_candidates(
             continue
         asset_id = str(raw.get("asset_id") or "").strip()
         if not asset_id or asset_id in excluded_asset_ids:
+            continue
+        if not attribution_allowed(profile, raw):
             continue
         if not raw.get("enabled", True) or raw.get("missing", False):
             continue
@@ -421,7 +425,7 @@ class VisualDirector:
             ranked_gallery, computed_fit = score_gallery_candidates(
                 eligible_gallery,
                 draft,
-                context,
+                "" if evidence_slot is not None else context,
                 character=character,
                 store=self.store,
                 channel=profile.channel_id,
@@ -448,7 +452,7 @@ class VisualDirector:
 
         def _gallery_slot(asset: Mapping[str, Any]) -> VisualSlot:
             return VisualSlot(
-                role="reaction",
+                role="illustration" if asset.get("meme_style") == "scene_art" else "reaction",
                 source_kind="gallery",
                 asset_id=str(asset["asset_id"]),
                 sha256=str(asset.get("sha256") or "") or None,
@@ -464,7 +468,9 @@ class VisualDirector:
                 and profile.supports_evidence_plus_reaction
                 and profile.max_attachments >= 2
                 and selected_gallery is not None
+                and selected_gallery.get("meme_style") != "scene_art"
                 and effective_fit in {"strong", "moderate"}
+                and draft_semantic_cue(selected_gallery, draft, character)
             )
             if can_pair and selected_gallery is not None:
                 return VisualPlan(

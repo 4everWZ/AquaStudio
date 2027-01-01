@@ -29,7 +29,7 @@ async def collect_own_comments(browsing, row, metrics):
             account,
             cutoff,
             {"resource_type": "video", "oid": video["aid"], "bvid": video["bvid"]},
-            result["items"],
+            result["items"], character_id=row["character_id"],
         )
 
 
@@ -86,7 +86,7 @@ async def _read_dynamic_page(browsing, row, job, cutoff):
     else:
         items, next_page = await browsing._read(adapter.fetch_dynamic_comments, target), None
     browsing._check_round(row)
-    enqueue_own_comments(browsing, account, cutoff, target, items)
+    enqueue_own_comments(browsing, account, cutoff, target, items, character_id=row["character_id"])
     if not root and callable(read_page):
         for item in items:
             if item["comment_id"] == item["thread_id"] and item.get("reply_count") != 0:
@@ -155,7 +155,7 @@ async def collect_own_dynamics(browsing, row, metrics):
                 )
 
 
-def enqueue_own_comments(browsing, account, cutoff, target, items):
+def enqueue_own_comments(browsing, account, cutoff, target, items, *, character_id=""):
     if harvester := getattr(browsing.runtime, "meme_harvester", None):
         try:
             harvester.enqueue_comment_attachments(
@@ -174,6 +174,7 @@ def enqueue_own_comments(browsing, account, cutoff, target, items):
             "event_id": identity,
             "kind": "own_comment",
             "account_id": account,
+            "observed_character_id": str(character_id),
             "sender_uid": author,
             "sender_name": comment["display_name"],
             "root": str(comment["thread_id"]),

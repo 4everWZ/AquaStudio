@@ -11,8 +11,10 @@ from pydantic import Field
 
 from ....core.models import StrictModel, content_hash
 from ...goals.comment_events import CommentWatch
+from ...goals.event_continuation import authorize_prior_artifact
 from ...goals.events import EventGrant
 from ...goals.followups import FollowupGrant, StatusSource
+from ...tasks.edition_sources import EditionReference
 from ...tasks.public_sources import published_on
 from . import operator_facts
 
@@ -69,6 +71,47 @@ class PublicSearchTerms(StrictModel):
     localized: str = Field(max_length=120, description="首个有效主题词的繁中检索写法，无主题词时为空。")
 
 
+_SOURCE_EXCLUSION = re.compile(
+    r"(?:不要|不必|无需|不需要|禁止|别|不)\s*(?:你\s*)?(?:再|去|直接)?\s*"
+    r"(?:使用|用(?!外发|发布|发送|公开)|引用|参考|参照|对照|对比|比对|比较|读取|复用|选用|看)"
+    r"|(?:不要|别|禁止)把[^，。；！？,.;!?]{0,180}(?:作为(?:输入|依据|来源|材料)|纳入|用作)"
+    r"|(?:忽略|排除)"
+    r"|\b(?:do not|don't|never)\s+(?:use|read|compare|reference|consult|include)\b"
+    r"|\bwithout\s+(?:using|reading|referencing|including|the\s+old\s+|the\s+prior\s+)"
+    r"|\b(?:ignore|exclude)\b", re.I,
+)
+
+
+def excludes_artifact_reference(message, fragment):
+    """Check the full owner clause around a proposed source fragment, not just the router's excerpt."""
+    boundaries = r"[，。；！？,.;!?\n]"
+    for mention in re.finditer(re.escape(fragment), message, re.I):
+        before = re.split(boundaries, message[:mention.start()])[-1]
+        after = re.split(boundaries, message[mention.end():], maxsplit=1)[0]
+        if _SOURCE_EXCLUSION.search(before + mention.group() + after):
+            return True
+    return False
+
+
+def explicitly_references_opened_edition(quote, message):
+    """Require visible referential evidence, not just any copied owner words.
+
+    An opened preview is context, not permission to attach its private body.
+    Ambiguous deictic phrases can be resolved using the exact edition coordinate.
+    """
+    referent = re.compile(
+        r"(?:打开|选中|选定|预览)(?:的|过的)?(?:这|那|此|该)?(?:一)?(?:份|个|篇|版|项)?(?:旧|原)?"
+        r"(?:成果|方案|稿件|原稿|报告|文档|文件|版本|版次)"
+        r"|(?:这|那|此|该)(?:一)?(?:份|个|篇|版|项)?(?:已打开的|选中的)?(?:旧|原|此前的|上一版的)?"
+        r"(?:成果|方案|稿件|原稿|报告|文档|文件|版本|版次)"
+        r"|(?:这|那|此)(?:一)?(?:份|版)(?:作|来|做)?(?:对照|对比|比较|参考)"
+        r"|\b(?:this|that|opened|selected)\s+(?:old\s+|original\s+)?"
+        r"(?:artifact|document|draft|report|edition|version|plan)\b", re.I,
+    )
+    fragments = [match.group() for match in referent.finditer(quote)]
+    return bool(fragments) and not any(excludes_artifact_reference(message, fragment) for fragment in fragments)
+
+
 class Arrangement(StrictModel):
     kind: Literal["once", "daily", "weekly", "inbox", "comment"]
     quote: str = Field(min_length=2, max_length=300)
@@ -84,7 +127,12 @@ class Arrangement(StrictModel):
         description="仅在对方明确指定提醒媒介（文字/语音消息/语音来电/视频来电）时填写，默认留空。",
     )
     after_reply: str | None = Field(default=None, min_length=1, max_length=400,
-                                    description="仅在对方明确交代来信后的私有文本工作时，逐字摘录该交付要求。")
+                                    description="仅在对方明确交代来信或评论后的私有文本工作时，逐字摘录该交付要求。")
+    opened_artifact_quote: str | None = Field(default=None, min_length=1, max_length=300,
+                                             description="仅在用户明确要求使用本轮实际打开的既有成果时，逐字摘录该引用原句。")
+    comment_terms: list[str] = Field(default_factory=list, max_length=8,
+                                     description="仅逐字摘录用户明确要求评论同时包含的原文关键词。")
+    comment_requires_link: bool = Field(default=False, description="仅在用户明确要求评论含 HTTPS 链接时填写。")
 
     def due(self, message, now):
         if (self.quote not in message or not self.local_date or not self.local_time
@@ -107,14 +155,49 @@ class Arrangement(StrictModel):
         origin_channel: str = "chat",
         origin_session_id: str = "",
         owner_binding: str = "",
+        opened_artifact=None,
+        origin_request_id=None,
     ):
         if self.quote not in message or not (task := tasks.executable(goal_id)):
             raise ValueError("请指定当前授权下的长期目标及跟进条件。")
-        if self.after_reply and (self.kind != "inbox" or self.after_reply not in self.quote):
-            raise ValueError("请说明收到这封来信后要完成的具体私有文本工作。")
+        if self.after_reply and (self.kind not in {"inbox", "comment"} or self.after_reply not in self.quote):
+            raise ValueError("请说明收到该事件后要完成的具体私有文本工作。")
+        prior = None
+        # A literal version coordinate in the owner's verbatim after_reply is explicit
+        # selection, not a model's retrieval of a nearby historical task.
+        references = list(re.finditer(
+            r"(?<![\da-f])([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\s+r([1-9]\d{0,8})\s+v([1-9]\d{0,8})(?!\d)",
+            self.after_reply or "", re.I,
+        ))
+        if len({match.groups() for match in references}) > 1:
+            raise ValueError("请先选定要对照的一个既有成果版本。")
+        excluded = None
+        if references:
+            task_id, rev, edition = references[0].groups()
+            coordinate = EditionReference(task_id=task_id, task_revision=int(rev), edition=int(edition))
+            denied = any(excludes_artifact_reference(message, match.group()) for match in references)
+            if denied:
+                if not any(excludes_artifact_reference(self.after_reply, match.group()) for match in references):
+                    raise ValueError("原话明确排除了既有成果，请确认仅使用新事件要完成的工作。")
+                excluded = coordinate
+            else:
+                prior = coordinate
+        if self.opened_artifact_quote:
+            if (not self.after_reply or self.opened_artifact_quote not in self.after_reply or not opened_artifact
+                    or excludes_artifact_reference(message, self.opened_artifact_quote)
+                    or (not prior and not explicitly_references_opened_edition(self.opened_artifact_quote, message))):
+                raise ValueError("请打开并明确指定要对照的原成果版本。")
+            chosen = EditionReference.model_validate(opened_artifact)
+            if chosen == excluded or (prior and prior != chosen):
+                raise ValueError("原话指定或排除与当前打开的成果版本有冲突，请确认使用哪一份。")
+            prior = chosen
+        if (self.comment_terms or self.comment_requires_link) and self.kind != "comment":
+            raise ValueError("请明确指定评论事件的条件。")
 
         def as_goal():
             if not tasks.workspace.goal(goal_id):
+                if prior:
+                    authorize_prior_artifact(tasks, prior, self.after_reply)
                 tasks.workspace.promote(task)
 
         epoch = tasks.scope()[-1]
@@ -140,16 +223,28 @@ class Arrangement(StrictModel):
             as_goal()
             state = tasks.goal_events.get(goal_id)
             grant = EventGrant(source="bilibili_inbox", sender_uid=self.sender_uid, epoch=epoch,
-                               revision=state["revision"], after_reply=self.after_reply)
-            return tasks.goal_events.configure(goal_id, grant)
+                               revision=state["revision"], after_reply=self.after_reply, prior_artifact=prior)
+            return tasks.goal_events.configure(goal_id, grant, chat_origin=origin_request_id)
         if self.kind == "comment" and self.resource and self.root_id and re.search(r"评论|楼", self.quote) and all(
             coordinate in self.quote for coordinate in (self.resource.removeprefix("dynamic:"), self.root_id)
         ):
+            if self.sender_uid and not re.search(rf"(?<![0-9]){self.sender_uid}(?![0-9])", self.quote):
+                raise ValueError("请明确提供评论者 UID。")
+            if self.comment_terms and not (re.search(r"包含|含有|出现|关键词", self.quote)
+                                           and all(term in self.quote for term in self.comment_terms)):
+                raise ValueError("请提供评论中必须同时包含的原文关键词。")
+            if self.comment_requires_link and not re.search(r"HTTPS|https", self.quote):
+                raise ValueError("请明确指定是否必须含 HTTPS 链接。")
+            # Compound conditions must be explicit. Ambiguous requests remain unconfigured.
+            if self.after_reply and not (self.sender_uid or self.comment_terms or self.comment_requires_link):
+                raise ValueError("请明确可核验的评论条件（UID、必须包含的关键词或 HTTPS 链接）。")
             manager = tasks.goal_events.comments
             as_goal()
             grant = CommentWatch(resource=self.resource, root_id=self.root_id, epoch=epoch,
-                                 revision=manager.get(goal_id)["revision"])
-            return manager.configure(goal_id, grant)
+                                 revision=manager.get(goal_id)["revision"], after_reply=self.after_reply, prior_artifact=prior,
+                                 author_uid=self.sender_uid, contains_all=self.comment_terms,
+                                 require_https_link=self.comment_requires_link)
+            return manager.configure(goal_id, grant, chat_origin=origin_request_id)
         raise ValueError("请指定要跟进的来信 UID，或视频／动态及评论楼 ID。")
 
 

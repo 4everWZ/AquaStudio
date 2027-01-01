@@ -60,7 +60,11 @@ export function MemeSourcesPanel({ pending, runAction, setFeedback, onSync }: {
   const [newSourceUrl, setNewSourceUrl] = useState("");
   const [newSourceInterval, setNewSourceInterval] = useState(12);
   const [newSourceAutoApprove, setNewSourceAutoApprove] = useState(false);
+  const [newSourceTagMode, setNewSourceTagMode] = useState<NonNullable<MemeSubscription["tag_mode"]>>("vlm_overwrite");
+  const [newSourceMetadataOnly, setNewSourceMetadataOnly] = useState(false);
+  const metadataOnly = newSourceKind === "remote_feed" && newSourceTargetKind === "manifest" && newSourceMetadataOnly;
   const [newSourceLicenseName, setNewSourceLicenseName] = useState("");
+  const [newSourceAuthor, setNewSourceAuthor] = useState("");
   const [newSourceLicenseUrl, setNewSourceLicenseUrl] = useState("");
   const [newSourceLicenseNote, setNewSourceLicenseNote] = useState("");
 
@@ -110,15 +114,18 @@ export function MemeSourcesPanel({ pending, runAction, setFeedback, onSync }: {
     await runAction(async () => {
       const result = await apiRequest<{
         status?: string; error?: string; auto_approved?: number; added_inbox?: number; pending_vision?: number;
-        sources?: { status?: string }[];
+        indexed_count?: number; permission_unverified?: number;
+        sources?: { status?: string; indexed_count?: number; permission_unverified?: number }[];
       }>("/api/v1/persona/memes/sources/sync", {
         method: "POST",
         body: sourceId ? { source_id: sourceId } : {},
       });
       await Promise.all([refreshSources(), onSync()]);
       const failed = result.status === "error" || Boolean(result.sources?.some((source) => source.status === "error"));
+      const indexed = result.indexed_count ?? result.sources?.reduce((sum, source) => sum + (source.indexed_count ?? 0), 0) ?? 0;
+      const unverified=result.permission_unverified ?? result.sources?.reduce((sum,source)=>sum+(source.permission_unverified??0),0) ?? 0;
       setFeedback({
-        text: failed ? `同步存在失败：${result.error || "请查看各来源错误记录"}` : `同步完成。自动入库 ${result.auto_approved ?? 0} 项，待审 ${result.added_inbox ?? 0} 项。`,
+        text: failed ? `同步存在失败：${result.error || "请查看各来源错误记录"}` : `同步完成。自动入库 ${result.auto_approved ?? 0} 项，待审 ${result.added_inbox ?? 0} 项，外部目录索引 ${indexed} 项，未核准原件 ${unverified} 项（未下载）。`,
         error: failed,
       });
     });
@@ -137,8 +144,11 @@ export function MemeSourcesPanel({ pending, runAction, setFeedback, onSync }: {
               name: newSourceName.trim(),
               url: newSourceUrl.trim(),
               sync_interval_hours: newSourceInterval,
-              auto_approve: newSourceAutoApprove,
+              auto_approve: newSourceAutoApprove && !metadataOnly,
+              metadata_only: metadataOnly,
+              tag_mode: newSourceKind === "remote_feed" && newSourceTargetKind === "manifest" && !metadataOnly ? newSourceTagMode : "vlm_overwrite",
               license_name: newSourceLicenseName.trim(),
+              source_author: newSourceKind === "remote_feed" && !metadataOnly ? newSourceAuthor.trim() : "",
               license_url: newSourceLicenseUrl.trim(),
               license_note: newSourceLicenseNote.trim(),
             };
@@ -149,7 +159,10 @@ export function MemeSourcesPanel({ pending, runAction, setFeedback, onSync }: {
       setNewSourceName("");
       setNewSourceUrl("");
       setNewSourceAutoApprove(false);
+      setNewSourceTagMode("vlm_overwrite");
+      setNewSourceMetadataOnly(false);
       setNewSourceLicenseName("");
+      setNewSourceAuthor("");
       setNewSourceLicenseUrl("");
       setNewSourceLicenseNote("");
       await refreshSources();
@@ -372,17 +385,35 @@ export function MemeSourcesPanel({ pending, runAction, setFeedback, onSync }: {
                       />
                     </label>
                   </div>
+                  {!metadataOnly && newSourceKind === "remote_feed" && <label>明确授权的单一作者（如逐图清单已有作者可留空）
+                      <input value={newSourceAuthor} disabled={pending} onChange={event=>setNewSourceAuthor(event.target.value)}
+                        placeholder="仅在确切核实对应目录/清单作者时填写" />
+                    </label>}
+                  {newSourceKind === "remote_feed" && newSourceTargetKind === "manifest" && <label className="check-field" style={{ marginTop: 8 }}>
+                    <input type="checkbox" name="metadata_only" checked={metadataOnly} disabled={pending}
+                      onChange={(event) => { setNewSourceMetadataOnly(event.target.checked); if (event.target.checked) setNewSourceAutoApprove(false); }} />
+                    <span>仅同步目录与标签，不下载原图</span>
+                  </label>}
+                  {!metadataOnly && newSourceKind === "remote_feed" && newSourceTargetKind === "manifest" &&
+                    <label>新图标注
+                      <select value={newSourceTagMode} disabled={pending}
+                        onChange={event => setNewSourceTagMode(event.target.value as NonNullable<MemeSubscription["tag_mode"]>)}>
+                        <option value="vlm_overwrite">视觉审核及完整语用重标</option>
+                        <option value="vlm_enrich">视觉审核并丰富上游标签</option>
+                        <option value="trust_manifest">采用已核准完整清单；缺标时视觉重标</option>
+                      </select>
+                    </label>}
                   <label className="check-field" style={{ marginTop: 8 }}>
                     <input
                       type="checkbox"
                       name="auto_approve"
-                      checked={newSourceAutoApprove}
-                      disabled={pending}
+                      checked={newSourceAutoApprove && !metadataOnly}
+                      disabled={pending || metadataOnly}
                       onChange={(event) => setNewSourceAutoApprove(event.target.checked)}
                     />
                     <span>信任该来源，在保留逐图出处和许可后自动入库</span>
                   </label>
-                  <p className="hint">来源信任仅用于入库。缺少许可或用途依据时转入待审；无法识别自动重试。外发许可仍逐图核验。</p>
+                  <p className="hint">来源信任仅用于入库。可信清单逐图核对作者、许可和原件摘要；缺授权只索引，标签不完整则等待视觉重标。外发许可不变。</p>
                 </>
               <div className="actions" style={{ marginTop: 10 }}>
                 <button type="submit" className="primary" disabled={pending}>
@@ -415,7 +446,9 @@ export function MemeSourcesPanel({ pending, runAction, setFeedback, onSync }: {
                             tone="neutral"
                             label={SOURCE_TARGET_KIND_LABELS[src.target_kind] || src.target_kind}
                           />
-                          <StatusPill tone={src.auto_approve ? "good" : "amber"} label={src.auto_approve ? "可信来源 · 自动入库" : "待核准来源"} />
+                          {src.metadata_only ?
+                            <StatusPill tone="neutral" label={`仅索引 · ${src.indexed_count ?? 0} 项`} /> :
+                            <StatusPill tone={src.auto_approve ? "good" : "amber"} label={src.auto_approve ? "可信来源 · 自动入库" : "待核准来源"} />}
                           <StatusPill
                             tone={sourceStatusTone(src.last_status)}
                             label={
@@ -425,14 +458,16 @@ export function MemeSourcesPanel({ pending, runAction, setFeedback, onSync }: {
                             }
                           />
                           {!src.enabled && <StatusPill tone="neutral" label="已停用" />}
+                          {!src.metadata_only && src.revision_delta?.tracked !== undefined &&
+                            <StatusPill tone="neutral" label={`已核对 ${src.revision_delta.tracked} 项 · 新增 ${src.revision_delta.added ?? 0} · 变更 ${src.revision_delta.changed ?? 0} · 撤回 ${src.revision_delta.withdrawn ?? 0} · 许可未确认 ${src.revision_delta.permission_unverified ?? 0}`} />}
                         </div>
                         <div className="actions">
-                          <button type="button" disabled={pending} onClick={() => void runAction(async () => {
+                          {!src.metadata_only && <button type="button" disabled={pending} onClick={() => void runAction(async () => {
                             await apiRequest(`/api/v1/persona/memes/sources/${encodeURIComponent(src.source_id)}`,
                               { method: "PATCH", body: { auto_approve: !src.auto_approve } });
                             await Promise.all([refreshSources(), onSync()]);
                             setFeedback({ text: "来源信任策略已更新。", error: false });
-                          })}>{src.auto_approve ? "取消来源信任" : "设为可信来源"}</button>
+                          })}>{src.auto_approve ? "取消来源信任" : "设为可信来源"}</button>}
                           <button
                             type="button"
                             disabled={pending}
@@ -483,6 +518,10 @@ export function MemeSourcesPanel({ pending, runAction, setFeedback, onSync }: {
                           </button>
                         </div>
                       </div>
+                      {src.metadata_only && <p className="hint">
+                        未下载原图；本次新增 {src.inventory_delta?.added ?? 0}、改动 {src.inventory_delta?.changed ?? 0}、
+                        撤回 {src.inventory_delta?.withdrawn ?? 0}。仅索引的条目不可发送。
+                      </p>}
                       <p className="hint" style={{ margin: 0 }}>
                         {safeUrl ? (
                           <a href={safeUrl} target="_blank" rel="noopener noreferrer">
@@ -493,15 +532,15 @@ export function MemeSourcesPanel({ pending, runAction, setFeedback, onSync }: {
                         )}
                         {" · "}间隔 {src.sync_interval_hours}h · 上次同步：{formatSyncTime(src.last_synced_at)}
                       </p>
-                      <p className="hint">停用来源、解除信任或更新许可后，既有素材须重新核准使用范围。</p>
+                      <p className="hint">停用来源、解除信任或变更作者及许可后，既有素材须重新核准使用范围。</p>
                       {src.last_error && (
                         <p className="hint error-text" style={{ margin: 0 }}>
                           同步错误：{src.last_error}
                         </p>
                       )}
                       <details>
-                        <summary>来源许可与备注</summary>
-                        <form key={JSON.stringify([src.license_name, src.license_url, src.license_note])}
+                        <summary>来源许可、作者与标注</summary>
+                        <form key={JSON.stringify([src.license_name, src.license_url, src.license_note, src.source_author, src.tag_mode])}
                           onSubmit={(event) => {
                             event.preventDefault();
                             const form = new FormData(event.currentTarget);
@@ -517,6 +556,18 @@ export function MemeSourcesPanel({ pending, runAction, setFeedback, onSync }: {
                             <label>许可名称<input name="license_name" defaultValue={src.license_name || ""} disabled={pending} /></label>
                             <label>许可链接<input name="license_url" type="url" defaultValue={src.license_url || ""} disabled={pending} /></label>
                           </div>
+                          {!src.metadata_only && src.kind === "remote_feed" && (
+                            <label>明确授权的单一作者<input name="source_author" defaultValue={src.source_author || ""} disabled={pending} /></label>
+                          )}
+                          {!src.metadata_only && src.kind === "remote_feed" && src.target_kind === "manifest" && (
+                            <label>新图标注
+                              <select name="tag_mode" defaultValue={src.tag_mode || "vlm_overwrite"} disabled={pending}>
+                                <option value="vlm_overwrite">视觉审核及完整语用重标</option>
+                                <option value="vlm_enrich">视觉审核并丰富上游标签</option>
+                                <option value="trust_manifest">采用已核准完整清单；缺标时视觉重标</option>
+                              </select>
+                            </label>
+                          )}
                           <label>许可备注<textarea name="license_note" rows={2} defaultValue={src.license_note || ""} disabled={pending} /></label>
                           <button type="submit" disabled={pending}>更新来源许可</button>
                         </form>

@@ -11,6 +11,7 @@ from ....core.identity import identity_messages, runtime_identity
 from ....core.meter import budgeted_json
 from ....core.models import content_hash
 from ....core.text import detect_reasoning_leak, operation_output_diagnostics
+from ....core.time import safe_zone
 from ....infra.platforms.bilibili.dynamics import read_dynamic_caption, validate_text
 from ....persona.memory.observations import ObservationLedger
 from ...kernel.closeout_material import closeout_dynamic_sources, public_period_brief
@@ -31,7 +32,8 @@ from .editorial import (
     evaluate_structured_dynamic,
 )
 from .evaluator import dynamic_decision_messages
-from .materials import default_link_source_ids
+from .life_sources import automatic_draft_surface_allowed, publication_surface
+from .materials import default_link_source_ids, public_card_sources, public_evidence_sources
 from .mention_intent import draft_mention_selection, retained_selection, validate_dynamic_mentions
 from .repository import _content_hash, _has_legacy_chat_lineage, _json
 from .turns import (
@@ -61,11 +63,13 @@ def _closeout_presentation(source):
         presentation.update(source["invitation_selection"])
     if "editorial_intent" in source:
         presentation["editorial_intent"] = source["editorial_intent"]
+    if "life_publication_basis" in source:
+        presentation["life_publication_basis"] = source["life_publication_basis"]
     return presentation
 
 
 class DynamicsDrafterMixin:
-    def _valid_sources(self, row):
+    def _valid_sources(self, row, *, purpose="dynamic"):
         if not self._scene_current(row):
             return False
         if _has_legacy_chat_lineage(row):
@@ -74,6 +78,12 @@ class DynamicsDrafterMixin:
         sources = row["sources"]
         dependencies = [item for source in sources for item in source.get("memory_dependencies", [])]
         dependencies.extend(json.loads(row.get("context_sources") or "[]"))
+        if purpose != "dynamic" and any(
+            item.get("type") == "public_life_event" or str(item.get("id") or "").startswith("public-life:")
+            for source in [*sources, *dependencies]
+            for item in [source, *source.get("events",()), *source.get("context_events",())]
+        ):
+            return False
         if ObservationLedger.references_desktop(
             self.store, (source.get("id", "") for source in [*sources, *dependencies]),
         ):
@@ -90,17 +100,23 @@ class DynamicsDrafterMixin:
             )
             if not matched:
                 return False
+            if dependencies and not self._valid_sources(
+                row | {"sources": dependencies, "context_sources": "[]", "manual": False}, purpose=purpose,
+            ):
+                return False
             source = sources[0]
             if not source.get("closeout_id"):
                 return True
             run = self.store.one("SELECT * FROM operation_schedule_closeouts WHERE id=?", (source["closeout_id"],))
             if not run or run["cancelled"] or run["account_id"] != row.get("account_id", self._source_account()):
                 return False
-            current = {item["id"]: item for item in closeout_dynamic_sources(public_period_brief(self.store, run))}
-            return all(current.get(item["id"]) == item for item in source["events"])
+            all_events = [*source["events"], *source.get("context_events", ())]
+            current = {item["id"]: item for item in self._closeout_sources(run, char,
+                       bound_ids=[item["id"] for item in all_events])}
+            return all(current.get(item["id"]) == item for item in all_events)
         originals = [{key: value for key, value in source.items() if key != "memory_dependencies"} for source in sources]
         bound_ids = [s["id"] for s in originals + dependencies]
-        current = {s["id"]: s for s in self._sources(bound_ids=bound_ids)}
+        current = {s["id"]: s for s in self._sources(bound_ids=bound_ids, purpose=purpose)}
 
         def unchanged(source):
             fresh = current.get(source["id"])
@@ -121,6 +137,11 @@ class DynamicsDrafterMixin:
             and all(unchanged(source) for source in originals + dependencies)
         )
 
+    def _closeout_sources(self, run, character, *, brief=None, bound_ids=()):
+        base = closeout_dynamic_sources(brief if brief is not None else public_period_brief(self.store, run))
+        # Purpose-authorized life facts have no public link; they are not fabricated platform events.
+        return [*base, *self._life_event_sources(character, run["account_id"], bound_ids)]
+
     async def prepare_schedule_closeout(self, run, brief, character, *, guard, request_guard=None):
         source_id = f"operations-closeout:{run['id']}"
         async with self.evaluation_lock:
@@ -134,11 +155,12 @@ class DynamicsDrafterMixin:
             if run.get("dynamic_retry_at"):
                 # Keep the authorized period and refresh its evidence on wakeup.
                 brief = public_period_brief(self.store, run)
-            sources = closeout_dynamic_sources(brief)
+            sources = self._closeout_sources(run, character, brief=brief)
             if not sources:
                 return None
             guard()
-            current = {item["id"]: item for item in closeout_dynamic_sources(public_period_brief(self.store, run))}
+            current = {item["id"]: item for item in self._closeout_sources(run, character,
+                       bound_ids=[item["id"] for item in sources])}
             sources = [item for item in sources if current.get(item["id"]) == item]
             if not sources:
                 return None
@@ -148,8 +170,8 @@ class DynamicsDrafterMixin:
             binding = previous["binding"] if previous else None
             # A receipt for our previous dynamic is history, not a new
             # experience. A liked comment may still supply concrete material.
-            candidates = [item for item in sources if item["event_kind"] != "public_dynamic"
-                          and (item["event_kind"] != "confirmed_like" or item["text"] != item["title"])]
+            candidates = [item for item in sources if item.get("event_kind") != "public_dynamic"
+                          and (item.get("event_kind") != "confirmed_like" or item["text"] != item.get("title"))]
             if not binding or binding["source_sha256"] == content_hash(candidates):
                 sources = candidates
             if not sources:
@@ -162,16 +184,17 @@ class DynamicsDrafterMixin:
             if not filter_auto_dynamic_sources(sources, consumed_ids=consumed):
                 return None
             closeout_note = "排班收尾仅为可选分享时机，不构成必须发动态的理由；可从本期公开经历中挑选真有新视角的事，也可以直接沉默、积累、合并或搁置。"
-            current_time = datetime.now().astimezone().isoformat()
+            current_time = datetime.now(safe_zone((self.store.get("browsing_policy") or {}).get("business_timezone", "Asia/Taipei"))[0]).isoformat()
             recent_posts = self._recent_public_posts(character, account_id=account)
             related_posts = self._related_posts(character, account, sources)
+            public_sources = [{k:v for k,v in s.items() if k != "observed_at"} if s.get("type") == "public_life_event" else s for s in sources]
             async with self.runtime.offline_generation("background"):
                 if should_use_native_dynamic_turns(self):
                     data, audit = await evaluate_native_dynamic(
                         self, char=character, evaluation_account=account,
                         recent_posts=recent_posts,
                         related_posts=related_posts,
-                        public_sources=sources, unified_public=[], current_time=current_time,
+                        public_sources=public_sources, unified_public=[], current_time=current_time,
                         evaluation_id=evaluation_id, history_allowed=False, guard=guard,
                         tool_guard=request_guard or guard,
                         resume_binding=binding,
@@ -185,7 +208,7 @@ class DynamicsDrafterMixin:
                         evaluation_account=account,
                         recent_posts=recent_posts,
                         related_posts=related_posts,
-                        public_sources=sources,
+                        public_sources=public_sources,
                         sources=sources,
                         current_time=current_time,
                         manual=False,
@@ -208,6 +231,8 @@ class DynamicsDrafterMixin:
                     data["source_review"] = review
                 elif review := editorial_alignment_review(data, sources):
                     data["source_review"] = review
+            data = publication_surface(data, sources, sources)
+            data["considered_life_ids"] = [s["id"] for s in sources if s.get("type") in {"autonomy_return", "public_life_event"}]
             data = guard_auto_dynamic(
                 self.store, data, account_id=account, character_id=character["id"], sources=sources,
             )
@@ -230,6 +255,8 @@ class DynamicsDrafterMixin:
                 "text": data["content"],
                 "closeout_id": run["id"],
                 "events": events,
+                "context_events": [s for s in sources if s["id"] not in source_ids and s.get("type") in {"public_life_event", "autonomy_return"}],
+                "life_publication_basis": data.get("life_publication_basis"),
                 "references": [item for item in events if item["id"] in link_ids],
                 "points": data["points"],
             }
@@ -257,6 +284,7 @@ class DynamicsDrafterMixin:
             draft["status"] != "pending_review" or draft.get("attempted_at")
             or draft["updated_at"] != draft["created_at"]
             or not source.get("closeout_id") or draft["content"] != source.get("text")
+            or not automatic_draft_surface_allowed(draft)
             or draft.get("error") or draft["presentation"] != _closeout_presentation(source)
             or draft.get("image_ref") or draft.get("meme_id") or draft.get("comment_card")
             or operation_output_diagnostics(draft["content"])["needs_review"]
@@ -318,7 +346,7 @@ class DynamicsDrafterMixin:
                         related_posts=[],
                         public_sources=sources,
                         unified_public=[],
-                        current_time=datetime.now().astimezone().isoformat(),
+                        current_time=datetime.now(safe_zone((self.store.get("browsing_policy") or {}).get("business_timezone", "Asia/Taipei"))[0]).isoformat(),
                         topic=topic or "选一个你自己想分享的话题",
                         manual=True,
                         evaluation_id=evaluation_id,
@@ -336,7 +364,7 @@ class DynamicsDrafterMixin:
                     data["source_ids"] = [source["id"], *data["source_ids"]]
             else:
                 messages = dynamic_decision_messages(
-                    character, [], sources, current_time=datetime.now().astimezone().isoformat()
+                    character, [], sources, current_time=datetime.now(safe_zone((self.store.get("browsing_policy") or {}).get("business_timezone", "Asia/Taipei"))[0]).isoformat()
                 )
                 messages.append({
                     "role": "system",
@@ -499,7 +527,7 @@ class DynamicsDrafterMixin:
         target_account = row.get("account_id") or active_account or ""
         if active_account and row.get("account_id") and active_account != row["account_id"]:
             raise ValueError("请先切换到原动态所属账号")
-        if row["sources"] and not self._valid_sources(row):
+        if not self._valid_sources(row):
             raise ValueError("原动态的公开来源已变化，请重新评估起草")
         content = validate_text(text if text is not None else row["content"])
         if leak := detect_reasoning_leak(content):
@@ -527,12 +555,17 @@ class DynamicsDrafterMixin:
                 "points": [{"summary": content[:60], "source_ids": list(row["source_ids"])}] if row["source_ids"] else [],
             },
         }
+        dependencies = json.loads(row.get("context_sources") or "[]")
+        dependencies.extend(item for source in row["sources"] for item in source.get("memory_dependencies", ()))
+        sources = [{k:v for k,v in source.items() if k != "memory_dependencies"} for source in row["sources"]]
+        all_sources = list({s["id"]:s for s in [*sources, *dependencies]}.values())
+        data["read_sources"] = dependencies
         identity = runtime_identity(self.runtime, char, target_account or None)
         saved = self._save_decision(
             char,
             True,
             data,
-            row["sources"],
+            all_sources,
             generation_identity=identity,
             schedule=False,
             account_id=target_account,
@@ -543,11 +576,14 @@ class DynamicsDrafterMixin:
     async def _presentation(self, data, sources):
         result = {
             "link_source_ids": data["link_source_ids"],
+            "card_source_ids": data.get("card_source_ids", data["link_source_ids"]),
             **await draft_mention_selection(self, data, sources),
             "points": data["points"],
         }
         if intent := editorial_summary(data.get("editorial_decision")):
             result["editorial_intent"] = intent
+        if basis := data.get("life_publication_basis"):
+            result["life_publication_basis"] = basis
         return result
 
     async def _refresh_post_identity(self, post_id, automatic, epoch):
@@ -617,7 +653,7 @@ class DynamicsDrafterMixin:
                 character,
                 self._recent_public_posts(character),
                 row["sources"],
-                current_time=datetime.now().astimezone().isoformat(),
+                current_time=datetime.now(safe_zone((self.store.get("browsing_policy") or {}).get("business_timezone", "Asia/Taipei"))[0]).isoformat(),
             ),
             identity,
         )
@@ -672,11 +708,12 @@ class DynamicsDrafterMixin:
                 except ValueError:
                     self._status(post_id, "pending_review", "身份更新后的正文需要重新确认提及")
                     raise
-                if data["points"]:
-                    presentation["points"] = data["points"]
+                presentation["points"] = data["points"]
+                presentation["card_source_ids"] = data.get("card_source_ids", data["link_source_ids"])
                 if presentation.get("link_source_ids") is not None:
+                    public_ids = {source["id"] for source in public_evidence_sources(selected, data["points"])}
                     presentation["link_source_ids"] = [item for item in presentation["link_source_ids"]
-                                                       if item in data["source_ids"]]
+                                                       if item in public_ids]
                 # An approved target can only change through the draft editor.
                 if data["mentions"] and data["mentions"] != [
                     {"label": "@" + item["name"], "account": item["uid"]} for item in mentions
@@ -695,7 +732,8 @@ class DynamicsDrafterMixin:
                     _json(selected),
                     _json(data["source_ids"]),
                     _json(identity),
-                    _json(self._comment_card(selected, identity) if row["comment_card"] or row.get("source_comment_card") else None),
+                    _json(self._comment_card(public_card_sources(selected, (presentation or {}) | {"points": data["points"]}), identity)
+                          if row["comment_card"] or row.get("source_comment_card") else None),
                     _json(presentation) if presentation is not None else None,
                     time.time(),
                     post_id,

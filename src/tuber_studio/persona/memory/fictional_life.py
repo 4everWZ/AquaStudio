@@ -92,7 +92,7 @@ class FictionalLifeService:
         identity = str(source.get("id") or "")
         try:
             if identity.startswith("public_memory:"):
-                return public_saved_source_current(self.store, identity[14:], character_id, source.get("text"))
+                return public_saved_source_current(self.store, identity[14:], character_id, source.get("text"), account_id=account_id)
             if identity.startswith("watched_video:"):
                 history = getattr(self.store, "watch_history", None)
                 return bool(history and history.progress(account_id=account_id, character_id=character_id,

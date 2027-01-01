@@ -10,7 +10,7 @@ import httpx
 from pydantic import Field
 
 from ....core.channel_plugins import VIDEO_COMMENT_CHANNEL
-from ....core.errors import SendLimitReached
+from ....core.errors import PlatformCommentRestricted, SendLimitReached
 from ....core.identity import owner_uids
 from ....core.models import StrictModel, content_hash
 from ....core.skill_plugins import OwnerTurn
@@ -148,7 +148,7 @@ _HOLD_REASONS = {
 }
 
 
-def _bind(browsing, grant, row, target, response, keys, hold):
+def _bind(browsing, grant, row, target, response, keys, hold, *, owner_reviewed_literal=False):
     kind = "top_level" if target["parent"] == "0" else "reply_public"
     with browsing.store.db as db:
         db.execute("BEGIN IMMEDIATE")
@@ -157,6 +157,7 @@ def _bind(browsing, grant, row, target, response, keys, hold):
             raise ValueError("这条委派已登记")
         intent = browsing.publication._intent(
             row, kind, target, response, keys, response.evidence_ids, transaction_owned=True, source_pipeline="manual",
+            owner_reviewed_literal=owner_reviewed_literal,
         )
         if not intent:
             return None, False
@@ -236,12 +237,18 @@ async def _execute(browsing, scope, order, model, grant):
         action="reply_public", text=text, reason="user_requested", topic=topic,
         evidence_ids=[topic.evidence_id] if topic and topic.evidence_id else [],
     )
-    ref, granted = _bind(browsing, grant, row, target, response, keys, hold)
+    ref, granted = _bind(browsing, grant, row, target, response, keys, hold,
+                         owner_reviewed_literal=bool(order.literal and order.literal == response.text))
     if not ref:
         return _retain(text, "已有相关评论或待核对记录，未能确认独立新话题")
     try:
         if granted:
             await browsing.publication.publish(ref, grant=grant)
+    except PlatformCommentRestricted as error:
+        browsing.store.execute(
+            "UPDATE browsing_intents SET error=? WHERE id=? AND status='pending_review' AND error IS NULL",
+            (str(error), ref),
+        )
     except SendLimitReached:
         browsing.store.execute(
             "UPDATE browsing_intents SET error=? WHERE id=? AND status='pending_review' AND error IS NULL",

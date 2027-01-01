@@ -56,6 +56,11 @@ async def route_chat_turn(context: ChatContext, char, account, request_id, data,
     candidates = packet.get("candidates", [])
     read_only = data.temporary or chat_with_cards
 
+    from ....core.drawing import creative_call_schema
+    from ..pictures import capability_menu
+    creative_tools=await capability_menu(context,char,data,request_id) if not read_only else {}
+    if creative_tools:
+        packet["creative_tools"] = creative_tools
     if client is not None:
         tools = route_tools(
             runtime,
@@ -64,6 +69,7 @@ async def route_chat_turn(context: ChatContext, char, account, request_id, data,
             candidates=candidates,
             read_only=read_only,
             has_clarification=bool(packet.get("clarification")),
+            creative_tools=creative_tools,
         )
         messages = _build_router_messages(char, data, packet)
         options = dict(tools=tools, tool_choice="required", parallel_tool_calls=False, max_output_tokens=640,
@@ -122,6 +128,8 @@ async def route_chat_turn(context: ChatContext, char, account, request_id, data,
     provider = chat_model_provider(runtime)
     if callable(getattr(provider, "generate_assistant_json", None)):
         schema = TurnRoute.model_json_schema()
+        if creative_tools:
+            schema["properties"]["creative_call"]={"anyOf":[creative_call_schema(creative_tools),{"type":"null"}]}
         messages = _build_router_messages(char, data, packet)
         slot = generation_slot() if generation_slot else runtime.operator_generation()
         try:
@@ -149,7 +157,9 @@ async def route_chat_turn(context: ChatContext, char, account, request_id, data,
     if model_caller is None:
         return ChatIntent(action="chat")
     schema = ChatIntent.model_json_schema()
-    schema["properties"]["action"]["enum"] = [a for a in schema["properties"]["action"]["enum"] if a not in _OWNER_UI_ONLY]
+    schema["properties"]["action"]["enum"] = [a for a in schema["properties"]["action"]["enum"] if a not in _OWNER_UI_ONLY and (a!="create_image" or creative_tools)]
+    if creative_tools:
+        schema["properties"]["creative_call"]={"anyOf":[creative_call_schema(creative_tools),{"type":"null"}]}
     intent = await model_caller(
         "识别当前消息的明确查询或任务。普通对话选 chat。"
         "查询事件原话、作者或回执时，用 position 填已显示序号，或在 topic 填明确标题和原话。"

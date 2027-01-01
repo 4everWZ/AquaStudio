@@ -226,6 +226,7 @@ export interface SubscribeChatEventsOptions {
 export async function subscribeAgentChatEvents(options: SubscribeChatEventsOptions): Promise<void> {
   await streamSseRequest<void>("/api/v1/agent/chat/events", {
     method: "GET",
+    headers: { "X-Studio-Task-Activity": "true" },
     signal: options.signal,
     requireDone: false,
     onUnauthorized: options.onUnauthorized,

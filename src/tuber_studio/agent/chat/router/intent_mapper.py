@@ -248,6 +248,7 @@ def _route_from_tool_call(call_name: str, args: dict) -> TurnRoute:
         return TurnRoute(
             route="direct_action",
             action=args["action"],
+            creative_call=args.get("creative_call"),
             topic=args.get("topic", ""),
             memory_content=args.get("memory_content", ""),
             memory_tags=_as_str_list(args.get("memory_tags")),
@@ -583,6 +584,7 @@ async def route_to_chat_intent(context: ChatContext, route: TurnRoute, data, cha
     subject = objects.get(route.object_ref) if route.object_ref else None
     decision = ChatIntent(
         action=action,
+        creative_call=route.creative_call,
         topic=route.topic,
         memory_content=route.memory_content or None,
         memory_tags=route.memory_tags,

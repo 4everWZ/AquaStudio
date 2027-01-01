@@ -10,6 +10,7 @@ from ..persona.assets.illustration_policy import IllustrationPolicy
 from .activity import acknowledge_issues, activity, clear_issues, history, issue_history
 from .channels.attachments.attachments import checked_image, comment_payload, image_scope, row_ref
 from .channels.attachments.attachments import decision as image_decision
+from .channels.attachments.creation import plan_picture
 from .channels.comments.assignment import CommentOrder, assign_comment
 from .channels.comments.assignment import receipt_view as comment_assignment_receipt
 from .channels.comments.timeline import (
@@ -43,16 +44,15 @@ from .kernel.overrides import (
 )
 from .kernel.quotas import day_window
 from .kernel.schedules import OperationScheduleCreate, OperationScheduleOptions, OperationScheduleUpdate
+from .kernel.single_action import selected_action, single_action_request
 from .pulse import heartbeat_pulse_snapshot, latest_completed_video, select_video_candidates
 
 
 def operation_control_provider() -> OperationsControlProvider:
-    """Return the L3 operations Control Plane provider instance."""
     return OperationsControlProvider()
 
 
 def operations_facade(runtime) -> OperationsFacade:
-    """Construct an OperationsFacade bound to a Runtime's store and browsing service."""
     return OperationsFacade(runtime.store, runtime.browsing)
 
 
@@ -75,18 +75,15 @@ def material_excerpt_state(browsing, account_id: str, character_id: str, bvid: s
 
 
 def control_policy(service) -> dict:
-    """Return current kernel OperationsControl policy dictionary."""
     host = _operations_host(service)
     return host.policy() if host is not None else {}
 
 
 def control_starting(browsing) -> bool:
-    """Return True while autonomous operations startup preflight is in flight."""
     return bool(browsing.operations.starting)
 
 
 def get_attempt(service, token: str):
-    """Look up a write reservation attempt by root/retry token."""
     return service.operations.get_attempt(token)
 
 
@@ -132,8 +129,8 @@ async def reconcile_channel_draft(service, identity, *, guard=None):
     return await service._reconcile(identity, guard=guard)
 
 
-def dynamic_valid_sources(dynamics, row):
-    return dynamics._valid_sources(row)
+def dynamic_valid_sources(dynamics, row, *, purpose="dynamic"):
+    return dynamics._valid_sources(row, purpose=purpose)
 
 
 def dynamic_character(dynamics):
@@ -521,7 +518,7 @@ async def delete_operation_schedule(browsing, schedule_id: str) -> dict:
 
 
 def dynamic_sources(dynamics, *, bound_ids=(), query=None) -> list:
-    return _raw_dynamics(dynamics)._sources(bound_ids=bound_ids, query=query)
+    return _raw_dynamics(dynamics)._sources(bound_ids=bound_ids, query=query, purpose="general")
 
 
 async def create_operator_dynamic_draft(dynamics, character, request_id: str, topic: str, *, account=None):
@@ -682,9 +679,9 @@ def observation_own_post_followups(
 ) -> list[dict]:
     """Return unreplied viewer comments on receipt-backed own dynamics and videos."""
     db_store = store or getattr(_raw_browsing(browsing) if browsing is not None else None, "store", None)
-    if db_store is None:
-        return []
     acct, char = str(account_id or "").strip(), str(character_id or "").strip()
+    if db_store is None or not acct or not char:
+        return []
     bounded = max(1, min(int(limit), 50))
     own_dynamics: dict[str, dict] = {}
     if _facade_table_exists(db_store, "dynamic_posts"):
@@ -694,7 +691,7 @@ def observation_own_post_followups(
             clauses.append("character_id=?")
             params.append(char)
         if acct and "account_id" in d_cols:
-            clauses.append("(account_id=? OR account_id='')")
+            clauses.append("account_id=?")
             params.append(acct)
         for row in db_store.all(
             f"SELECT id, content, receipt, published_at, updated_at, created_at FROM dynamic_posts "
@@ -719,7 +716,7 @@ def observation_own_post_followups(
         dyn = own_dynamics.get(resource)
         items.append({
             "resource": resource,
-            "dynamic_id": dyn["dynamic_id"] if dyn else None,
+            "dynamic_id": resource.removeprefix("dynamic:") if resource.startswith("dynamic:") else None,
             "bvid": resource if VIDEO_ID.fullmatch(resource) else None,
             "post_id": dyn.get("post_id") if dyn else None,
             "post_excerpt": dyn.get("post_excerpt", "") if dyn else "",
@@ -749,9 +746,9 @@ def observation_own_post_followups(
         for row in db_store.all(sql, tuple(val for val in (acct, char) if val)):
             res, cid = str(row.get("resource") or "").strip(), str(row.get("comment_id") or "").strip()
             auid, rauid = str(row.get("author_uid") or "").strip(), str(row.get("resource_author_uid") or "").strip()
-            if not res or not COMMENT_ID.fullmatch(cid) or (acct and auid == acct) or cid in replied_ids:
+            if not res or not COMMENT_ID.fullmatch(cid) or auid == acct or cid in replied_ids or (rauid and rauid != acct):
                 continue
-            if res not in own_dynamics and not (VIDEO_ID.fullmatch(res) and acct and rauid == acct):
+            if res not in own_dynamics and not (rauid == acct and comment_href(res, cid)):
                 continue
             c_ts = float(row.get("created_at") or row.get("obs_at") or 0.0)
             _append(res, cid, str(row.get("root_id") or cid), auid, str(row.get("author_name") or "").strip(), str(row.get("text") or "").strip(), c_ts, float(row.get("obs_at") or c_ts or 0.0))
@@ -768,7 +765,7 @@ def observation_own_post_followups(
             if not COMMENT_ID.fullmatch(cid) or (acct and auid == acct) or cid in replied_ids:
                 continue
             dyn_id, bvid = str(p.get("dynamic_id") or "").strip(), str(p.get("bvid") or "").strip()
-            res = f"dynamic:{dyn_id}" if COMMENT_ID.fullmatch(dyn_id) and f"dynamic:{dyn_id}" in own_dynamics else (bvid if VIDEO_ID.fullmatch(bvid) else "")
+            res = f"dynamic:{dyn_id}" if COMMENT_ID.fullmatch(dyn_id) else (bvid if VIDEO_ID.fullmatch(bvid) else "")
             if not res:
                 continue
             c_ts = float(p.get("timestamp") or row.get("timestamp") or row.get("created_at") or 0.0)
@@ -973,6 +970,9 @@ __all__ = [
     "operation_control_provider",
     "operation_status_snapshot",
     "operations_facade",
+    "plan_picture",
+    "selected_action",
+    "single_action_request",
     "promote_observation_to_dynamic_draft",
     "propose_dynamic_edit",
     "queue_full_video",

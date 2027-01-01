@@ -11,6 +11,7 @@ from uuid import UUID
 
 from pydantic import Field, PrivateAttr, StringConstraints, model_validator
 
+from ...core.drawing import CreativeCall
 from ...core.models import StrictModel
 from ...operations.facade import OperationScheduleOptions
 from ...persona.characters.front_persona import without_address
@@ -50,7 +51,7 @@ _ROUTE_READ_ACTIONS = (
     "meme_gallery_status", "inspect_self_appearance",
 )
 _ROUTE_CHANGE_ACTIONS = (
-    "remember_event", "forget_memory",
+    "create_image", "remember_event", "forget_memory",
     "save_memory", "update_memory", "delete_memory",
     "live_preference", "live_handoff", "game_handoff", "dynamic", "edit_dynamic",
     "browse", "full_video", "start_operations", "schedule_operations", "stop", "resume_video", "inspect_video_frame",
@@ -200,7 +201,7 @@ class VideoSelection(StrictModel):
         return self
 
 
-TaskProfile = Literal["meme_harvest", "video_production", "article_creation", "media_inspection", "general_research"]
+TaskProfile = Literal["meme_harvest", "video_production", "article_creation", "media_inspection", "general_research", "comment_reply_draft"]
 
 
 class DelegationBrief(StrictModel):
@@ -256,9 +257,10 @@ class ChatIntent(StrictModel):
         "account_status", "operation_status", "web_lookup", "task_status", "agent_task", "steer_task", "cancel_task",
         "pause_task", "resume_task", "watch_goal",
         "workbench_capabilities", "meme_gallery_status", "inspect_self_appearance",
-        "outgoing_queue", "prepare_publication", "workshop_lookup", "recall_memory",
+        "create_image", "outgoing_queue", "prepare_publication", "workshop_lookup", "recall_memory",
         "configure_control",
     ]
+    creative_call: CreativeCall | None = Field(default=None,exclude_if=lambda value:value is None)
     publication_channel: Literal["dynamics", "comments", "messages"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
@@ -308,6 +310,7 @@ class ChatTurn(StrictModel):
     opened_artifact: OpenedArtifact | None = Field(default=None, exclude_if=lambda value: value is None)
     request_id: UUID
     message: Text
+    reply_to_message_id: str | None = Field(default=None, exclude_if=lambda value: value is None, pattern=r"^(?:assistant:)?[0-9a-fA-F-]{36}$")
     creative_goal_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     video_selection: VideoSelection | None = None
     intent: ChatIntent | None = None
@@ -324,7 +327,7 @@ class ChatTurn(StrictModel):
         if self.call_context and not self.call_scope:
             raise ValueError("通话消息须提供当前授权")
         if self.temporary and (
-            self.call_scope or self.opened_artifact or self.creative_goal_id or self.video_selection
+            self.reply_to_message_id or self.call_scope or self.opened_artifact or self.creative_goal_id or self.video_selection
             or self.intent and self.intent.action != "chat"
         ):
             raise ValueError("临时对话只接受聊天消息")
@@ -396,6 +399,7 @@ class TurnRoute(StrictModel):
         "clarify",
     ]
     action: str = "chat"
+    creative_call: CreativeCall | None = None
     topic: str = ""
     memory_content: str = ""
     memory_tags: list[str] = Field(default_factory=list)

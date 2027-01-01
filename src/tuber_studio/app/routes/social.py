@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from ...agent.social.models import (
     Challenge,
@@ -25,6 +25,7 @@ from ...agent.social.models import (
 from ...core.social import OwnerAuthorizationView
 from ..contact_wiring import reconcile_private_calls, sync_studio_incoming_calls_from_social
 from .control_sync import control_dependencies
+from .teahouse import register_tea_routes
 
 
 @contextmanager
@@ -139,6 +140,15 @@ def register_social_routes(app, runtime, require_admin):
         with _checked():
             return runtime.social.thread(key, before=before, after=after, topic=topic, limit=limit)
 
+    @router.get("/messages/{key}/image", response_class=Response)
+    async def creative_image_preview(key: str):
+        with _checked():
+            try:
+                image = runtime.social.preview_creative(key)
+            except LookupError:
+                raise HTTPException(404, "原创工件不存在") from None
+            return Response(content=image["content"], media_type=image["mime_type"], headers={"Cache-Control":"no-store"})
+
     @router.post("/conversations/{key}/challenge")
     async def social_challenge(key: str) -> Challenge:
         with _checked():
@@ -198,6 +208,7 @@ def register_social_routes(app, runtime, require_admin):
             await runtime.social.recheck(key)
             return runtime.social.overview()
 
+    register_tea_routes(router, runtime, _checked)
     app.include_router(router)
 
     @app.post(prefix + "/callbacks/{channel}", include_in_schema=False)

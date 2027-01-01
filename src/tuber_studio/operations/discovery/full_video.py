@@ -4,11 +4,13 @@ import asyncio
 import time
 from uuid import uuid4
 
+from ...core.errors import NativeCommentWithdrawn
 from ...core.meter import BrowsingBudgetDeferred
 from ...core.models import content_hash
 from ...core.turns import operation_lane
 from ...infra.inference.providers import public_error
 from ...infra.inference.video_vision import VideoPartText
+from ..channels.comments.timeline import record_withdrawal
 from ..kernel.caption_corrections import CORRECTED_VIDEOS, corrected_caption
 from ..kernel.context import agent_depth
 from ..kernel.evidence import (
@@ -633,7 +635,17 @@ async def _read_thread_pages(browsing, row, identity, metadata, comments, save):
             "root": progress["root"],
             "parent": progress["root"],
         }
-        context = await browsing._read(browsing.adapter.video_thread_page, target, page=progress["page"])
+        try:
+            context = await browsing._read(browsing.adapter.video_thread_page, target, page=progress["page"])
+        except NativeCommentWithdrawn as error:
+            browsing._check_round(row)
+            if error.account_id != str(row["account_id"]) or error.comment_id != progress["root"]:
+                raise
+            record_withdrawal(browsing.store, target, error.comment_id, error.account_id, progress["root"])
+            comments.setdefault("read_threads", []).append(progress["root"])
+            comments["threads"].pop(0)
+            save()
+            continue
         following = _check_page(context, progress["page"])
         browsing._check_round(row)
         _record_comments(browsing, row, identity, metadata, context)

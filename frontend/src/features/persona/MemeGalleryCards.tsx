@@ -240,7 +240,8 @@ export function InboxCard({
   const previewSrc = studioPath(
     item.preview_url || `/api/v1/persona/memes/inbox/${encodeURIComponent(item.item_id)}/preview`
   );
-  const handled = item.status === "ignored" || item.status === "rejected";
+  const withdrawn = item.status === "withdrawn";
+  const handled = withdrawn || item.status === "ignored" || item.status === "rejected";
 
   return (
     <article className={`meme-card ${styles.inboxCard}`} data-inbox-item={item.item_id}>
@@ -258,7 +259,7 @@ export function InboxCard({
         <StatusPill
           tone={handled ? "neutral" : "amber"}
           label={
-            handled ? (item.status === "ignored" ? "已忽略" : "已禁止")
+            handled ? (withdrawn ? "来源已撤回" : item.status === "ignored" ? "已忽略" : "已禁止")
               : item.status === "pending_vision"
               ? "等待视觉打标"
               : item.ai_tagged === false || item.ai_tagged === 0
@@ -370,10 +371,20 @@ export function InboxCard({
         {INTERACTION_FIELDS.map(([field, label]) => (
           <label key={field}>
             {label}
-            <textarea rows={2} maxLength={200} value={draft.interaction_labels[field]} disabled={busy}
-              onChange={(event) => onChangeDraft(item.item_id, {
-                interaction_labels: { ...draft.interaction_labels, [field]: event.target.value },
-              })} />
+            {field === "standalone_response" ? (
+              <select value={draft.interaction_labels[field]} disabled={busy}
+                onChange={(event) => onChangeDraft(item.item_id, {
+                  interaction_labels: { ...draft.interaction_labels, [field]: event.target.value },
+                })}>
+                <option value="">待标注</option><option value="yes">可单图表达</option>
+                <option value="no">需要附文字</option><option value="unknown">不确定</option>
+              </select>
+            ) : (
+              <textarea rows={2} maxLength={200} value={draft.interaction_labels[field]} disabled={busy}
+                onChange={(event) => onChangeDraft(item.item_id, {
+                  interaction_labels: { ...draft.interaction_labels, [field]: event.target.value },
+                })} />
+            )}
           </label>
         ))}
         <label>
@@ -393,7 +404,7 @@ export function InboxCard({
       </div>}
 
       <div className={`actions ${styles.cardActions}`}>
-        {handled ? <button type="button" disabled={busy} onClick={() => void onAction(item, "restore")}>撤销处理</button> : <>
+        {withdrawn ? <span className="hint">旧许可失效，须由来源新修订重新核对。</span> : handled ? <button type="button" disabled={busy} onClick={() => void onAction(item, "restore")}>撤销处理</button> : <>
         <button
           type="button"
           className="primary"

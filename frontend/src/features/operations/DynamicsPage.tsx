@@ -270,7 +270,7 @@ export function DynamicsPage({ route }: { route: ParsedRoute }) {
   );
 
   // Initial load & character/account scoped refresh
-  const activeScopeKey = `${sysStatus?.character?.id || ""}:${control.status?.account_id || ""}`;
+  const activeScopeKey = `${sysStatus?.character?.id || ""}:${sysStatus?.character?.version ?? ""}:${control.status?.account_id || ""}`;
   useEffect(() => {
     if (!routePostId) return;
     let active = true;
@@ -287,6 +287,7 @@ export function DynamicsPage({ route }: { route: ParsedRoute }) {
     return () => { active = false; };
   }, [routePostId, activeScopeKey]);
   useEffect(() => {
+    setPolicy(null);
     void refreshDynamics({ force: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeScopeKey]);
@@ -540,6 +541,7 @@ export function DynamicsPage({ route }: { route: ParsedRoute }) {
         <section className="panel" data-dynamic-policy-panel="">
           <h2>动态自主发布规则</h2>
           <DynamicPolicyForm
+            key={activeScopeKey}
             policy={policy}
             character={sysStatus?.character}
             loadError={policyLoadError}
@@ -893,6 +895,17 @@ export function DynamicsPage({ route }: { route: ParsedRoute }) {
                   busy={busy}
                   setMemePickerOpen={setMemePickerOpen}
                   submitPostReview={submitPostReview}
+                  setBusy={setBusy}
+                  onOriginalSaved={async () => {
+                    setActionError("");
+                    setActionStatus("已将原图附在本次草稿。请检查后重新审核。");
+                    await refreshDynamics({ force: true });
+                  }}
+                  onOriginalError={(message) => {
+                    setActionStatus("");
+                    setActionError(message);
+                    emitNotice(message, true);
+                  }}
                 />
 
                 {activePost.continuation && (

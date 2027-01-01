@@ -19,7 +19,7 @@ from ...core.store import dump
 from ...core.time import day_bounds
 from ...infra.web_client.fetch import fetch_excerpt
 from ...infra.web_client.search import search_public_web
-from ...operations.facade import business_timezone, heartbeat_pulse_snapshot
+from ...operations.facade import business_timezone, heartbeat_pulse_snapshot, history_scope
 from .bus import AgentEventBus, HeartbeatEvent
 from .digest import build_daily_digest_event, build_daily_digest_view, persist_daily_digest
 from .observation_hook import observation_heartbeat_events, record_observation_surfacing
@@ -945,13 +945,16 @@ class HeartbeatService:
         now = float(self._clock())
         policy = self.policy()
         char_id = str(self._current_character().get("id") or "")
+        browsing = self._current_browsing()
+        account_id = str((history_scope(browsing)[0] if browsing is not None else "") or "")
         snap = self._last_snapshot
-        if snap is None and self._current_browsing() is not None:
+        if str((snap or {}).get("account_id") or "") != account_id:
+            snap = None
+        if snap is None and browsing is not None:
             try:
-                snap = heartbeat_pulse_snapshot(self._current_browsing(), store=self.store)
+                snap = heartbeat_pulse_snapshot(browsing, store=self.store)
             except Exception:
                 snap = None
-        account_id = str((snap or {}).get("account_id") or "")
         persisted = self.state_store.load_state(char_id, account_id)
         fault_events = (
             list(
@@ -965,7 +968,7 @@ class HeartbeatService:
         eval_res = {"fault_events": fault_events, "attention_events": []}
         latest_pulse = next(
             (
-                p for p in self.list_pulses(limit=20, character_id=char_id)
+                p for p in self.list_pulses(limit=20, character_id=char_id, account_id=account_id)
                 if isinstance(p.get("payload"), dict) and p["payload"].get("daily_digest") is not None
             ),
             None,

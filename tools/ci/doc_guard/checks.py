@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import get_args
 
 from .contracts import registered_routes
-from .markdown import Document, parse, resolve
+from .markdown import Document, inline_parts, parse, parser, resolve
 
 ROOT = Path(__file__).resolve().parents[3]
 POLICY = tomllib.loads(Path(__file__).with_name("policy.toml").read_text("utf-8"))
@@ -53,6 +53,39 @@ def check_handoff(doc, sections):
         yield f"{doc.path}: keep one handoff with the configured sections, move old runs to evidence"
 
 
+def check_deployment(path, source, handoff, marker):
+    """One machine-readable deployment identity. Plans point at the handoff instead of mirroring it."""
+    tags = []
+    linked = False
+    opening = None
+    paragraph = False
+    for token in parser().parse(source):
+        if token.type == "paragraph_open":
+            paragraph = True
+        elif token.type == "paragraph_close":
+            paragraph = False
+        if token.type == "inline" and paragraph and opening is None:
+            opening = "".join(item.content for item in token.children if item.type in {"text", "code_inline"})
+        for part in inline_parts([token]):
+            if part.type in {"html_block", "html_inline"}:
+                tags.extend(re.findall(r"<!--\s*" + re.escape(marker) + r"\b(.*?)-->", part.content, re.S))
+            if part.type == "link_open":
+                target = resolve(path, part.attrGet("href") or "")
+                linked |= bool(target and target[0] == handoff)
+    if path != handoff:
+        if tags or not linked:
+            yield f"{path}: link to {handoff} and keep {marker} only in the handoff"
+        return
+    revision = r"[a-f0-9]{7,40}"
+    value = re.fullmatch(r"\s*:\s*(" + revision + r")\s*", tags[0]) if len(tags) == 1 else None
+    if not value:
+        yield f"{path}: expected one <!-- {marker}: <commit> --> marker"
+        return
+    first = re.search(r"(?<![a-zA-Z0-9])" + revision + r"(?![a-zA-Z0-9])", opening or "")
+    if not first or first.group() != value.group(1):
+        yield f"{path}: first paragraph revision must match {marker}"
+
+
 def check_domains(doc, expected, heading):
     actual = {
         name
@@ -94,7 +127,10 @@ def check(root: Path, files: set[str], routes, domains, policy=POLICY):
     docs: dict[str, Document] = {}
     for path in sorted(files):
         if matches(path, config["roots"]):
-            docs[path] = parse(path, (root / path).read_text("utf-8-sig"))
+            source = (root / path).read_text("utf-8-sig")
+            docs[path] = parse(path, source)
+            if config.get("deployment_marker") and path in (config["handoff"], *config["plans"]):
+                yield from check_deployment(path, source, config["handoff"], config["deployment_marker"])
     for path in (config["index"], config["handoff"], config["architecture"], *config["plans"]):
         if path not in docs:
             yield f"{path}: missing required document"

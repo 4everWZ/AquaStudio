@@ -29,6 +29,7 @@ from ...core.editorial import VideoMode as VideoMode
 from ...core.models import StrictModel
 from ...core.replay import ClipSpan
 from ...core.validation import linked
+from ...core.video_motion import MotionScene
 from ...infra.inference.validation import validate_image
 from ...infra.web_client.fetch import MAX_URL, fetch_excerpt, public_https_address, public_ip
 from ...persona.memory.observations import ObservationLedger
@@ -36,12 +37,12 @@ from ...persona.memory.observations import ObservationLedger
 ALL_TEMPLATES: tuple[str, ...] = (
     "TitleCard", "CodeWalkthrough", "ChartCompare", "MemeCutaway", "QuoteSpotlight",
     "TimelineSummary", "ChapterBumper", "ArchitectureFlow", "UIShowcase", "KineticStatement",
-    "SocialThreadCard", "UpdateSpotlight",
+    "SocialThreadCard", "UpdateSpotlight", "MotionScene",
 )
 TemplateId = Literal[
     "TitleCard", "CodeWalkthrough", "ChartCompare", "MemeCutaway", "QuoteSpotlight",
     "TimelineSummary", "ChapterBumper", "ArchitectureFlow", "UIShowcase", "KineticStatement",
-    "SocialThreadCard", "UpdateSpotlight",
+    "SocialThreadCard", "UpdateSpotlight", "MotionScene",
 ]
 PublicSourceKind = Literal[
     "watched_video", "public_incident", "operator_topic", "web_research",
@@ -129,6 +130,7 @@ class SceneVisualProps(StrictModel):
     thread_items: list[SocialThreadItem] = Field(default_factory=list, max_length=6)
     before_after: list[BeforeAfterItem] = Field(default_factory=list, max_length=4)
     spotlight_points: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]] = Field(default_factory=list, max_length=6)
+    motion: MotionScene | None = None
     extra_props: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("uploaded_image_file", "uploaded_video_file")
@@ -188,8 +190,12 @@ class VideoSceneSpec(StrictModel):
 
     @model_validator(mode="after")
     def validate_audio(self):
-        if bool(self.original) == bool(self.lines):
-            raise ValueError("每个分镜须选择原声片段或讲述台词，两者不能同时设置")
+        if self.original and (self.lines or self.visual_props.motion):
+            raise ValueError("原声片段不能同时设置讲述或替换原画的动效")
+        if not self.original and not self.lines and not self.visual_props.motion:
+            raise ValueError("分镜须有原声、讲述或显式时长的动效")
+        if bool(self.visual_props.motion) != (self.template == "MotionScene"):
+            raise ValueError("动效图层与 MotionScene 模板须成对使用")
         if self.original and (self.visual_props.uploaded_video_file or self.visual_props.uploaded_image_file):
             raise ValueError("原声分镜不能替换高光原画")
         return self
@@ -471,7 +477,7 @@ def build_aqua_video_planner_intent(
         "- 关键台词可在 emphasis 填入 1~2 个必须直接出自该句 text 原文的亮眼关键词，用于 B 站综艺花字高亮；\n"
         "- 请为每一镜的 visual_props.meme_asset_id 从 available_memes 中挑选【互不重复】的表情包/动图，并给每句分配丰富的 avatar_cue（curious/thinking/surprised/cheerful/proud/calm）；\n"
         f"{extra_block}"
-        f"- 可用模板严格限于 {tpl_list}；严禁写可执行代码或引用私人记忆与私信。"
+        f"- 可用模板严格限于 {tpl_list}；MotionScene 可用显式时长、camera、layers、分组、关键帧、遮罩、数据与 sounds 表达自由分镜，仅引用本任务已登记公开媒体文件。动作由绝对时间轴复现，不将镜头等同于一张字卡；静默动效可令 lines 为空。严禁写可执行代码或引用私人记忆与私信。"
     )
 
 
@@ -677,6 +683,8 @@ def stage_remotion_scaffold(studio_dir: Path, project_dir: Path) -> None:
         for filename in ("package.json", "package-lock.json", "remotion.config.ts", "tsconfig.json"):
             if (source := studio_dir / filename).is_file():
                 shutil.copyfile(source, project_dir / filename)
+        if (studio_dir / "tools").is_dir():
+            shutil.copytree(studio_dir / "tools", project_dir / "tools", dirs_exist_ok=True)
         return
     _write_json(project_dir / "package.json", _REMOTION_PACKAGE_JSON)
     for filename, content in (
@@ -898,6 +906,8 @@ def collect_scene_public_texts(scene: VideoSceneSpec, *, hub: Any = None) -> lis
         out.extend((step.title, step.code_snippet))
     for reg in vp.ui_focus_regions:
         out.append(reg.label)
+    if vp.motion:
+        out.extend(vp.motion.public_texts())
     out.extend((hub or get_video_plugin_hub()).collect_plugin_public_texts(scene))
     for line in scene.lines:
         out.extend((line.text, *line.emphasis, *([line.visual_focus] if line.visual_focus else ()), *([line.highlight_code] if line.highlight_code else ())))

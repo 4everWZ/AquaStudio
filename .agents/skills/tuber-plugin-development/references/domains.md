@@ -34,7 +34,7 @@
 
 ### 媒体与素材
 
-共用图库 asset_id、来源/许可、原始字节、内容完整性与使用范围。Push/Pull 只归一化真实候选，交给 `MemeHarvester.ingest_candidate()` 等现有入口审核。记录作者、原始出处和修订，动态图采样覆盖动作全过程，保留人工修订和相似冷却。生图后端提交、轮询、取回、取消及健康报告走统一 receipt/asset 工作流；生成品来源、角色参考和临时资源的验证仍由上层持有。模板在主 manifest 中声明 composition ID、预设、props schema 和槽位；核心 Remotion 规划依据 manifest 选择并查询媒体与音轨插件。参见 `docs/specs/operations/memes.md`、`generated-images.md`、`video-production.md`。
+共用图库 asset_id、来源/许可、原始字节、内容完整性与使用范围。Push/Pull 只归一化真实候选，交给 `MemeHarvester.ingest_candidate()` 等现有入口审核。记录作者、原始出处和修订，动态图采样覆盖动作全过程，保留人工修订和相似冷却。生图后端提交、轮询、取回、取消及健康报告走统一工件与回执工作流；生成品来源、角色参考和临时资源的验证仍由上层持有。共享投递回执不等于共享使用权：原稿工件绑定原账号、角色、草稿或会话，图库 asset_id 另须独立用途授权。改动媒体入口时沿原件登记、预览、审核、提交及撤权实测一次性附件与显式入库的正反路径；隔离夹具的许可不能当作号主授权。模板在主 manifest 中声明 composition ID、预设、props schema 和槽位；核心 Remotion 规划依据 manifest 选择并查询媒体与音轨插件。参见 `docs/specs/operations/memes.md`、`generated-images.md`、`video-production.md`。
 
 ### 观察、记忆与能力需求
 

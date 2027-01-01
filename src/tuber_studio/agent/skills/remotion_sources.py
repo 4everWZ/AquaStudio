@@ -8,8 +8,10 @@ import json
 from pathlib import Path
 
 from ...core.models import content_hash
+from ...operations.facade import history_scope
 from ...persona.home.ledger import HomeConflict
 from ...persona.home.models import HomeTarget
+from ...persona.memory.account_feedback import current_feedback_scope
 from ...persona.memory.observations import ObservationLedger
 from ...persona.memory.projection import validate_memory_projection
 from . import remotion_assets as assets
@@ -23,6 +25,8 @@ def check_observations(store, sources, *, character_id, account_id=None):
         item = ObservationLedger.lookup(store, src.source_id)
         if (not item or item["scope"] != "public" or item["archived"] or item["fictional"]
                 or item["kind"] == "fictional_story"
+                or not current_feedback_scope(item, account_id, character_id)
+                or item["kind"] == "own_post_followup" and not item["evidence"].get("account_feedback_verified")
                 or item["character_id"] not in ("", character_id)
                 or account_id is not None and item["account_id"] not in ("", account_id)):
             raise ValueError("观察来源不可用或未获准公开，请重新选择素材")
@@ -141,9 +145,13 @@ class VideoSourceMixin:
         if account_id and account_id != self._account_id():
             raise ValueError("当前登录账号与视频任务绑定账号不一致")
 
+    def _observation_account(self):
+        browsing = self._browsing_service()
+        return str((history_scope(browsing)[0] if browsing is not None else "") or "")
+
     def _check_memory(self, job_id, plan):
         check_observations(self.store, plan.sources, character_id=self._current_character()["id"],
-                           account_id=self._account_id())
+                           account_id=self._observation_account())
         row = self.store.one("SELECT audit FROM remotion_source_audits WHERE job_id=?", (job_id,))
         audit = json.loads(row["audit"]) if row else {}
         if memory_ids(plan.sources) - audit.get("public_saved", {}).get("items", {}).keys():
@@ -175,6 +183,12 @@ class VideoSourceMixin:
                 raise ValueError("旧工程缺少图库授权记录，请重新生成工程")
         else:
             check_visual_bindings(self._meme_catalog(), job["character_id"], visuals)
+        if any(s.visual_props.motion for s in plan.scenes):
+            from .remotion_motion import bound_motion_assets
+            directory = assets.resolve_controlled_job_dir(self.renders_root, job)
+            actual = bound_motion_assets(plan, self.list_job_uploads(job), directory / "public")
+            if actual != manifest.get("motion_assets"):
+                raise ValueError("原动效媒体已变化，请重新生成工程")
         originals = self._bind_originals(plan)
         saved = {
             scene["scene_id"]: {k: v for k, v in scene["original"].items() if k not in {"video_file", "stamp"}}

@@ -504,7 +504,7 @@ def test_cinematic_http_routes_pitch_upload_video_capture_and_visual_review(sett
         job_id = plan_res.json()["job_id"]
         assert "editorial_fit" in plan_res.json()
 
-        patch_res = client.patch(f"/api/v1/operations/videos/{job_id}/plan", json={"duration_preset": "deep_dive"})
+        patch_res = client.patch(f"/api/v1/operations/videos/{job_id}/plan", json={"expected_revision": plan_res.json()["job"]["revision"], "duration_preset": "deep_dive"})
         assert patch_res.status_code == 200
         assert patch_res.json()["job"]["plan"]["duration_preset"] == "deep_dive"
 

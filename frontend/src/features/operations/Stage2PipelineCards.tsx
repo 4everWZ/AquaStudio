@@ -114,6 +114,8 @@ export function Stage2PipelineCards({
   const commentCooldownActive = Boolean(
     commentCooldownUntil && commentCooldownUntil > Date.now() / 1000
   );
+  const platformCommentRestricted = Boolean(status?.platform_comment_restricted);
+  const platformCommentCooldown = (status?.platform_comment_cooldown_until ?? 0) > Date.now() / 1000;
   const visibilityRisk = status?.visibility_risk ?? null;
   const showVisibilityRisk = Boolean(visibilityRisk && (visibilityRisk.active || visibilityRisk.streak > 0));
   const recentVisibilityHistory = visibilityRisk && !visibilityRisk.active && visibilityRisk.streak >= visibilityRisk.threshold;
@@ -297,24 +299,30 @@ export function Stage2PipelineCards({
             : "只核对原提交，不会重复发送。其他探索和互动仍按排班、授权与额度进行。"}
         </p>
       )}
-      {(showVisibilityRisk || commentCooldownActive) && (
+      {(showVisibilityRisk || commentCooldownActive || platformCommentRestricted) && (
         <div
           className="feature-note"
-          role={visibilityRisk?.active || commentCooldownActive ? "alert" : "status"}
+          role={visibilityRisk?.active || commentCooldownActive || platformCommentRestricted ? "alert" : "status"}
           data-visibility-risk-alert={visibilityRisk?.active ? "active" : undefined}
           data-comment-cooldown={commentCooldownActive ? "active" : undefined}
           style={{ marginBottom: 12 }}
         >
           <strong>
-            {visibilityRisk?.active
+            {platformCommentRestricted
+              ? "平台明确限制该账号评论"
+              : platformCommentCooldown
+                ? "平台评论限流中"
+                : visibilityRisk?.active
               ? "发评风控保护已触发"
               : commentCooldownActive
                 ? "评论发送冷却中"
                 : recentVisibilityHistory ? "最近评论可见性记录" : "发评可见性异常观察中"}
           </strong>
           {" · "}
-          {visibilityRisk?.reason ? safeMessage(visibilityRisk.reason) : "评论通道因平台频控或风控暂缓提交"}
-          {commentCooldownActive && commentCooldownUntil
+          {platformCommentRestricted ? "程序化评论保留待审核，待确认解除"
+            : platformCommentCooldown ? "所有程序化评论提交暂缓"
+            : visibilityRisk?.reason ? safeMessage(visibilityRisk.reason) : "本地评论发送冷却"}
+          {!platformCommentRestricted && commentCooldownActive && commentCooldownUntil
             ? `（预计 ${new Date(commentCooldownUntil * 1000).toLocaleString("zh-CN")} 恢复评论发送）`
             : ""}
           {visibilityRisk?.active ? " · 发布权限不变，到期后按届时权限和运营时段执行" : ""}

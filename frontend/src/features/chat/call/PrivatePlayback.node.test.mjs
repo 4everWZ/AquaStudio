@@ -233,3 +233,24 @@ test("live subtitles follow output audio clock and clear immediately on barge-in
   assert.equal(player.activeSubtitle(), "");
   assert.equal(subtitles.at(-1), "");
 });
+
+
+test("resident and destructive interrupts reject old response audio, not the next response", () => {
+  for (const newEpoch of [4, 5]) {
+    const { player, present, receipts } = playbackFixture();
+    const pcm = new Int16Array(800).fill(8192);
+    enqueue(player, "A", 4, pcm);
+    assert.deepEqual(player.queue.map((span) => span.response), ["A"]);
+    player.event({ type: "response.done", response_id: "A", response: { id: "A", status: "cancelled" }, epoch: 4 });
+    assert.equal(player.queue.length, 0);
+    enqueue(player, "A", 4, pcm);
+    assert.equal(player.queue.length, 0);
+    enqueue(player, "B", newEpoch, pcm);
+    enqueue(player, "A", 4, pcm);
+    assert.deepEqual(player.queue.map((span) => span.response), ["B"]);
+    present(1.05);
+    player.acknowledge();
+    assert.ok(player.speechRms() > 0);
+    assert.equal(receipts.at(-1).response_id, "B");
+  }
+});

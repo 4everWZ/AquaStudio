@@ -4,6 +4,7 @@ import json
 import math
 import re
 
+from ....core.comment_lifecycle import comment_withdrawn
 from ....core.models import content_hash
 from ....infra.platforms.bilibili.urls import comment_href, inline_video_ids, video_link_id
 from ....persona.context.subtitles import timestamp
@@ -153,7 +154,8 @@ def public_reads(store, account, character, bound_ids, query=None):
         "OR 'comment:'||t.resource||':'||t.comment_id IN (SELECT value FROM json_each(?)))",
         (account, character, account, character, *comment_args, account, character, json.dumps(bound_ids), json.dumps(bound_ids)),
     ):
-        if not row["text"] or not (href := comment_href(row["resource"], row["comment_id"])):
+        if (not row["text"] or not (href := comment_href(row["resource"], row["comment_id"]))
+                or comment_withdrawn(store, account, row["resource"], row["root_id"], row["comment_id"])):
             continue
         yield row["observed_at"], {
             "id": f"comment:{row['resource']}:{row['root_id']}:{row['comment_id']}", "type": "public_comment", "read_state": "comment_only",
@@ -164,10 +166,17 @@ def public_reads(store, account, character, bound_ids, query=None):
         }
 
 
+def reply_source_withdrawn(store, account, resource, root, receipt_id, source_id):
+    return any(comment_withdrawn(store, account, resource, root, native_id) for native_id in (receipt_id, source_id))
+
+
 def dynamic_model_material(source, *, comment_texts=()):
-    return model_material(source, comment_texts=comment_texts) | {
+    material = model_material(source, comment_texts=comment_texts)
+    if source.get("type") == "public_life_event":
+        material.pop("observed_at", None)
+    return material | {
         key: source[key]
-        for key in ("video", "title", "read_state", "original_author", "original_material_kind", "reply_account_uid", "observation_kind")
+        for key in ("video", "title", "read_state", "original_author", "original_material_kind", "reply_account_uid", "observation_kind", "public_upgrade", "own_life_event", "account_feedback_verified", "publication_origin")
         if key in source
     }
 
@@ -265,6 +274,50 @@ def _representative_links(pairs, *, caption=""):
         if previous is None or (video and "#reply" in url and "#reply" not in previous[1]):
             selected[key] = (source_id, url)
     return list(selected.values())
+
+
+def public_evidence_sources(sources, points):
+    """Render the evidence used by the caption, not every source seen while drafting.
+
+    Existing drafts without point bindings keep their explicit selection.
+    The original sources and full comment threads remain available for audit.
+    """
+    if not points:
+        return list(sources)
+    ids = {identity for point in points for identity in point.get("source_ids", ())}
+    public = []
+    for source in sources:
+        if source["id"] in ids:
+            public.append(source)
+        elif source.get("closeout_id"):
+            events = [event for event in source.get("events", ()) if event["id"] in ids]
+            if events:
+                public.append(source | {"events": events,
+                                        "references": [ref for ref in source.get("references", ()) if ref["id"] in ids]})
+    return public
+
+
+def public_card_sources(sources, presentation):
+    """Project the external references chosen for the reader, independently of recall.
+
+    An explicitly chosen set of external links selects the works that should be
+    illustrated. Keep all point-bound anchors in those works. New drafts for which
+    the model did not pick external links use all point evidence; the default
+    two-link display does not cap their comment card.
+    """
+    presentation = presentation or {}
+    points = presentation.get("points")
+    evidence = public_evidence_sources(sources, points)
+    visible = presentation.get("card_source_ids", presentation.get("link_source_ids"))
+    if not points or visible is None:
+        return evidence
+    visible_ids = set(visible)
+    if "card_source_ids" in presentation:
+        return [source for source in evidence if source["id"] in visible_ids]
+    videos = {video_link_id(url) for source in evidence if source["id"] in visible_ids
+              for url in source_links(source)} - {None}
+    return [source for source in evidence if source["id"] in visible_ids
+            or any(video_link_id(url) in videos for url in source_links(source))]
 
 
 def default_link_source_ids(sources, source_ids=None):

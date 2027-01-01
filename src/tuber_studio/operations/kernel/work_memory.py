@@ -28,8 +28,9 @@ def project_work_memory(engine, row, character, bound):
         bound["unified_public_memories"] = [item["content"] for item in projection.context_items]
     if target.get("bvid") and (root_id or source.get("comment_id")):
         bound["own_public_experiences"] = memory.context(
-            character, video_id=target["bvid"], thread_id=root_id, comment_id=source.get("comment_id")
+            character, video_id=target["bvid"], thread_id=root_id, comment_id=source.get("comment_id"), account_id=scope[0]
         )
+    legacy_refs = memory.current_highlight_references(bound.get("own_public_experiences", []))
     memories = []
     if root_id and row.get("account_id"):
         resource_key = engine._channel("resource_key")
@@ -56,5 +57,6 @@ def project_work_memory(engine, row, character, bound):
             "memory_channel": "comment",
             "memory_preference_revision": projection.revision,
             "organized_memory": [memory.organized_reference(item) for item in memories],
+            "daily_highlights": legacy_refs,
         }
     return bound

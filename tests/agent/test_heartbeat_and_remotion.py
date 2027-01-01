@@ -633,13 +633,17 @@ def test_remotion_openai_tool_schemas_and_task_runtime(settings, tmp_path):
             "plan_video_script",
             "generate_remotion_project",
             "render_remotion_video",
+            "prepare_video_metadata", "save_video_metadata",
             "stage_or_publish_bilibili_video",
+            "video_workspace",
         ]
         assert [t["name"] for t in resp_tools] == [
             "plan_video_script",
             "generate_remotion_project",
             "render_remotion_video",
+            "prepare_video_metadata", "save_video_metadata",
             "stage_or_publish_bilibili_video",
+            "video_workspace",
         ]
 
         plan_res = await execute_remotion_tool(skill, "plan_video_script", json.dumps({"topic": "工具调度端到端"}))

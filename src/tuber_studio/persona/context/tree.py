@@ -472,8 +472,8 @@ def fork_comment_floor_branch(
     if sanitized_extra:
         header.append("楼层上下文：" + json.dumps(sanitized_extra, ensure_ascii=False, separators=(",", ":")))
     header.append(
-        "说明：下面按时间顺序列出本楼对话。你本人此前确认发出的回复会作为 assistant 轮次；"
-        "同账号发言可能由号主手动发布，执笔人未确认。承接原话和新追问，避免重复作答、冒认经历或透露代发情况。"
+        "说明：下面按时间顺序列出本楼对话。只有已核验自主送达的角色发言作为 assistant 轮次；"
+        "号主手动提交及执笔未确认的同账号发言作为 user 轮次，不冒认自己写过。承接原话和新追问，避免重复作答、冒认经历或透露代发情况。"
     )
     messages.append({"role": "user", "content": "\n".join(header)})
 

@@ -6,6 +6,7 @@ RUN corepack enable && corepack prepare pnpm@10.28.1 --activate
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY frontend ./
+COPY remotion-studio/src /build/remotion-studio/src
 RUN pnpm build
 
 FROM node:24-bookworm-slim AS songs
@@ -29,19 +30,19 @@ RUN apt-get update \
 WORKDIR /opt/tuber
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project --no-cache
-COPY LICENSE ./
-COPY src ./src
+COPY --chmod=u=rwX,go=rX LICENSE ./
+COPY --chmod=u=rwX,go=rX src ./src
 COPY --from=web-build /build/src/tuber_studio/web_dist ./src/tuber_studio/web_dist
-COPY config ./config
-COPY assets ./assets
-COPY components/song_requests/helper.cjs components/song_requests/matching.cjs ./components/song_requests/
+COPY --chmod=u=rwX,go=rX config ./config
+COPY --chmod=u=rwX,go=rX assets ./assets
+COPY --chmod=u=rwX,go=rX components/song_requests/helper.cjs components/song_requests/matching.cjs ./components/song_requests/
 COPY --from=remotion-studio /usr/local/bin/node /usr/local/bin/node
 COPY --from=remotion-studio /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 COPY --from=songs /songs/node_modules ./components/song_requests/node_modules
 COPY --from=remotion-studio /remotion-studio ./remotion-studio
-COPY deploy/omni/core_entrypoint.py deploy/omni/check_batch.py ./
+COPY --chmod=u=rwX,go=rX deploy/omni/core_entrypoint.py deploy/omni/check_batch.py ./
 
 ENV PATH="/opt/tuber/.venv/bin:$PATH" \
     PYTHONPATH="/opt/tuber/src" \
@@ -60,7 +61,7 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN python -m playwright install --with-deps --only-shell chromium \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o 65532 -g 65532 -m 0700 /run/tuber-reading
-COPY deploy/omni/reading-worker/server.py /opt/tuber/reading_server.py
+COPY --chmod=u=rwX,go=rX deploy/omni/reading-worker/server.py /opt/tuber/reading_server.py
 
 FROM reader-runtime AS reading-worker
 ENV TUBER_READING_BROWSER_CHANNEL=chromium-headless-shell HOME=/tmp
@@ -72,9 +73,9 @@ FROM reader-runtime AS workstation
 RUN apt-get update \
     && apt-get install -y --no-install-recommends nginx-light \
     && rm -rf /var/lib/apt/lists/*
-COPY deploy/omni/workstation.nginx.template deploy/omni/workstation_edge.py ./
+COPY --chmod=u=rwX,go=rX deploy/omni/workstation.nginx.template deploy/omni/workstation_edge.py ./
 # Importable by the operator's signed-in Wechaty host in the same network namespace.
-COPY connectors/wechaty/bridge.mjs connectors/wechaty/journal.mjs ./connectors/wechaty/
+COPY --chmod=u=rwX,go=rX connectors/wechaty/bridge.mjs connectors/wechaty/journal.mjs ./connectors/wechaty/
 USER 65532:65532
 
 # The default target remains the workbench used by app-compose.yml.

@@ -14,6 +14,8 @@ from tuber_studio.core.inbound import InboundKind
 from tuber_studio.core.social import Inbound, Webhook
 
 from ..social_http import required
+from .visual import native_visuals
+from .visual import stamp as visual_stamp
 from .voice import proof, voice_source
 
 _MEMBERSHIP = {
@@ -83,7 +85,10 @@ def _event(payload: dict) -> Inbound | None:
         and attachments[0].get("content_type") == "voice"
         and (message_type == 0 or (message_type == 103 and bool(scene.get("ref_msg_idx"))))
     )
+    visuals, visual_sources = native_visuals(attachments) if origin in (InboundKind.USER, InboundKind.GROUP) and not voice else ([], [])
     context = {"msg_id": message_id, "msg_idx": index, "peer": peer, "group": group}
+    if visuals:
+        context["visual_sources"] = visual_sources
     if voice:
         context["voice_source"] = voice_source(attachments[0])
     return Inbound(
@@ -95,12 +100,13 @@ def _event(payload: dict) -> Inbound | None:
         name=author.get("member_nickname") or author.get("username") or "",
         text="" if voice else data.get("content") or "",
         voice=voice,
+        visuals=visuals,
         mentioned=mentioned,
         quote=scene.get("ref_msg_idx", ""),
         # Preserve an original native voice message; the domain separately gates
         # voice transcripts from owner-command handling.
         forwarded=bool(
-            (attachments and not voice)
+            (attachments and not voice and not (visuals and len(visuals) == len(attachments)))
             or message_type not in (0, 103)
             or (message_type == 103 and not scene.get("ref_msg_idx"))
         ),
@@ -142,6 +148,8 @@ def verify(session: dict, headers: dict[str, str], body: bytes) -> Webhook:
         event = _event(payload)
         if event and event.voice:
             event.context["voice_source"]["proof"] = proof(session, event.context)
+        if event and event.visuals:
+            event.context["visual_proof"] = visual_stamp(session, event.context)
     except InvalidSignature:
         return denied
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):

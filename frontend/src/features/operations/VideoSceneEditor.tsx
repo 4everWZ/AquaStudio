@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { apiGet, studioPath } from "@/shared/api/client";
 import { errorMessage } from "@/shared/lib/errors";
 import type { components } from "@/shared/api/schema";
 import type { VideoJobRecord, VideoSceneSpec } from "./videoStudioTypes";
+
+const VideoMotionEditor=lazy(()=>import("./VideoMotionEditor"));
 
 type ReplayStatus = components["schemas"]["ReplayStatus"];
 type Original = NonNullable<VideoSceneSpec["original"]>;
@@ -39,20 +41,25 @@ function OriginalPreview({ original, clips }: { original: Original; clips?: Repl
   );
 }
 
-export function VideoSceneEditor({ job, busy, affected, onSave }: {
+export function VideoSceneEditor({ job, busy, affected, onSave, audioPacks = [] }: {
   job: VideoJobRecord;
   busy: boolean;
   affected: string[];
-  onSave: (scenes: VideoSceneSpec[]) => Promise<void>;
+  audioPacks?: {id:string;name:string}[];
+  onSave: (scenes: VideoSceneSpec[],audio:{bgm_enabled?:boolean;audio_pack_id?:string|null}) => Promise<void>;
 }) {
   const originalScenes = job.plan?.scenes || [];
   const [scenes, setScenes] = useState(originalScenes);
+  const [bgm,setBgm]=useState(job.plan?.bgm_enabled??true);
+  const [pack,setPack]=useState(job.plan?.audio_pack_id??"");
   const [preview, setPreview] = useState<string | null>(null);
   const [replay, setReplay] = useState<ReplayStatus>();
   const [readError, setReadError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [references,setReferences] = useState<{source:string;revision:string;cards:{id:string;category:string;summary:string;styles:{id:string;label:string}[]}[]} | null>(null);
+  useEffect(()=>{const request=new AbortController();apiGet("/api/v1/operations/videos/motion-references",{signal:request.signal}).then(x=>setReferences(x as typeof references)).catch(()=>{});return ()=>request.abort();},[]);
   const hasOriginal = scenes.some((scene) => !!scene.original);
-  const dirty = JSON.stringify(scenes) !== JSON.stringify(originalScenes);
+  const dirty = JSON.stringify(scenes) !== JSON.stringify(originalScenes) || bgm !== (job.plan?.bgm_enabled??true) || pack !== (job.plan?.audio_pack_id??"");
   useEffect(() => {
     if (!hasOriginal) return;
     const request = new AbortController();
@@ -97,6 +104,7 @@ export function VideoSceneEditor({ job, busy, affected, onSave }: {
         <strong>镜头编排与原声裁切</strong>
         <span className="hint">{scenes.length} 镜</span>
       </div>
+      <div className="actions"><label><input type="checkbox" checked={bgm} disabled={disabled} onChange={e=>setBgm(e.target.checked)}/>启用BGM</label><label>本地音轨包<select aria-label="编辑本地音轨包" value={pack} disabled={disabled||!bgm} onChange={e=>setPack(e.target.value)}><option value="">默认音轨</option>{pack&&!audioPacks.some(p=>p.id===pack)&&<option value={pack}>{pack}（当前不可用）</option>}{audioPacks.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
       {readError && <p role="alert">{readError} <button type="button" onClick={() => setRetry((n) => n + 1)}>重读原声来源</button></p>}
       {affected.length > 0 && (
         <p className="hint" role="status">
@@ -118,6 +126,7 @@ export function VideoSceneEditor({ job, busy, affected, onSave }: {
                     onClick={() => move(index, 1)}>下移</button>
                 </div>
               </div>
+              {!original&&<Suspense fallback={<p className="hint">加载动效工作台…</p>}><VideoMotionEditor references={references?.cards??[]} scene={scene} job={job} disabled={disabled} onChange={next=>setScenes(current=>current.map(s=>s.scene_id===next.scene_id?next:s))}/></Suspense>}
               {original && (
                 <>
                   <p className="hint">原声 · {clip?.title || original.clip_id}{clip && ` · 原段 ${(clip.duration_ms / 1000).toFixed(3)} 秒`}</p>
@@ -146,8 +155,11 @@ export function VideoSceneEditor({ job, busy, affected, onSave }: {
       {unavailable && <p role="alert">部分原声来源暂不可用，请核对录播文件。</p>}
       <div className="actions">
         <button type="button" className="primary" disabled={disabled || !dirty || invalid || unavailable || (hasOriginal && !replay)}
-          onClick={() => void onSave(scenes)}>保存镜头调整</button>
-        <button type="button" disabled={disabled || !dirty} onClick={() => setScenes(originalScenes)}>取消调整</button>
+          onClick={() => void onSave(scenes, {
+            ...(bgm !== (job.plan?.bgm_enabled ?? true) ? { bgm_enabled: bgm } : {}),
+            ...(pack !== (job.plan?.audio_pack_id ?? "") ? { audio_pack_id: pack || null } : {}),
+          })}>保存镜头调整</button>
+        <button type="button" disabled={disabled || !dirty} onClick={() => {setScenes(originalScenes);setBgm(job.plan?.bgm_enabled??true);setPack(job.plan?.audio_pack_id??"");}}>取消调整</button>
       </div>
     </section>
   );

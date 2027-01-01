@@ -7,6 +7,7 @@ import inspect
 import json
 import time
 
+from ...core.contact_restrictions import require_contact_allowed
 from ...core.social import (
     OwnerAuthorizationView,
     OwnerChannelGrant,
@@ -58,6 +59,7 @@ class SocialAuthorization:
             gif_send=connected and "gif_direct" in cap_set,
             voice_send=connected and "voice_direct" in cap_set,
             voice_receive=connected and "receive_voice_direct" in cap_set,
+            visual_receive=connected and "receive_visual_direct" in cap_set,
             quote=connected and "quote" in cap_set,
             mentions=connected and "mentions" in cap_set,
             mention_send=connected and "mention_send" in cap_set,
@@ -135,6 +137,8 @@ class SocialAuthorization:
             raise ValueError("会话与已核验号主私聊不匹配")
         if not getattr(grant.permissions, permission, False):
             raise ValueError(f"当前渠道未授予所需权限：{permission}")
+        if permission in {"chat", "proactive_chat", "high_risk_confirmation", "realtime_call"}:
+            require_contact_allowed(self.store, grant.platform, grant.account_id, grant.owner_uid, grant.channel)
         if media:
             if not grant.permissions.media:
                 raise ValueError("当前渠道未授予主动联系媒体权限")

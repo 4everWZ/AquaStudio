@@ -330,8 +330,8 @@ describe("OperationsActivityFeed", () => {
           day: "2026-11-22",
           page: 1,
           pages: 1,
-          total: 4,
-          counts: { total: 4, sent: 4, pending: 0, visibility_issues: rechecked ? 1 : 2 },
+          total: 5,
+          counts: { total: 5, sent: 5, pending: 0, visibility_issues: rechecked ? 1 : 2 },
           items: [
             {
               id: "comment/browsing/intent-pub",
@@ -366,6 +366,17 @@ describe("OperationsActivityFeed", () => {
               text: "被吞评论",
             },
             {
+              id: "comment/browsing/intent-withdrawn",
+              intent_id: "intent-withdrawn",
+              kind: "comment",
+              status: "published",
+              comment_outcome: "new_reply",
+              visibility: "not_found",
+              current_reply_withdrawn: true,
+              sent_href: "https://www.bilibili.com/video/BV1vis#reply5",
+              text: "历史撤回评论",
+            },
+            {
               id: "comment/browsing/intent-wait",
               intent_id: "intent-wait",
               kind: "comment",
@@ -385,6 +396,7 @@ describe("OperationsActivityFeed", () => {
     expect(await screen.findByText("查看公开回复")).toBeInTheDocument();
     expect(screen.getByText("查看回复（仅自己可见）")).toBeInTheDocument();
     expect(screen.getByText("原回复链接（疑似被吞）")).toBeInTheDocument();
+    expect(screen.getByText("历史回执（已撤回）")).toBeInTheDocument();
     expect(screen.getByText("回执链接（待复查）")).toBeInTheDocument();
     expect(screen.queryByText("已确认回复")).toBeNull();
     expect(screen.getByText(/可见异常 2/)).toBeInTheDocument();

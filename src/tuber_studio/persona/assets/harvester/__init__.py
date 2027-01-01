@@ -21,6 +21,7 @@ from .kernel import (
     MemeHarvester,
 )
 from .queue import MAX_QUEUE_ROWS, PENDING_BLOB_RE
+from .revisions import summarize_source_revisions
 from .sources import register_builtin_meme_source_plugins
 from .sources.bilibili_comments import passes_comment_coarse_filter
 from .vlm_screener import (
@@ -84,9 +85,11 @@ class MemeRetagBatchRequest(StrictModel):
 
 
 class MemePromoteGeneratedRequest(StrictModel):
-    artifact_id: str | None = Field(default=None, min_length=1, max_length=64)
-    content_base64: str | None = Field(default=None, min_length=4, max_length=((MAX_MEME_BYTES + 2) // 3) * 4)
-    character: str | None = Field(default=None, min_length=1, max_length=50)
+    post_id: int = Field(ge=1)
+    review_key: str = Field(min_length=64, max_length=64)
+    artifact_id: str = Field(min_length=1, max_length=64)
+    license: MemeLicense
+    usage_scope: Literal["all_channels", "interaction_only"]
     title: str = Field(default="", max_length=120)
     emotions: list[str] | None = Field(default=None, min_length=1, max_length=20)
     tags: list[str] = Field(default_factory=list, max_length=12)
@@ -94,15 +97,8 @@ class MemePromoteGeneratedRequest(StrictModel):
     caption_text: str = Field(default="", max_length=240)
     usage_triggers: list[str] = Field(default_factory=list, max_length=8)
     meme_style: MemeStyle = "scene_art"
-    usage_scope: Literal["all_channels", "interaction_only"] = "all_channels"
     auto_tag: bool = True
     enabled: bool = True
-
-    @model_validator(mode="after")
-    def require_artifact_or_content(self):
-        if not self.artifact_id and not self.content_base64:
-            raise ValueError("请提供 artifact_id 或 content_base64")
-        return self
 
 
 class MemeInboxBatch(StrictModel):
@@ -126,6 +122,9 @@ class MemeSourceCreate(StrictModel):
     url: str = Field(min_length=1, max_length=2048)
     enabled: bool = True
     auto_approve: bool = False
+    metadata_only: bool = False
+    tag_mode: TagMode = "vlm_overwrite"
+    source_author: str = Field(default="",max_length=300)
     sync_interval_hours: int | None = Field(default=None, ge=1, le=168)
     license_name: str = Field(default="", max_length=300)
     license_url: str = Field(default="", max_length=2048)
@@ -136,6 +135,8 @@ class MemeSourcePatch(StrictModel):
     enabled: bool | None = None
     name: str | None = Field(default=None, min_length=1, max_length=120)
     auto_approve: bool | None = None
+    tag_mode: TagMode | None = None
+    source_author: str | None = Field(default=None,max_length=300)
     sync_interval_hours: int | None = Field(default=None, ge=1, le=168)
     license_name: str | None = Field(default=None, max_length=300)
     license_url: str | None = Field(default=None, max_length=2048)
@@ -181,4 +182,5 @@ __all__ = [
     "passes_comment_coarse_filter",
     "register_builtin_meme_source_plugins",
     "retag_existing_gallery",
+    "summarize_source_revisions",
 ]

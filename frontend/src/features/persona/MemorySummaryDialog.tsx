@@ -17,6 +17,7 @@ export const MEMORY_VISIBILITY: Record<string, string> = {
   owner: "仅号主",
   shared: "可跨端使用",
   live_rule: "直播规则",
+  withdrawn: "原来源已撤回，仅历史记录",
 };
 
 export const MEMORY_GROUP_NAMES: Record<string, string> = {
@@ -259,7 +260,7 @@ function HighlightEntryCard({
     <article>
       <strong>{item.headline}</strong>
       <p>{item.anecdote}</p>
-      <p className="hint">{item.highlight_date}</p>
+      <p className="hint">{item.highlight_date}{item.source_withdrawn ? " · 含已撤回的来源，原记录保留" : ""}</p>
       <blockquote>{item.quote || ""}</blockquote>
       {(item.public_sources || []).map((ref, idx) => {
         const href = safeBilibiliSourceHref(

@@ -1,3 +1,5 @@
+import type {MotionSceneSpec} from "./motionTypes";
+
 export type TemplateId =
   | "TitleCard"
   | "CodeWalkthrough"
@@ -10,7 +12,8 @@ export type TemplateId =
   | "UIShowcase"
   | "KineticStatement"
   | "SocialThreadCard"
-  | "UpdateSpotlight";
+  | "UpdateSpotlight"
+  | "MotionScene";
 
 export type SceneTheme = "dark_tech" | "aqua_light" | "cinema";
 
@@ -95,6 +98,7 @@ export interface BeforeAfterItem {
 }
 
 export interface SceneVisualProps {
+  motion?: MotionSceneSpec | null;
   subtitle?: string;
   bullets?: string[];
   code_snippet?: string;
@@ -175,6 +179,7 @@ export interface AquaVideoProps extends Record<string, unknown> {
   height?: number;
   aspect_ratio?: string;
   totalFrames: number;
+  plate?: boolean;
   audioFile?: string;
   includeAvatar?: boolean;
   bgmEnabled?: boolean;
@@ -186,6 +191,7 @@ export interface AquaVideoProps extends Record<string, unknown> {
   cues: AquaCueProp[];
   audioEnvelope?: number[];
   sfxFiles?: Record<string, string>;
+  motionSfx?: {id:string;from:number;duration:number;src:string;volume:number}[];
   duration_preset?: string;
 }
 
@@ -197,6 +203,7 @@ export interface SceneTemplateProps {
   memeAssets?: Record<string, VisualAssetEntry>;
   avatarLayout?: AvatarLayout;
   includeAvatar?: boolean;
+  mediaUrl?: (registeredPath: string) => string;
 }
 
 export const AQUA_THEME = {

@@ -6,8 +6,10 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from ...core.comment_lifecycle import comment_withdrawn
 from ...infra.platforms.bilibili.urls import COMMENT_ID, VIDEO_ID, comment_href
 from ...persona.memory.daily.models import contains_memory_credential
+from .life_evidence import correction_event
 from .quotas import publication_time
 
 
@@ -106,7 +108,7 @@ def _add_watch_caption(store, scope, item):
 
 def _native_actions(store, scope):
     return store.all(
-        "SELECT i.id,i.kind,i.status,i.target,i.receipt,i.visibility,"
+        "SELECT i.id,i.kind,i.status,i.target,i.receipt,i.visibility,i.character_version,i.source_pipeline,i.auto_authorized,"
         " CASE WHEN i.status='published' AND i.visibility='public_visible' THEN i.text END AS text,"
         " CASE WHEN i.status='pending_review' THEN i.created_at ELSE COALESCE(w.started_at,i.updated_at) END AS at,"
         " i.updated_at FROM browsing_intents i JOIN browsing_rounds r ON r.id=i.round_id"
@@ -141,7 +143,7 @@ def _target_comment(store, scope, resource, comment_id, target):
     if not COMMENT_ID.fullmatch(comment_id):
         return "", ""
     observed = store.one(
-        "SELECT author_uid,author_name,text FROM browsing_comment_timeline"
+        "SELECT author_uid,author_name,text,root_id FROM browsing_comment_timeline"
         " WHERE account_id=:account AND character_id=:character AND resource=:resource AND comment_id=:comment"
         " ORDER BY created_at DESC LIMIT 1", scope | {"resource": resource, "comment": comment_id},
     )
@@ -151,6 +153,9 @@ def _target_comment(store, scope, resource, comment_id, target):
     if not observed and str(source.get("comment_id")) == comment_id:
         observed = source
     if not observed or not observed.get("author_uid") or (author and str(observed["author_uid"]) != author):
+        return "", ""
+    root = observed.get("root_id") or target.get("root")
+    if comment_withdrawn(store, scope["account"], resource, root, comment_id):
         return "", ""
     return _text(observed.get("text")), _text(observed.get("author_name"), 48)
 
@@ -163,6 +168,10 @@ def _action_item(store, scope, row, target, receipt, kind, state, occurred_at):
     if not target_url:
         return None
     public_rpid = str(receipt.get("rpid") or "") if state == "public_visible" else ""
+    root = target.get("root")
+    if any(COMMENT_ID.fullmatch(native_id) and comment_withdrawn(store, scope["account"], resource, root, native_id)
+           for native_id in (parent, public_rpid)):
+        return None  # The event counts remain historical; never select a withdrawn source for new editorial work.
     url = comment_href(resource, public_rpid or parent)
     metadata = _video_metadata(store, scope, resource)
     prefix = {"pending_review": "待审评论", "public_visible": "公开评论", "confirmed": "点赞"}[state]
@@ -174,7 +183,10 @@ def _action_item(store, scope, row, target, receipt, kind, state, occurred_at):
             "creator": _text(metadata.get("owner"), 48), "excerpt": own_excerpt,
             "target_excerpt": target_excerpt, "target_author": target_author,
             "target_uid": target.get("recipient") if target_author and target_excerpt else None,
-            "target_url": target_url, "occurred_at": occurred_at}
+            "target_url": target_url, "occurred_at": occurred_at,
+            **(correction_event(store, scope["account"], scope["character"], row, target, receipt)
+               if kind == "public_reply" and state == "public_visible"
+               and row.get("character_version") == scope.get("character_version") else {})}
 
 
 def _dynamic_item(store, scope, row, receipt):
@@ -203,7 +215,8 @@ def _dynamic_item(store, scope, row, receipt):
             resource, comment = str(reference.get("resource") or ""), str(reference.get("comment_id") or "")
             if not COMMENT_ID.fullmatch(comment) or not (url := comment_href(resource, comment)):
                 continue
-            excerpt, author = _target_comment(store, scope, resource, comment, {"recipient": reference.get("author_uid")})
+            excerpt, author = _target_comment(store, scope, resource, comment,
+                                              {"recipient": reference.get("author_uid"), "root": reference.get("thread_id")})
             if excerpt:
                 metadata = _video_metadata(store, scope, resource)
                 evidence = {"title": _text(metadata.get("title"), 80) or "动态引用的公开评论",
@@ -240,6 +253,8 @@ def closeout_dynamic_sources(brief):
             material["reference"]["author_uid"] = str(uid)
         if item.get("excerpt_url"):
             material["excerpt_url"] = item["excerpt_url"]
+        if item.get("own_life_event"):
+            material["own_life_event"] = item["own_life_event"]
         if material["text"]:
             sources.append(material)
     return sources
@@ -284,6 +299,7 @@ def public_period_brief(store, run):
     run_start, end = (datetime.fromtimestamp(run[f"period_{key}_at"], zone) for key in ("start", "end"))
     start = end - timedelta(days=7)
     scope = {"account": run["account_id"], "character": run["character_id"],
+             "character_version": run.get("character_version"),
              "start": start.timestamp(), "end": end.timestamp()}
     counters = {key: set() for key in ("watched_videos", "accepted_comments", "public_comments", "public_dynamics",
                                        "review_comments", "confirmed_likes", "review_dynamics")}

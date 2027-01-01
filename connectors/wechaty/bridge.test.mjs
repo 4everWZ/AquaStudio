@@ -282,3 +282,29 @@ test("structured contact origin separates official and unverified senders from p
   assert.deepEqual(events.map(e => e.source_kind), ["service", "unknown", "user"]);
   assert.deepEqual(events.map(e => e.text), ["", "", incoming.text()]);
 });
+
+
+test("native visual is journal-bound, lazy and available only under the verified receive capability", async t => {
+  const {bot, incoming, room} = fixture();
+  bot.Message.Type.Image = 4;
+  bot.Message.Type.Emoticon = 5;
+  const settings = {...config, capabilities:[...config.capabilities,"receive_visual_group"]};
+  let downloads = 0;
+  const event = {...incoming, date:() => new Date(1700000000000), type:() => bot.Message.Type.Image,
+    room:() => room, toFileBox:async () => { downloads++; return {toBuffer:async () => Buffer.from("fixture-png")}; }};
+  bot.Message.find = async () => event;
+  const server = await attachWechaty(bot, settings);
+  t.after(() => server.close());
+  const api = client(server.port);
+  await api("connect");
+  bot.emit("message", event);
+  const {events} = await api("poll", {cursor:""});
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].visuals, [{kind:"image",readable:true}]);
+  assert.equal(downloads,0);
+  const source = {account_id:config.accountId,id:event.id,scope:events[0].scope,peer:events[0].peer,sender:events[0].sender};
+  assert.equal((await api("visual", {source:{...source, sender:"wrong"}})).data, undefined);
+  assert.equal(downloads, 0);
+  assert.equal((await api("visual", {source})).data, Buffer.from("fixture-png").toString("base64"));
+  assert.equal(downloads,1);
+});

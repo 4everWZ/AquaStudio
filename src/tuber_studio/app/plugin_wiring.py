@@ -6,8 +6,10 @@ import os
 from pathlib import Path
 from typing import Any
 
+from ..agent.chat.pictures import WorkbenchPictures
 from ..agent.control.owner_command import OwnerSettingCommand
 from ..agent.control.resources import ResourceService
+from ..agent.control.service import ControlService
 from ..agent.control.t2_command import HighRiskSwitchCommand
 from ..agent.control.updates import ControlUpdates
 from ..agent.observations.campaigns import CampaignObservations
@@ -32,6 +34,9 @@ from ..agent.skills.resource_command import ResourceCommand
 from ..agent.skills.video_activity import VideoActivityPlugin
 from ..agent.skills.video_plugins import register_all_video_plugins
 from ..agent.social.service import SocialService
+from ..agent.social.tea_activity import TeaActivity
+from ..agent.social.tea_board import TeaBoard
+from ..agent.social.tea_command import TeaOwnerCommand
 from ..agent.tasks.task_archive import TaskArchive
 from ..core.activity import ActivityPlugin
 from ..core.articles import ArticlePublisher
@@ -114,8 +119,18 @@ def _model_signals(runtime: Any) -> dict[str, Any]:
 def _runtime_snapshot(runtime: Any) -> dict[str, Any]:
     hub = getattr(runtime, "plugins", None)
     enabled_plugins: list[str] = []
+    capability_keys = {f"task:{name}" for name in getattr(getattr(runtime, "tasks", None), "tools", {})}
     if hub is not None and callable(getattr(hub, "list_all_health", None)):
-        enabled_plugins = sorted(h.plugin_id for h in hub.list_all_health() if h.enabled)
+        health = hub.list_all_health()
+        enabled_plugins = sorted(h.plugin_id for h in health if h.enabled)
+        ready = {(h.domain, h.plugin_id) for h in health if h.enabled and h.status == "ready"}
+        capability_keys.update(f"plugin:{m.domain}:{cap}" for m in hub.list_all_meta()
+                               if (m.domain, m.id) in ready for cap in m.capabilities)
+    skill = getattr(runtime, "remotion_skill", None)
+    if skill is not None and "task:video_workspace" in capability_keys:
+        video = skill.workspace_capabilities()
+        if video["motion_graph"] and video["render_ready"] and video["editable_export"]:
+            capability_keys.add("service:video_editable_motion")
     adapters: list[str] = ["studio"]
     if getattr(runtime, "browsing", None) is not None or getattr(runtime, "account", None) is not None:
         adapters.append("bilibili")
@@ -123,6 +138,7 @@ def _runtime_snapshot(runtime: Any) -> dict[str, Any]:
         adapters.append("live")
     return {
         "enabled_plugins": enabled_plugins,
+        "capability_keys": sorted(capability_keys),
         "mounted_adapters": adapters,
         "model_signals": _model_signals(runtime),
     }
@@ -130,6 +146,8 @@ def _runtime_snapshot(runtime: Any) -> dict[str, Any]:
 
 def wire_media_services(runtime):
     runtime.creative_space = CreativeSpace(runtime)
+    if images := getattr(runtime, "operation_images", None):
+        images.creative_space = runtime.creative_space
     runtime.replays = ReplayService(runtime)
     runtime.video_evolution = VideoEvolution(runtime)
     runtime.articles = Articles(runtime)
@@ -176,6 +194,8 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
     if getattr(store, "db", None) is not None:
         activities.register(VideoActivityPlugin(runtime))
         activities.register(HighlightActivity(runtime))
+        runtime.teahouse = TeaBoard(runtime)
+        activities.register(TeaActivity(runtime, runtime.teahouse))
     topics: PluginRegistry[VideoTopicPlugin] = PluginRegistry("video_topic", store=store)
     if getattr(store, "db", None) is not None:
         for source in (
@@ -262,7 +282,10 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
         ))
     hub.get_registry("skill").register(VideoCommentCommand(runtime))
     hub.get_registry("skill").register(OwnerSettingCommand(runtime))
+    hub.get_registry("skill").register(WorkbenchPictures(runtime))
     hub.get_registry("skill").register(HighRiskSwitchCommand(runtime))
+    if getattr(runtime, "teahouse", None) is not None:
+        hub.get_registry("skill").register(TeaOwnerCommand(runtime, lambda: ControlService.for_runtime(runtime)))
     if getattr(store, "db", None) is not None:
         hub.get_registry("resource").register(CharacterResource(runtime))
         register_builtin_home(runtime, hub)

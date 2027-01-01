@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.support.builders import browsing as browsing
 from tuber_studio.agent.observations import (
     ObservationPluginRegistry,
     register_builtin_observation_plugins,
@@ -500,3 +501,89 @@ async def test_fictional_life_adapter_default_off_and_strict_fictional_isolation
     ledger.record(item)
     assert ledger.query_public(character_id="whale", account_id="1001", include_fictional=False) == []
     assert len(ledger.query_public(character_id="whale", account_id="1001", include_fictional=True)) == 1
+
+async def test_account_feedback_does_not_invent_creation_origin_or_cross_account_receipt(store):
+    _seed_operations_tables(store)
+    account, char = "1001", "whale"
+    with store.db:
+        for resource, cid, resource_owner in (
+            ("BV1xx411c7mD", "55010", account),
+            ("dynamic:9988776601", "55011", "2002"),
+            ("dynamic:9988776602", "55012", account),
+            ("dynamic:9988776603", "55013", account),
+        ):
+            store.db.execute(
+                "INSERT INTO browsing_comment_timeline VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (account, char, resource, cid, cid, None, "77001", "观众", "配色好看", 1700000600., resource_owner),
+            )
+            store.db.execute(
+                "INSERT INTO browsing_comment_observations VALUES(?,?,?,?,?,?,?,?)",
+                (account, char, resource, cid, cid, "own_comment", "r1", 1700000650.),
+            )
+        for post_id, dynamic_id, owner in ((51, "9988776601", ""), (52, "9988776602", account)):
+            store.db.execute(
+                "INSERT INTO dynamic_posts(id,character_id,content,status,receipt,published_at,account_id) VALUES(?,?,?,?,?,?,?)",
+                (post_id, char, "公开发布", "published", json.dumps({"dynamic_id": dynamic_id}), 1700000400., owner),
+            )
+    plugin = BilibiliSightingsPlugin(store=store, browsing_provider=SimpleNamespace(store=store))
+    items = await plugin.collect(ObservationContext(character_id=char, account_id=account, now_ts=1700000700.))
+    feedback = {i.evidence["comment_id"]: i for i in items if i.kind == "own_post_followup"}
+    assert set(feedback) == {"55010", "55012", "55013"}
+    assert "我的视频" not in feedback["55010"].plain_fact
+    assert "账号" in feedback["55010"].plain_fact
+    assert feedback["55010"].evidence["publication_origin"] == "account_publication"
+    assert feedback["55012"].evidence["publication_origin"] == "workshop_recorded"
+    assert feedback["55013"].evidence["publication_origin"] == "account_publication"
+
+    from tuber_studio.operations.channels.dynamics.life_sources import life_seed
+    from tuber_studio.operations.channels.dynamics.observation_sources import public_observation_sources
+
+    ledger = ObservationLedger(store)
+    legacy = feedback["55010"].model_copy(update={"plain_fact": "观众在我的原创视频下留言配色好看。",
+        "evidence": {k: v for k, v in feedback["55010"].evidence.items()
+                     if k not in {"publication_origin", "account_feedback_verified"}}})
+    ledger.record(legacy)
+    assert store.one("SELECT plain_fact FROM observation_items WHERE id=?", (legacy.id,))["plain_fact"] == legacy.plain_fact
+    readback = ObservationLedger.lookup(store, legacy.id)
+    assert readback["evidence"]["account_feedback_verified"] and "我的原创视频" not in readback["plain_fact"]
+    (actual,) = public_observation_sources(store, character_id=char, account_id=account)
+    assert life_seed(actual) and actual["publication_origin"] == "account_publication"
+    assert public_observation_sources(store, character_id=char, account_id="2002") == []
+    store.execute("UPDATE browsing_comment_timeline SET resource_author_uid=? WHERE comment_id=?", ("2002", "55010"))
+    (stale,) = public_observation_sources(store, character_id=char, account_id=account)
+    assert not life_seed(stale)
+    assert stale["publication_origin"] == "unknown" and "原创" not in stale["text"]
+    assert ObservationLedger.lookup(store, legacy.id)["surface_policy"] == "digest_only"
+    assert store.one("SELECT plain_fact FROM observation_items WHERE id=?", (legacy.id,))["plain_fact"] == legacy.plain_fact
+
+
+async def test_account_feedback_native_inbox_event_and_conflicting_timeline(browsing):
+    from tuber_studio.operations.channels.dynamics.life_sources import life_seed
+    from tuber_studio.operations.channels.dynamics.observation_sources import public_observation_sources
+    from tuber_studio.operations.inbox.own_comments import enqueue_own_comments
+
+    runtime = browsing.runtime
+    await runtime.heartbeat.close()
+    store, account, char = runtime.store, "1001", runtime.character["id"]
+    bvid, cid = "BV1xx411c7mD", "55010"
+    enqueue_own_comments(runtime.browsing, account, 1700000000,
+                         {"resource_type": "video", "oid": "12345", "bvid": bvid},
+                         [{"created_at": 1700000600, "platform_user_id": "77001", "comment_id": cid,
+                           "display_name": "观众", "thread_id": cid, "content": "这个颜色很好看。"}], character_id=char)
+    assert store.one("SELECT COUNT(*) n FROM browsing_events WHERE account_id=? AND kind='own_comment'", (account,))["n"] == 1
+    plugin = BilibiliSightingsPlugin(store=store, browsing_provider=runtime.browsing)
+    items = await plugin.collect(ObservationContext(character_id=char, account_id=account, now_ts=1700000700.))
+    (item,) = [i for i in items if i.kind == "own_post_followup"]
+    assert item.evidence["publication_origin"] == "account_publication"
+    assert not [i for i in await plugin.collect(ObservationContext(character_id="other", account_id=account, now_ts=1700000700.))
+                if i.kind == "own_post_followup"]
+    ledger = ObservationLedger(store)
+    ledger.record(item)
+    (source,) = public_observation_sources(store, character_id=char, account_id=account)
+    assert life_seed(source) and source["original_comment"]["text"] == "这个颜色很好看。"
+    store.execute("INSERT INTO browsing_comment_timeline(account_id,character_id,resource,root_id,comment_id,author_uid,author_name,text,created_at,resource_author_uid) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                  (account, char, bvid, cid, cid, "77001", "观众", "这个颜色很好看。", 1700000600., "2002"))
+    assert not [i for i in await plugin.collect(ObservationContext(character_id=char, account_id=account, now_ts=1700000800.))
+                if i.kind == "own_post_followup"]
+    (source,) = public_observation_sources(store, character_id=char, account_id=account)
+    assert not life_seed(source)

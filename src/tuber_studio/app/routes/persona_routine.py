@@ -46,7 +46,9 @@ def register_persona_routine_routes(app, prefix: str, deps, runtime, store, sett
 
     def _activity_service() -> AlwaysOnActivityService:
         svc = getattr(runtime, "activity_state", None)
-        return svc if svc is not None else AlwaysOnActivityService(store)
+        return svc if svc is not None else AlwaysOnActivityService(
+            store, memory=getattr(runtime, "daily_memory", None), relationships=getattr(runtime, "relationships", None),
+        )
 
     def _dreaming_service() -> MemoryDreamingService:
         svc = getattr(runtime, "memory_dreaming", None)

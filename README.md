@@ -34,6 +34,8 @@ Aqua Studio is a self-hosted creative partner for a channel owner. Ask **Aqua** 
 
 ## Architecture
 
+AquaStudio uses a layered, domain-oriented modular monolith with a protocol-based plugin host, persistent state machines, and event/timer-driven orchestration, backed by external inference and media execution services. See the [canonical architecture and domain boundaries](docs/specs/foundation/architecture.md#当前架构定义).
+
 ```mermaid
 flowchart LR
     UI["Browser / OBS (Aqua Studio React 19)<br/>Embedded Aqua Pets (0.3.0) · Live Stage"] <--> Core["tuber-core (FastAPI L0–L4)<br/>Metacognitive Agent · Control Plane · SQLite"]

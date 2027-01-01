@@ -9,6 +9,7 @@ from typing import Any
 from uuid import uuid4
 
 from ...core.agent_types import MemoryItem, MemoryScope
+from ...core.identity import verified_operation_origin
 from ..runtime.models import TIER_ORDER, RelationshipTier
 from ..runtime.reducer import migrate_legacy_affinity
 
@@ -151,6 +152,7 @@ def comment_fields(row: dict[str, Any]) -> dict[str, Any]:
         "parent_id": parent_str,
         "author_uid": uid,
         "author_name": name or "评论者",
+        "author_origin": row.get("author_origin"),
         "text": text,
     }
 
@@ -169,8 +171,11 @@ def classify_floor_speaker(
     cid = item["comment_id"]
     uid = item["author_uid"]
     if self_uid and uid == str(self_uid):
-        if cid in confirmed_ids:
+        origin = verified_operation_origin(item.get("author_origin"), cid in confirmed_ids)
+        if origin == "autonomous":
             return "assistant", "角色已发送"
+        if origin == "owner_manual":
+            return "user", "同账号发言·号主手动提交"
         return "user", "同账号发言·执笔人未确认"
     identity = (speaker_identities or {}).get(uid) or {}
     owner_set = set(owner_uids)

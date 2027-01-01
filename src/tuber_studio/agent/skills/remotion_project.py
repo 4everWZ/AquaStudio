@@ -12,6 +12,7 @@ from . import remotion_assets as _ra
 from . import remotion_audio_qc as _raqc
 from . import remotion_pcm as pcm_tools
 from .remotion_assets import DEFAULT_OUTRO_HOLD_SECONDS
+from .remotion_motion import bound_motion_assets, measure_rhythm, retime_silent_cuts, sound_and_track_plan
 from .remotion_sources import check_visual_bindings, visual_bindings
 
 
@@ -147,7 +148,10 @@ class VideoProjectMixin:
                 originals = await hub.stage_originals(
                     runtime=self.runtime, originals=originals, previous=previous, project_dir=project_dir
                 )
-            wav_spec = pcm_tools.ORIGINAL_SPEC if originals else None
+            has_motion = any(s.visual_props.motion for s in plan.scenes)
+            silent_motion = any(s.visual_props.motion and not s.lines for s in plan.scenes)
+            motion_assets = bound_motion_assets(plan, _ra.list_job_upload_entries(project_dir, job_id), public_dir)
+            wav_spec = pcm_tools.ORIGINAL_SPEC if originals or silent_motion else None
             pcm_chunks, cues, scene_props, avatar_cues = [], [], [], []
             cursor_seconds, cursor_frame = 0.0, 0
             line_gap_frames = max(0, int(round(plan.line_pause_seconds * plan.fps)))
@@ -242,7 +246,7 @@ class VideoProjectMixin:
                     spec, pcm, duration = pcm_tools._read_wav_pcm(wav_bytes)
                     if not reused:
                         path.write_bytes(wav_bytes)
-                    if originals and spec != wav_spec:
+                    if (originals or silent_motion) and spec != wav_spec:
                         spec, pcm = wav_spec, await pcm_tools.stereo_pcm(wav=wav_bytes)
                     if wav_spec is None:
                         wav_spec = spec
@@ -296,6 +300,14 @@ class VideoProjectMixin:
                         cursor_frame += gap
                         scene_frames += gap
                     cursor_seconds = cursor_frame / float(plan.fps)
+                if scene.visual_props.motion:
+                    minimum = max(1, round(scene.visual_props.motion.duration_seconds * plan.fps))
+                    if scene_frames < minimum:
+                        gap = minimum - scene_frames
+                        pcm_chunks.append(pcm_tools._silence_pcm_for_frames(wav_spec, gap, plan.fps))
+                        cursor_frame += gap
+                        scene_frames += gap
+                        cursor_seconds = cursor_frame / plan.fps
                 vp_dict = scene.visual_props.model_dump(mode="json")
                 if pending_clip and s_idx == clip_target_idx and not vp_dict.get("uploaded_video_file"):
                     vp_dict["uploaded_video_file"] = pending_clip
@@ -335,6 +347,27 @@ class VideoProjectMixin:
                 project_dir / "subtitles.vtt",
                 project_dir / "avatar_cues.json",
             )
+            bgm_file, sfx_files = (
+                _raqc.prepare_bgm_and_sfx_kit(
+                    self._assets_root(),
+                    audio_dir,
+                    duration_seconds=cursor_seconds,
+                    pack_id=plan.audio_pack_id,
+                    runtime=self.runtime,
+                    hub=hub,
+                )
+                if (plan.bgm_enabled and (used_lines or has_motion)) or any(sc.visual_props.motion and sc.visual_props.motion.sounds for sc in plan.scenes)
+                else (None, {})
+            )
+            needs_rhythm = any(sc.visual_props.motion and (sc.visual_props.motion.align_to_beat or any(c.snap_to_beat for c in sc.visual_props.motion.sounds)) for sc in plan.scenes)
+            rhythm, beat_cuts = None, []
+            if needs_rhythm:
+                if not bgm_file or not plan.bgm_enabled:
+                    raise ValueError("卡点动效需要已启用BGM")
+                rhythm = measure_rhythm(public_dir / bgm_file) | {"source": bgm_file}
+                if any(sc.visual_props.motion and sc.visual_props.motion.align_to_beat and not sc.lines for sc in plan.scenes):
+                    pcm_chunks, cursor_frame, beat_cuts = retime_silent_cuts(scene_props, cues, avatar_cues, pcm_chunks, wav_spec, plan.fps, rhythm)
+                    cursor_seconds = cursor_frame / plan.fps
             narration_path.write_bytes(pcm_tools._concat_wav_pcm(wav_spec, pcm_chunks))
             _write_subtitles(cues, plan.fps, srt_path, vtt_path)
             avatar_assets, meme_assets = (
@@ -354,17 +387,6 @@ class VideoProjectMixin:
                 _raqc.extract_audio_envelope(narration_path, fps=plan.fps, total_frames=max(1, cursor_frame))
                 if used_lines
                 else []
-            )
-            bgm_file, sfx_files = (
-                _raqc.prepare_bgm_and_sfx_kit(
-                    self._assets_root(),
-                    audio_dir,
-                    duration_seconds=cursor_seconds,
-                    runtime=self.runtime,
-                    hub=hub,
-                )
-                if plan.bgm_enabled and used_lines
-                else (None, {})
             )
             avatar_cues_path.write_text(
                 dump(
@@ -386,7 +408,7 @@ class VideoProjectMixin:
                 "audioFile": "narration.wav",
                 "includeAvatar": plan.include_avatar,
                 "bgmEnabled": plan.bgm_enabled,
-                "bgmFile": bgm_file,
+                "bgmFile": bgm_file if plan.bgm_enabled else None,
                 "transitionSfxFile": sfx_files.get("transition") if plan.bgm_enabled else None,
                 "sfxFiles": sfx_files,
                 "audioEnvelope": audio_envelope,
@@ -396,6 +418,10 @@ class VideoProjectMixin:
                 "scenes": scene_props,
                 "cues": cues,
             }
+            timeline = sound_and_track_plan(props_payload, public_dir, rhythm=rhythm, beat_cuts=beat_cuts)
+            if has_motion:
+                props_payload["motionSfx"] = timeline["motion_sfx"]
+            _ra._write_json(project_dir / "timeline.json", timeline["timeline"])
             props_path, manifest_path = project_dir / "props.json", project_dir / "manifest.json"
             _ra._write_json(props_path, props_payload)
             visuals = visual_bindings(public_dir, catalog, props_payload, managed=self._meme_catalog() is not None)
@@ -403,6 +429,9 @@ class VideoProjectMixin:
                 "job_id": job_id,
                 "props_digest": content_hash(props_payload),
                 "visual_bindings": visuals,
+                "timeline_digest": content_hash(timeline["timeline"]),
+                **({"motion_assets": motion_assets, "intentional_silence": not used_lines and not originals and not plan.bgm_enabled and not timeline["motion_sfx"]}
+                   if has_motion else {}),
                 "fps": plan.fps,
                 "width": plan.width,
                 "height": plan.height,
@@ -413,7 +442,7 @@ class VideoProjectMixin:
                 "narration_speed": args.narration_speed if used_lines else None,
                 "reused_lines": reused_lines,
                 "template_versions": _template_versions(hub, plan),
-                "tts_mode": args.tts_mode if used_lines else "original",
+                "tts_mode": args.tts_mode if used_lines else "motion" if has_motion and not originals else "original",
                 "planner_source": (job or {}).get("planner_source") or "explicit_plan",
                 "planner_error": (job or {}).get("planner_error"),
                 "narration_stamp": _stamp(narration_path),
@@ -437,6 +466,8 @@ class VideoProjectMixin:
                 "sources": [src.model_dump(mode="json") for src in plan.sources],
             }
             _ra._write_json(manifest_path, manifest)
+            if has_motion and not (self.studio_dir / "src/templates/MotionScene.tsx").is_file():
+                raise ValueError("当前Remotion源码缺少自由动效渲染器")
             _ra.stage_remotion_scaffold(self.studio_dir, project_dir)
             project_hash = content_hash({"plan": plan.model_dump(mode="json"), "props": props_payload, "voice_key": voice_key})
             self._check_identity(account_id, char_id, int(char.get("version") or 1))

@@ -202,3 +202,37 @@ def test_visual_coverage_uses_neighbor_spacing_and_checks_both_edges():
 
     assert visual_gaps(0, 30, [6, 22]) == []
     assert visual_gaps(0, 41, [10, 31]) == [(0, 10), (10, 31), (31, 41)]
+
+
+async def test_priority_video_continues_other_floor_after_explicit_native_root_withdrawal(browsing):
+    from tuber_studio.core.comment_lifecycle import withdrawn_comments
+    from tuber_studio.core.errors import NativeCommentWithdrawn
+
+    await browsing._current_account()
+    browsing.discovery.remember_account("100")
+    install_visual(browsing, ask=False)
+    visited = []
+
+    async def fetch(video, max_pages=1, *, start_page=1, newest=False):
+        return {"video_id": BV, "aid": 42, "next_page": None,
+                "items": [comment(601, replies=1), comment(602, replies=1)]}
+
+    async def thread(target, *, page):
+        visited.append(target["root"])
+        if target["root"] == "601":
+            raise NativeCommentWithdrawn("601", "100")
+        assert target["root"] == "602"
+        return {"items": [comment(603, parent=602)], "next_page": None}
+
+    browsing.adapter.fetch = fetch
+    browsing.adapter.video_thread_page = thread
+    identity = str(uuid4())
+    await browsing.queue_full_video(identity, browsing.runtime.character, {"bvid": BV, "ranges": []})
+    assert await browsing._start_full_video()
+    await wait_for(lambda: identity not in browsing.active)
+    result = browsing.full_video_status(browsing.repo.round(identity))
+    assert result["status"] == "completed" and result["comments"]["at_end"], result["error"]
+    assert visited == ["601", "602"]
+    assert withdrawn_comments(browsing.store, "100", BV, "601") == {"601"}
+    assert not withdrawn_comments(browsing.store, "100", BV, "602")
+    assert not browsing.adapter.sent

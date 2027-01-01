@@ -991,3 +991,51 @@ async def test_direct_recall_separate_from_private_sharing_and_revocable(ready):
     with pytest.raises(ValueError):
         await service.send(key, Send(request_id="guard", draft_id=draft.id, reply_to=mid, text=draft.text))
     assert not wire.calls
+
+
+@pytest.mark.parametrize("candidate,verdict,expected_send,calls_expected", [
+    ("diagnosis", "unverified", False, 1),
+    ("diagnosis", "unavailable", False, 1),
+    ("short", "unverified", True, 0),
+    ("observation", "supported", True, 1),
+    ("question", "unverified", True, 0),
+])
+async def test_private_share_preserves_draft_and_only_reviews_substantive_expansion(
+    ready, monkeypatch, candidate, verdict, expected_send, calls_expected,
+):
+    from tests.support.private_share import CANDIDATE, OBSERVATION, SHORT, SIGNALS, SOURCE, install_review
+
+    state, s, wire, _ = ready
+    runtime = state.runtime
+    set_access(s, mode="auto")
+    runtime.operations.configure({"enabled": True}, account_id=s.scope()[0], character=runtime.character)
+    text, reply, signals = SOURCE, {"diagnosis": CANDIDATE, "short": SHORT, "observation": OBSERVATION,
+                                      "question": "先检查触地前后的位移和速度曲线。"}[candidate], SIGNALS
+    if candidate == "question":
+        text, signals = "落地动画还是一直飘，怎么改缓冲节奏？", SIGNALS.model_copy(
+            update={"question": True, "acknowledgement": False})
+    calls = install_review(monkeypatch, runtime.operation_llm, verdict)
+
+    async def choose(payload):
+        return Decision(action="reply", text=reply, signals=signals)
+
+    monkeypatch.setattr(s, "decide", choose)
+    key, mid = receive(s, direct("share-check", text))
+    await s.process(mid)
+    assert len(calls) == calls_expected
+    assert bool(wire.calls) is expected_send
+    if expected_send:
+        assert wire.calls[-1].text == reply
+        assert s.message(mid)["state"] == "handled"
+    else:
+        assert s.message(mid)["state"] == "draft"
+        draft = s.thread(key).messages[-1]
+        assert draft.state == "draft" and draft.text == reply
+        with pytest.raises(ValueError, match="人工核对"):
+            await s.send(key, Send(request_id="auto-retry", draft_id=draft.id, reply_to=mid, text=reply),
+                         automatic=True)
+        assert not wire.calls
+    if calls:
+        packet = json.loads(calls[0][1]["content"])
+        assert packet == {"current_message": text, "proposed_reply": reply, "observed_materials": []}
+    assert not state.store.all("SELECT * FROM interaction_reviews")

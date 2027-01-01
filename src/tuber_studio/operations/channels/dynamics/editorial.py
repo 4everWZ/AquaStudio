@@ -18,6 +18,7 @@ from ...kernel.feedback import coordinator_for
 from ...kernel.generation import generate_with_recovery
 from ...kernel.session import _call_single_turn, _normalize_calls
 from .dedup import _source_keys
+from .life_sources import drafting_materials, life_seeds, qualify_editorial_plan, topic_catalog
 from .mention_intent import invitation_options
 from .rhythm import editorial_context
 
@@ -47,8 +48,8 @@ _RULE_DEDUP_EXACT = frozenset({
 })
 
 LIFE_PERSPECTIVE = (
-    "从自己正在过的生活出发。日历和外部事件可以改变你今天想做的事、心情或看法，也可能与你无关。"
-    "可以自由想象自己的角色日常，真实经历和别人的行动要有依据。"
+    "从自己正在过的生活出发。日历和外部事件可以改变你今天想做的事、心情或看法，也可能与你无关。若真实自主活动时间显示隔了好几天才重新开放放风，可以自然感慨；没有时间回执就不编造，也不必每次发动态。号主私聊或同账号发言不是自主活动依据。"
+    "可以自由想象自己的角色日常，真实经历和别人的行动要有依据。私聊内容、具体话题和对方身份不是公开生活材料；只有明确获准且脱敏的事件事实可以公开。对于他人的单篇作品，欣赏、点评、技术建议留在原讨论，或不回应；独立动态的主体是你自己的生活、真实进展或已经形成的观点。"
     "先决定自己想分享什么，配图随后表现其中一瞬。除非受托介绍图片，正文无需描述画面。"
 )
 
@@ -58,8 +59,7 @@ EDITORIAL_GATE_GUIDANCE = LIFE_PERSPECTIVE + (
     "看过视频、读过评论或当前可以发布，都不构成发动态的理由。"
     "如果没有真正想表达的新观点、具体细节、当下感受或新进展，就直接选 wait 保持沉默，"
     "或者对素材选 collect 积累、merge 合并进旧灵感、shelve 搁置不再主动推荐。"
-    "确实有具体切入点时再选 draft：单个视频只要有独立新视角就可以，多个素材有关联也可以合并，"
-    "零视频的日常观察、生活小事或独立随想同样可以留空 source_ids 选 draft。"
+    "确实有自己的生活事件、独立观点或具体感受时再选 draft。先形成你要表达的主题，外部作品仅是在起草时主动回查的参考资料，不是自动选题。只有外部素材就留在原楼、积累或沉默。零视频的日常观察、生活小事及独立随想同样可以留空 source_ids 选 draft。"
     "请参考 role_rhythm.style_patterns 和 opening_reuse：若近期已送达动态反复使用同类开场或复述加总结骨架，"
     "要主动换一种切入方式，不要套固定模板，也不要为凑数硬写。"
 )
@@ -74,7 +74,7 @@ _APPROACH_LABELS = {
 
 _EDITORIAL_FOCUS = LIFE_PERSPECTIVE + (
     "先想想此刻真想跟关注你的人说什么，有自己的发现、感受或新进展就分享，篇幅由你决定。"
-    "近期题材、开场或篇章结构集中时，主动换个切入点或先积累想法，不要每次都先宣布看了什么再复述总结。"
+    "近期题材、开场或篇章结构集中时，主动换个切入点或先积累想法。不要把看过某个视频、技术点评加上角色感想就包装为自己的生活；只有在已确定的独立主题需要证据时才主动查阅、引用外部作品。"
     "小动作、夸张和联想可以自然写。视频片段时码仅表示起始位置，不是视频总时长，总时长未记录时不要臆造。"
     "素材用来支持这个想法，来源和署名资料由工坊保存。确实需要交代当事人或出处时再在正文提及。"
 )
@@ -92,8 +92,17 @@ def editorial_alignment_review(decision, sources):
         return set().union(*(_source_keys(materials.get(identity, identity)) for identity in identifiers))
 
     planned = keys(plan.get("source_ids", ()))
-    selected = keys(decision.get("source_ids", ()))
-    if (planned or selected) and not planned.intersection(selected):
+    supporting = keys(plan.get("reference_ids", ()))
+    point_sources = {identity for point in decision.get("points", ()) for identity in point["source_ids"]}
+    selected = keys(point_sources if decision.get("points") else decision.get("source_ids", ()))
+    # Supporting references may be discarded if the independent theme needs
+    # no citation in the final text. A real planned life event is different:
+    # the final selected evidence must still connect to that event.
+    independent_reference = not planned and (not selected or bool(supporting & selected) or all(
+        identity in {source["id"] for source in decision.get("read_sources", ())}
+        for identity in decision.get("source_ids", ())
+    ))
+    if (planned or selected) and not planned.intersection(selected) and not independent_reference:
         return "终稿选题已离开原意愿判断的来源，保留原稿待审核"
     return None
 
@@ -166,9 +175,10 @@ def dynamic_decision_messages(character, recent_posts, public_sources, *, curren
                 "public_comment 是读到的评论，watched_video 是读到的视频内容。"
                 "public_memory是角色故事摘录，runtime_event是运行记录，operator_note是号主确认的经历。"
                 "有虚构标记的角色故事沿设定表达。"
-                "几条素材在讲同一件事时可以一起聊。points 记录要点和对应的 source_ids。"
+                "几条素材在讲同一件事时可以一起聊。points 记录要点和对应的 source_ids；背景语境不一定需要展示给读者。"
                 "适合用多镜头展示的内容可以留给视频。暂时没想说的就选 wait。"
-                "双轨发布：涉及具体视频、评论或事件时，将用到素材写入 source_ids 并附 link_source_ids（未填时系统自动补充最多 2 条可用链接）；"
+                "涉及具体作品或事件，把用到的素材写入 source_ids；用 link_source_ids 选择值得读者去原楼核实的证据。"
+                "评论图围绕这些作品，多个不同作品确有必要就一并选择；仅提供语境的来源留在后台。"
                 "纯个人随想、独立锐评或日常感悟无关特定视频时，source_ids 可留空 []。"
                 "确实想请当事人来聊时，在 invitations 填这次的受邀人和缘由。"
                 "分享选post，content写正文。暂缓wait、积累collect、合并merge、搁置shelve时content留空，想保留的来源填source_ids。"
@@ -192,6 +202,8 @@ class DynamicEditorialIntent(StrictModel):
         max_length=12,
         description="本次选中的公开素材 ID；独立生活随想或 wait 可填 []；collect/merge/shelve 须非空",
     )
+    reference_ids: list[str] = Field(default_factory=list, max_length=8,
+        description="仅 draft：独立主题已经形成，作为论据需要读取的外部参考目录ID；不把它们当成选题主体。")
     angle: str = Field(
         default="",
         max_length=300,
@@ -212,7 +224,7 @@ class DynamicEditorialIntent(StrictModel):
 DYNAMIC_EDITORIAL_TOOL = tool_function(
     "decide_dynamic_editorial",
     "发布前独立判断此刻是否真的值得发动态及选用什么切入点，不起草正文。"
-    "可以直接沉默(wait)、积累(collect)、合并(merge)、搁置(shelve)，或确认具体切入点后进入起草(draft)。",
+    "可以直接沉默(wait)、积累(collect)、合并(merge)、搁置(shelve)，或确认自己的独立切入点后起草(draft)。只有此时才在 reference_ids 选择支持证据。",
     DynamicEditorialIntent,
 )
 
@@ -231,6 +243,8 @@ def editorial_intent_schema(sources: list[dict[str, Any]]) -> dict[str, Any]:
                 "maxItems": len(sources),
                 "items": {"type": "string", **({"enum": [source["id"] for source in sources]} if sources else {})},
             },
+            "reference_ids": {"type": "array", "maxItems": len(sources),
+                              "items": {"type":"string", **({"enum": [source["id"] for source in sources]} if sources else {})}},
             "angle": {"type": "string", "maxLength": 300},
             "opening_approach": {
                 "type": "string",
@@ -268,6 +282,11 @@ def validate_editorial_intent(
     if not set(ids) <= allowed:
         raise ValueError("动态意愿判断引用了未授权来源")
 
+    refs = list(intent.reference_ids)
+    if len(refs) != len(set(refs)) or set(refs) & set(ids) or not set(refs) <= allowed:
+        raise ValueError("动态意愿判断参考材料无效或与主题重复")
+    if refs and intent.decision != "draft":
+        raise ValueError("只有独立成稿意愿可指定支持参考")
     angle = intent.angle.strip()
     if intent.decision == "draft":
         if not angle:
@@ -282,6 +301,7 @@ def validate_editorial_intent(
         "decision": intent.decision,
         "reason": reason,
         "source_ids": [] if intent.decision == "wait" else ids,
+        **({"reference_ids": refs} if refs else {}),
         "angle": angle,
         "opening_approach": intent.opening_approach,
         "next_evaluation_seconds": int(intent.next_evaluation_seconds),
@@ -299,6 +319,8 @@ def editorial_brief_prompt(intent: dict[str, Any]) -> str:
         lines.append(f"- 计划围绕的素材 ID：{', '.join(intent['source_ids'])}（实际引用时须逐条附回执）")
     else:
         lines.append("- 本次为独立生活/随想表达，无需强行挂靠视频或评论素材。")
+    if intent.get("reference_ids"):
+        lines.append(f"- 独立主题需要的支持参考：{', '.join(intent['reference_ids'])}（只用于支持主题，不写观看流水账）")
     if approach := _APPROACH_LABELS.get(intent.get("opening_approach") or ""):
         lines.append(f"- 切入方式：{approach}")
     lines.append("请直接围绕这个切入点自然起草，不必汇报自己看了什么；若落笔时觉得站不住脚，仍可主动暂缓。")
@@ -312,6 +334,7 @@ def editorial_summary(intent: dict[str, Any] | None) -> dict[str, Any] | None:
         "decision": intent["decision"],
         "reason": intent.get("reason", ""),
         "source_ids": list(intent.get("source_ids") or ()),
+        **({"reference_ids": list(intent["reference_ids"])} if intent.get("reference_ids") else {}),
         "angle": intent.get("angle", ""),
         "opening_approach": intent.get("opening_approach", ""),
     }
@@ -336,7 +359,7 @@ def editorial_intent_messages(
         "character": expressive_persona(operation_character(character)),
         "current_time": current_time,
         "recent_public_posts": [{"published_at": post.get("published_at")} for post in recent_posts],
-        **editorial_materials_fn(public_sources),
+        **editorial_materials_fn(topic_catalog(public_sources)),
     }
     if activity_summary:
         payload["activity_state"] = activity_summary
@@ -356,7 +379,7 @@ def editorial_intent_messages(
             "content": (
                 EDITORIAL_GATE_GUIDANCE
                 + "请仅输出符合决定契约的 JSON：decision、reason、source_ids、angle、opening_approach、next_evaluation_seconds。"
-                + "不要写动态正文。若素材中的视频给出了片段起始位置，不要把它当成视频总时长。"
+                + "可以为已经形成的独立主题在 reference_ids 指出具体支持参考；source_ids 仅自己的生活来源。不要写动态正文。若素材中的视频给出了片段起始位置，不要把它当成视频总时长。"
                 + (f" 补充语境：{editorial_intent}" if editorial_intent else "")
             ),
         },
@@ -453,9 +476,9 @@ async def run_native_editorial_gate(
         raise ValueError("动态意愿判断阶段未返回有效意愿决定")
     if len(calls) != 1:
         raise ValueError("动态意愿判断与其他动作同轮返回，已中止本轮")
-    editorial = validate_editorial_intent(
+    editorial = qualify_editorial_plan(validate_editorial_intent(
         editorial_call.arguments, public_sources, default_interval=default_interval,
-    )
+    ), public_sources)
     if save_editorial is not None:
         save_editorial(editorial)
     if editorial["decision"] != "draft":
@@ -537,7 +560,8 @@ async def evaluate_structured_dynamic(
         payload["activity_state"] = activity_summary
     if deferred_ideas:
         payload["deferred_ideas"] = deferred_ideas
-    payload.update(editorial_materials_fn(public_sources))
+    draft_sources = life_seeds(public_sources) if not manual and not topic else public_sources
+    payload.update(editorial_materials_fn(draft_sources))
     if topic:
         payload["operator_topic"] = topic
     payload["role_rhythm"] = role_rhythm
@@ -602,9 +626,9 @@ async def evaluate_structured_dynamic(
                     editorial_intent_schema(public_sources),
                     max_tokens=min(int(maximum), EDITORIAL_INTENT_MAX_TOKENS),
                 )
-            editorial_plan = validate_editorial_intent(
+            editorial_plan = qualify_editorial_plan(validate_editorial_intent(
                 raw_intent, public_sources, default_interval=default_interval,
-            )
+            ), public_sources)
             if row:
                 save_editorial_checkpoint(coordinator, row["id"], editorial_plan)
         if run_editorial_gate and editorial_plan["decision"] != "draft":
@@ -619,16 +643,19 @@ async def evaluate_structured_dynamic(
             }
 
         stage2_packet = packet
+        selected_materials = draft_sources
         if isinstance(editorial_plan, dict) and editorial_plan.get("decision") == "draft":
+            selected_materials = drafting_materials(public_sources, editorial_plan)
             stage2_packet = [dict(msg) for msg in packet]
             user_payload = json.loads(stage2_packet[1]["content"])
+            user_payload.update(editorial_materials_fn(selected_materials))
             user_payload["editorial_brief"] = editorial_summary(editorial_plan)
             stage2_packet[1]["content"] = json.dumps(user_payload, ensure_ascii=False, sort_keys=True)
             stage2_packet[0]["content"] = (
                 stage2_packet[0]["content"] + "\n" + editorial_brief_prompt(editorial_plan)
             )
 
-        schema = service.decision_schema(public_sources)
+        schema = service.decision_schema(selected_materials)
         raw_draft = (
             await web_fetch.complete(stage2_packet, schema, invoke_model)
             if web_fetch is not None

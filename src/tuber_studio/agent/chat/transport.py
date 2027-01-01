@@ -19,13 +19,16 @@ from ...persona.runtime.bootstrap import schedule_runtime_post_turn
 from ..control.updates import ControlUpdates
 from ..heartbeat.owner_contact import VerifiedOwnerUtterance, ingest_verified_owner_utterance
 from ..memory_organizer.owner_memory import private_rows
+from ..tasks.companion import companion_activity
 from ..tasks.delivery import DelegationError
 from ..tasks.history import history_preference, reason_reply, select_reason_lines
 from . import front_dialogue
 from . import router as turn_router
 from .context import ChatContext
-from .delivery import delivery_turn_id, record_chat_delivery
+from .delivery import delivery_turn_id, event_chat_origin, record_chat_delivery
 from .dispatcher import CapabilityDispatcher, build_delivery_packet
+from .executions import ChatExecutions
+from .executions import submission as submission_of
 from .heartbeat_feed import record_heartbeat_pulse
 from .l2_bridge import build_owner_chat_context
 from .lookup.personal_agent import object_scope
@@ -53,19 +56,25 @@ class ChatTransport:
 
     def __init__(self, context: ChatContext, dispatcher: CapabilityDispatcher, *, generation_slot, model_caller):
         self.ctx = context
+        self.executions = ChatExecutions(context)
         self.dispatcher = dispatcher
         self._generation_slot = generation_slot
         self._model = model_caller
         self._subscribers: set[asyncio.Queue] = set()
+        self._activity_subscribers: set[asyncio.Queue] = set()
         self._control_updates = ControlUpdates.for_runtime(context.runtime)
         self.notify_control_updated = self._control_updates.notify
 
         def handle_chat_delivery(database, task, status, steps, created):
-            record_chat_delivery(database, task, status, steps, created)
+            if event_chat_origin(task) and task["scope"] != self.ctx.runtime.tasks.scope():
+                return
+            if not record_chat_delivery(database, task, status, steps, created):
+                return
             identity, _ = delivery_turn_id(task, status, steps)
             self.notify_delivery(identity, task["id"], status)
 
         self.ctx.runtime.tasks.record_chat_delivery = handle_chat_delivery
+        self.ctx.runtime.tasks.notify_activity = self.notify_task_activity
         heartbeat = getattr(self.ctx.runtime, "heartbeat", None)
         if heartbeat is not None and callable(getattr(heartbeat, "tick", None)):
             prev_hook = getattr(heartbeat, "on_pulse", None)
@@ -81,15 +90,22 @@ class ChatTransport:
                 handle_heartbeat_pulse._chat_heartbeat_hook = True
                 heartbeat.on_pulse = handle_heartbeat_pulse
 
-    def subscribe_deliveries(self) -> asyncio.Queue:
+    def subscribe_deliveries(self, *, task_activity=False) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue()
         self._subscribers.add(queue)
+        if task_activity:
+            self._activity_subscribers.add(queue)
         self._control_updates.subscribe(queue)
         return queue
 
     def unsubscribe_deliveries(self, queue: asyncio.Queue) -> None:
         self._subscribers.discard(queue)
+        self._activity_subscribers.discard(queue)
         self._control_updates.unsubscribe(queue)
+
+    def notify_task_activity(self) -> None:
+        for queue in tuple(self._activity_subscribers):
+            queue.put_nowait({"event": "task_activity_changed"})
 
     def notify_delivery(self, request_id: str, task_id: str, status: str) -> None:
         event = {"request_id": request_id, "task_id": task_id, "status": status}
@@ -156,7 +172,7 @@ class ChatTransport:
             boundary = " AND (created_at,request_id)<(?,?)"
             cursor = (anchor["created_at"], anchor["request_id"])
         rows = ctx.store.all(
-            "SELECT * FROM operator_chat_turns WHERE character_id=? AND "
+            "SELECT * FROM (SELECT * FROM operator_chat_turns UNION ALL SELECT * FROM operator_chat_executions) WHERE character_id=? AND "
             "COALESCE(json_extract(result,'$.owner_source')=?,1) AND "
             "((character_version=? AND COALESCE(json_extract(result,'$.account_id'),'')=?) "
             "OR json_extract(result,'$.private_owner')=?) "
@@ -185,7 +201,7 @@ class ChatTransport:
         account_id = ctx.account()
         scope = (char["id"], ctx.private_owner, char["version"], account_id, ctx.private_owner)
         rows = ctx.store.all(
-            "SELECT request_id, message, result, created_at FROM operator_chat_turns WHERE character_id=? AND "
+            "SELECT request_id, message, result, created_at FROM (SELECT * FROM operator_chat_turns UNION ALL SELECT * FROM operator_chat_executions) WHERE character_id=? AND "
             "COALESCE(json_extract(result,'$.owner_source')=?,1) AND "
             "((character_version=? AND COALESCE(json_extract(result,'$.account_id'),'')=?) "
             "OR json_extract(result,'$.private_owner')=?) "
@@ -250,28 +266,50 @@ class ChatTransport:
                 raise HTTPException(409, "通话授权已变化，请重新开始通话")
             verify_call(data.call_context, key, ctx.runtime.tasks.scope())
             call_origin = {"id": data.call_context.ticket_hash, "utterance": request_id}
+        char = ctx.runtime.character
+        conversation = data.conversation_id or ctx.conversation(char)
+        if not data.temporary and conversation != ctx.conversation(char):
+            raise HTTPException(409, "会话已切换，请重新发送")
+        existing, admitted = self.executions.admit(data, call_origin, char, conversation)
+        if existing is not None:
+            return existing
         if request_id in ctx.pending:
             raise HTTPException(409, "这条消息正在处理，请稍后重试。")
-        char = ctx.runtime.character
         pending = ctx.pending[request_id] = PendingChat(
-            tuple(ctx.binding(char)),
-            asyncio.current_task(),
-            data.conversation_id or ctx.conversation(char),
+            tuple(ctx.binding(char)), asyncio.current_task(), conversation,
         )
+        if admitted:
+            self.executions.mark(request_id, "running")
         try:
-            with effort_scope(current_efforts(ctx.store)["chat_effort"]):
-                return await self._send(data, request_id, pending, emit, call_origin, call_task, action_runner=action_runner)
+            result = await self._send(data, request_id, pending, emit, call_origin, call_task,
+                                      action_runner=action_runner, admitted=admitted)
+            return ctx.visible_turn(ctx.current_turn(request_id, read_only=True), historical=False) if admitted else result
         except asyncio.CancelledError:
+            if admitted:
+                self.executions.mark(request_id, "cancelled" if pending.stopped else "failed",
+                                     message="已取消这条回复。" if pending.stopped else "本次执行已中断。",
+                                     retryable=not pending.stopped and pending.cancellable)
             if not pending.stopped:
                 raise
             return {"stopped": True}
+        except Exception:
+            if admitted:
+                row = ctx.turn(request_id)
+                status = json.loads(row["result"])["execution"]["status"] if row else ""
+                self.executions.mark(request_id, "failed", message="这轮回复未完成。",
+                                     retryable=pending.cancellable and status != "dispatching")
+            raise
         finally:
             del ctx.pending[request_id]
+            if admitted:
+                for queue in self._subscribers:
+                    queue.put_nowait({"request_id": request_id})
 
     def stop_generation(self, request_id):
         ctx = self.ctx
         pending = ctx.pending.get(request_id)
-        if not pending or pending.scope != tuple(ctx.binding(ctx.runtime.character)):
+        if (not pending or pending.scope != tuple(ctx.binding(ctx.runtime.character))
+                or pending.conversation != ctx.conversation(ctx.runtime.character)):
             return {"stopping": False}
         if pending.stopped:
             return {"stopping": True}
@@ -306,8 +344,10 @@ class ChatTransport:
             result["conversation_objects"] = [obj.model_dump(mode="json") for obj in objects]
             result["object_scope"] = object_scope(ctx.runtime)
             result["owner_source"] = ctx.private_owner
-        if result.get("task_origin") == request_id:
+        if result.get("task_origin") == request_id or result.get("event_watch_origin"):
             result["owner_source"] = ctx.private_owner
+        if result.get("event_watch_origin"):
+            result["execution_scope"] = ctx.runtime.tasks.scope()
         if result.get("clarification_request") or (result.get("card") or {}).get("type") in {
             "video_browsing", "live_confirmation", "operation_control", "control_confirmation",
         }:
@@ -316,10 +356,7 @@ class ChatTransport:
             result["owner_source"] = ctx.private_owner
             if not result.get("organized_memory"):
                 result["private_owner"] = ctx.private_owner
-        database.execute(
-            "INSERT INTO operator_chat_turns VALUES(?,?,?,?,?,?)",
-            (request_id, char["id"], char["version"], message, dump(result), time.time()),
-        )
+        self.executions.complete(database, result, request_id, char, message)
         if (not call_origin and (result.get("assistant_context") or result.get("assistant_read_scope"))
                 and history_preference(ctx.runtime)["history_enabled"]):
             ctx.runtime.context.mark_transcript_dirty(database, ctx.scope(char), char)
@@ -364,10 +401,10 @@ class ChatTransport:
             return {"reason_reply": True}, discussed, updated_audit
         return facts, discussed, updated_audit
 
-    async def _send(self, data, request_id, pending, emit, call_origin, call_task, *, action_runner=None):
+    async def _send(self, data, request_id, pending, emit, call_origin, call_task, *, action_runner=None, admitted=False):
         ctx = self.ctx
         runtime = ctx.runtime
-        async with ctx.lock:
+        with effort_scope(current_efforts(ctx.store)["chat_effort"]):
             char = runtime.character
             display_name = ctx.store.display_name(char["id"])
             account = ctx.account()
@@ -425,8 +462,8 @@ class ChatTransport:
                 ctx.check_scope(char, account)
                 return {"temporary": True, "reply_text": reply, "reply_format": reply_format, "card": None}
 
-            submission = data.model_dump(mode="json", exclude={"request_id", "message", "temporary", "window"})
-            if row := ctx.turn(request_id):
+            submission = submission_of(data)
+            if not admitted and (row := ctx.turn(request_id)):
                 result = json.loads(row["result"])
                 if (
                     (row["character_id"], row["character_version"]) != (char["id"], char["version"])
@@ -443,7 +480,9 @@ class ChatTransport:
                     raise HTTPException(409, "该请求已绑定其他对话")
                 return ctx.visible(result)
 
-            if not call_origin and not call_task:
+            if not call_origin and not call_task and not data.reply_to_message_id:
+                if admitted:
+                    self.executions.mark(request_id, "dispatching")
                 command = await owner_command(ctx, data, request_id, char, account, pending, self._model)
                 if command is not None:
                     with ctx.store.db as database:
@@ -456,6 +495,8 @@ class ChatTransport:
                         conversation=pending.conversation, text=data.message,
                     )
                     return ctx.visible(command)
+                if admitted:
+                    self.executions.mark(request_id, "running")
 
             uses_model_card = getattr(chat_model_provider(runtime), "uses_model_card", False)
             routing_active = turn_router.routing_client(runtime) is not None or has_assistant_model
@@ -497,13 +538,32 @@ class ChatTransport:
                     if "source_key" in ref
                 }
                 if routing_active:
-                    history = ctx.assistant_history(
+                    pinned_ids = self.executions.history_sources(request_id) if admitted and not data.reply_to_message_id else None
+                    captured_history = ctx.assistant_history(
                         char, account, full_turns=uses_model_card, recalled_sources=recalled_sources,
-                        include_source_ids=uses_model_card,
+                        include_source_ids=True, source_ids=set(pinned_ids) if pinned_ids is not None else None,
                     )
+                    actual_ids = [item["_source_id"] for item in captured_history if "_source_id" in item]
+                    if pinned_ids is not None and actual_ids != pinned_ids:
+                        raise HTTPException(409, "原执行引用的私聊历史已变化，请重新提出消息")
+                    if admitted and not data.reply_to_message_id:
+                        self.executions.history_sources(request_id, actual_ids)
+                    history = captured_history if uses_model_card else [
+                        {k: v for k, v in item.items() if not k.startswith("_")} for item in captured_history
+                    ]
                     history_use = history_preference(runtime) if history else None
                     object_use = (object_scope(runtime), history_preference(runtime)) if task_context.get("objects") else None
                     card_policy = history_preference(runtime) if (task_context.get("recent_task_cards") or task_context.get("history_task_cards")) else None
+
+            anchor = self.executions.current_anchor(request_id, pending.conversation) if admitted else None
+            if anchor:
+                history = anchor["messages"]
+                task_context = {"reply_anchor": {"message_id": anchor["message_id"], "role": anchor["role"]}}
+                if objects := ctx.conversation_objects(char, account, turn_id=anchor["request_id"]):
+                    task_context["objects"] = objects
+                history_use = history_preference(runtime)
+                object_use = (object_scope(runtime), history_use) if task_context.get("objects") else None
+                card_policy = None
 
             def validate_history():
                 if pending.conversation != ctx.conversation(char):
@@ -512,11 +572,14 @@ class ChatTransport:
                     raise HTTPException(409, "已引用的对象权限变化，请重新查询")
                 if card_policy and card_policy != history_preference(runtime):
                     raise HTTPException(409, "历史引用设置已变化，请重新发送")
-                if history_use and (
+                if anchor:
+                    self.executions.current_anchor(request_id, pending.conversation)
+                elif history_use and (
                     history_use != history_preference(runtime)
-                    or history != ctx.assistant_history(
+                    or captured_history != ctx.assistant_history(
                         char, account, full_turns=uses_model_card, recalled_sources=recalled_sources,
-                        include_source_ids=uses_model_card,
+                        include_source_ids=True,
+                        source_ids={item["_source_id"] for item in captured_history if "_source_id" in item},
                     )
                 ):
                     raise HTTPException(409, "引用的私聊历史已变化，请重新生成")
@@ -547,6 +610,10 @@ class ChatTransport:
             def persist_turn(database, result):
                 nonlocal recorded
                 ctx.check_scope(char, account, account_may_resolve=True)
+                if pending.conversation != ctx.conversation(char):
+                    raise HTTPException(409, "会话已切换，请重新发送")
+                if anchor:
+                    validate_history()
                 self._record_turn(database, result, request_id, data.message, intent, char, display_name, submission, call_origin)
                 recorded = True
 
@@ -697,8 +764,11 @@ class ChatTransport:
             else:
                 if emit:
                     emit("stage", "working")
+                validate_history()
                 if intent.action in _NONCANCELLABLE_ACTIONS:
                     pending.cancellable = False
+                if admitted and intent.action not in (_PRESENTED_READS | _CURRENT_SCOPE_READS | {"clarify", "task_status"}):
+                    self.executions.mark(request_id, "dispatching")
                 if intent.action in _EVENT_ACTIONS | _TASK_REFERENCE_ACTIONS:
                     events, tasks, focus = ctx.references(char)
                 else:
@@ -745,25 +815,11 @@ class ChatTransport:
                         )
 
                 packet = build_delivery_packet(intent, result)
-                if routing_active and packet.kind == "task_accepted" and not call_origin:
-                    task_id = ((result.get("card") or {}).get("data") or {}).get("id")
-                    if not task_id or ctx.runtime.tasks.current(task_id) is None:
-                        raise RuntimeError("Task must be persisted in runtime.tasks before foreground ack")
-                    voiced_ack = await front_dialogue.acknowledge_delegation(
-                        ctx, char, request_id, data.message, packet, generation_slot=self._generation_slot,
-                    )
-                    if voiced_ack and voiced_ack != result.get("reply_text"):
-                        result["reply_text"] = voiced_ack
-                        if recorded:
-                            with ctx.store.db as database:
-                                saved_row = ctx.turn(request_id)
-                                if saved_row:
-                                    saved_payload = json.loads(saved_row["result"])
-                                    saved_payload["reply_text"] = voiced_ack
-                                    database.execute(
-                                        "UPDATE operator_chat_turns SET result=? WHERE request_id=?",
-                                        (dump(saved_payload), request_id),
-                                    )
+                if result.get("task_origin") == request_id:
+                    # TaskRuntime.create commits the task and originating turn together.
+                    # Finish the foreground request on that receipt, never on a second model call.
+                    if not recorded or ctx.runtime.tasks.current(request_id) is None:
+                        raise RuntimeError("Task admission requires a persisted task and origin")
                 elif present and (result.get("card") or {}).get("type") != "agent_task":
                     if permission != (object_scope(runtime), history_preference(runtime)):
                         raise HTTPException(409, "读取权限已变化，请重新查询")
@@ -836,7 +892,14 @@ class ChatTransport:
                     "INSERT OR IGNORE INTO operator_chat_cleared_requests SELECT request_id FROM operator_chat_turns WHERE " + owner_turns,
                     scope,
                 )
+                from .pictures import clear as clear_pictures
+                clear_pictures(ctx, db, owner_turns, scope)
                 db.execute("DELETE FROM operator_chat_turns WHERE " + owner_turns, scope)
+                db.execute(
+                    "INSERT OR IGNORE INTO operator_chat_cleared_requests SELECT request_id FROM operator_chat_executions WHERE " + owner_turns,
+                    scope,
+                )
+                db.execute("DELETE FROM operator_chat_executions WHERE " + owner_turns, scope)
                 db.execute(
                     "INSERT OR REPLACE INTO kv VALUES (?,?)",
                     (owner_conversation_key(ctx.private_owner, char["id"]), dump(conversation)),
@@ -853,9 +916,15 @@ class ChatTransport:
         queue = asyncio.Queue()
         request_id = str(data.request_id)
 
+        connected = True
+
+        def emit(name, value):
+            if connected:
+                queue.put_nowait((name, value))
+
         async def produce():
             try:
-                result = await self.send(data, lambda name, value: queue.put_nowait((name, value)))
+                result = await self.send(data, emit)
                 queue.put_nowait(("done", result))
             except HTTPException as error:
                 queue.put_nowait(("error", {"status": error.status_code, "message": error.detail}))
@@ -881,47 +950,49 @@ class ChatTransport:
                 if name in {"done", "error"}:
                     break
         finally:
+            connected = False
             pending = self.ctx.pending.get(request_id)
-            if not task.done() and (not pending or pending.task is not task or pending.cancellable):
+            if data.temporary and not task.done() and (not pending or pending.task is not task or pending.cancellable):
                 task.cancel()
                 with CancelScope(shield=True):
                     await asyncio.gather(task, return_exceptions=True)
 
-    async def delivery_events(self):
+    async def delivery_events(self, *, task_activity=False):
         """Stream push-back background task completions and approval requests."""
-        queue = self.subscribe_deliveries()
+        queue = self.subscribe_deliveries(task_activity=task_activity)
         try:
             yield encode_event("ready", {"ok": True})
+            previous = None
             while True:
+                if task_activity:
+                    snapshot = companion_activity(self.ctx.runtime.tasks)
+                    if snapshot != previous:
+                        previous = snapshot
+                        yield encode_event("task_activity", snapshot)
                 try:
                     item = await asyncio.wait_for(queue.get(), 12)
                 except TimeoutError:
                     yield ": keepalive\n\n"
                     continue
+                if item.get("event") == "task_activity_changed":
+                    continue
                 if item.get("event") == "control_updated":
                     yield encode_event("control_updated", item["payload"])
                     continue
-                row = self.ctx.turn(item["request_id"])
-                if not row:
+                try:
+                    row = self.ctx.current_turn(item["request_id"], read_only=True)
+                except HTTPException:
+                    continue
+                saved = json.loads(row["result"])
+                if saved.get("execution") and (
+                    saved.get("account_id") != self.ctx.account()
+                    or saved.get("conversation_id") != self.ctx.conversation(self.ctx.runtime.character)
+                ):
                     continue
                 visible = self.ctx.visible_turn(row)
                 if visible.get("hidden"):
                     continue
-                status = (visible.get("card") or {}).get("data", {}).get("status")
-                if status in {"completed", "awaiting_approval", "failed"} and visible.get("reply_text"):
-                    packet = build_delivery_packet(None, visible)
-                    packet = packet.model_copy(update={
-                        "kind": {
-                            "completed": "task_completed",
-                            "awaiting_approval": "task_waiting_approval",
-                            "failed": "task_failed",
-                        }[status],
-                        "summary": visible["reply_text"],
-                    })
-                    voiced = await front_dialogue.paraphrase_task_delivery(
-                        self.ctx.runtime, self.ctx.runtime.character, packet,
-                    )
-                    visible = visible | {"reply_text": voiced}
+                # Return the same scoped facts as a history reload; speech playback is separate.
                 yield encode_event("delivery", visible)
         finally:
             self.unsubscribe_deliveries(queue)

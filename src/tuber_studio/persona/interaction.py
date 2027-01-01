@@ -86,8 +86,29 @@ PUBLIC_CONTRIBUTION_REVIEW = (
     "被夸后的礼貌回夸、开心或顺带的通用叮嘱不构成新进展。对照本楼已问的问题，看本次是否补充了实际进展，"
     "仍缺关键参数时可继续讨论。从实际已读材料区分亲自观看、对方转述与有条件的推测。"
     "判断删去这句后，对方会错过什么。把对方的结论说成自己的体会、补一句泛泛的认同或换种说法继续同一个梗，都不算新进展。"
+    "已经取得成果、问题已解决或只是分享的原文，并不请求指导；没有实际作品证据，不凭猜测诊断原因或开处方。"
+    "但真诚接住分享、贴合的独立感想、真实求助和纠错可以自然回应。"
     "保留真实解答、纠错、共同经历、真正的笑点转折和受挫倾诉。只判定原稿，不改稿。"
 )
+
+
+def _resolved_share_expansion(signal, text, reply, history, *, question, correction, pending, measurements):
+    """A resolved acknowledgement does not itself justify substantial new advice.
+
+    This does not classify every statement as a resolved share. It uses the
+    explicit semantic proposal, excludes real questions/corrections/obligations,
+    then checks candidate substance through the existing contribution contract.
+    A brief acknowledgement or a separately supported independent observation
+    remains available; it is not necessary to answer every share.
+    """
+    return (
+        signal.resolved
+        and signal.acknowledgement is True
+        and signal.question is False
+        and not (question or correction or pending or signal.pending)
+        and _text_question_kind(text, history=history) != "substantive"
+        and body_has_novel_substance(reply, text, history, measurements=measurements)
+    )
 
 
 def _continuation(
@@ -372,6 +393,11 @@ class Interaction:
             return False
         if repeated_outgoing_questions(reply, history):
             return True
+        if _resolved_share_expansion(
+            signal, text, reply, history, question=substantive_question,
+            correction=correction, pending=prior_pending, measurements=measurements,
+        ):
+            return True
         # A completion flag is a claim about the proposed response, not evidence
         # that a genuine question has already been answered.
         disputed_question = signal.question is True and not phatic_followup and not (has_parent or previous)
@@ -514,6 +540,35 @@ class Interaction:
         if not overlap and not uncorroborated_parent_reply and not (context["previously_closed"] and not signal.evidence):
             return False
         return True
+
+    def private_share_review_needed(self, *, proposed, reply, signals=None, **turn):
+        """Apply the existing resolved-share test in a private conversation, not the public ledger."""
+        if turn.get("resource") or proposed not in ("reply", "reply_meme") or not reply.strip():
+            return False
+        if proposed not in turn.get("allowed", ("reply",)):
+            return False
+        signal = InteractionSignals.model_validate(signals or {})
+        if not (signal.resolved and signal.acknowledgement is True and signal.question is False):
+            return False
+        context = self.context(**turn)
+        history = turn.get("history", ())
+        pair = _key(turn["channel"], turn["account"], turn["character"], turn["thread"], turn["actor"])
+        previous = self.ledger.last(pair, excluding=turn.get("exclude_decision", ""))
+        correction = _is_correction(signal, turn["text"], addressed=turn.get("addressed", True))
+        question = _is_substantive_question(
+            turn["text"], signal, has_exchange=bool(previous or history),
+            previously_closed=context["previously_closed"], correction=correction,
+            prior_pending=context["pending"], history=history, public=False,
+            has_thread_exchange=bool(previous),
+        )
+        if not _resolved_share_expansion(
+            signal, turn["text"], reply, history, question=question, correction=correction,
+            pending=context["pending"], measurements=reported_measurements(reply, signal),
+        ):
+            return False
+        # Do not spend a second inference on a candidate the ordinary local policy will skip.
+        preview = self.decide(**(turn | {"preview": True}), proposed=proposed, reply=reply, signals=signal)
+        return preview.action in ("reply", "reply_meme")
 
     async def review_public_contribution(self, reviewer, *, proposed, reply, signals=None, exclude_decision="", **turn):
         if not self.review_needed(
@@ -756,6 +811,14 @@ class Interaction:
                 choice, reason = "silence", "简短附和无需额外点踩"
             elif (speech or proposed == "like") and review is not None and not review.supported:
                 choice, reason = "silence", review.reason
+            elif (
+                speech and resource and participation and review is None
+                and _resolved_share_expansion(
+                    signal, text, reply, history, question=question,
+                    correction=correction, pending=prior_pending, measurements=measurements,
+                )
+            ):
+                choice, reason = "silence", "已解决或只是分享，新增实质判断缺少独立核实"
             elif duplicate_point:
                 choice, reason = "silence", duplicate_point
             elif speech and participation == "third_party":

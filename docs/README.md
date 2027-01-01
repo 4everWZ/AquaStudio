@@ -12,6 +12,8 @@
 
 ## 近期验收证据
 
+- [评论原生撤回、人工接管及联系阻断隔离候选](../evaluations/results/20261231-social-native-lifecycle.md)
+
 - [Aqua 公开分享、搭档识别与四组人格对照](../evaluations/results/20261222-aqua-expression-abcd.md)
 - [B 站公开互动时段、自动发布与临时风控](../evaluations/results/20261222-comment-window.md)
 - [同账号手动评论接续与自主运营恢复](../evaluations/results/20261222-account-comments.md)

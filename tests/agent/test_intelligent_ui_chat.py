@@ -691,7 +691,9 @@ async def test_stop_generation_cancels_only_the_bound_chat_and_releases_model(se
             assert (await client.post(url)).json() == {"stopping": True}
             assert (await asyncio.wait_for(request, 3)).json() == {"stopped": True}
             assert cancelled.is_set() and not runtime.generation_lock.locked()
-            assert (await client.get(path)).json()["turns"] == []
+            stopped_rows = (await client.get(path)).json()["turns"]
+            assert len(stopped_rows) == 1 and stopped_rows[0]["execution"]["status"] == "cancelled"
+            assert stopped_rows[0]["request_id"] == request_id
             assert (await client.post(url)).json() == {"stopping": False}
             monkeypatch.setattr(runtime.llm, "generate", original)
             followup = await client.post(path, json={

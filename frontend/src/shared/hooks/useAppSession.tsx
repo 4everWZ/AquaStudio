@@ -57,6 +57,8 @@ export interface SystemStatus {
     inbox_enabled?: boolean;
     discovery_enabled?: boolean;
     comment_cooldown_until?: number | null;
+    platform_comment_cooldown_until?: number | null;
+    platform_comment_restricted?: boolean;
     active_agent_tasks?: number;
   } | null;
   [key: string]: unknown;

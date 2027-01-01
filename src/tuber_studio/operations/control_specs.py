@@ -490,6 +490,13 @@ def _build_specs_and_validators() -> tuple[list[ControlFieldSpec], dict[str, Typ
         "quiet_window_enabled",
         description="开启后 23:30–09:00（业务时区）顺延日常自动动态评估，收尾与手动草稿不受限",
     )
+    add_model("dynamics.share_late_chat_fact", "动态允许脱敏的社交渠道本人晚聊事实", DynamicsPolicy, "share_late_chat_fact",
+              description="仅当前账号和角色、已核验号主真实双向晚聊的粗粒度事实，可撤回；不授权原文、人物或其他私域",
+              risk_tier="T2", allowed_scopes=_PERSISTENT_ONLY)
+    add_model("dynamics.share_workbench_late_chat_fact", "动态允许脱敏的工作台本人晚聊事实",
+              DynamicsPolicy, "share_workbench_late_chat_fact",
+              description="仅当前号主、账号、角色的真实完成私聊晚间事实；独立授权，可撤回，不包含原文、人物或任务报告",
+              risk_tier="T2", allowed_scopes=_PERSISTENT_ONLY)
     add_model("dynamics.evaluate_interval_seconds", "动态评估间隔 (秒)", DynamicsPolicy, "evaluate_interval_seconds")
     add_model("dynamics.min_post_interval_seconds", "动态最小发布间隔 (秒)", DynamicsPolicy, "min_post_interval_seconds")
     add_model("dynamics.max_posts_per_day", "动态每日最大发布数", DynamicsPolicy, "max_posts_per_day")

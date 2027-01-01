@@ -115,3 +115,114 @@ def test_resource_edit_browser(settings, monkeypatch):
         assert not adapter.sent
 
     run_browser_studio(settings, monkeypatch, adapter, roundtrip, verify=verify)
+
+
+def home_roundtrip(origin, token):
+    """Use the actual anchored owner command, resource receipt and existing home editor."""
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="msedge", args=["--disable-background-networking"])
+        try:
+            context = browser.new_context(viewport={"width": 1440, "height": 1000})
+            context.route("**/*", lambda route: (
+                route.continue_() if route.request.url.startswith(origin + "/") else route.abort()
+            ))
+            page = context.new_page()
+            page.goto(origin)
+            page.locator("#token").fill(token)
+            page.locator("#login-form button").click()
+            page.locator("#operator-chat-input").wait_for()
+            page.set_default_timeout(15000)
+            panel = page.get_by_role("region", name="互动家园", exact=True)
+            slot = panel.get_by_label("摆放位置")
+            cards = page.locator(".operator-chat-card [data-resource-proposal]")
+            card_count = 0
+
+            def open_home():
+                page.goto(origin + "/#personalization")
+                opener = panel.get_by_role("button", name="互动家园", exact=True)
+                expect(opener).to_be_visible()
+                if opener.get_attribute("aria-expanded") != "true":
+                    opener.click()
+                expect(panel.locator("canvas")).to_have_attribute("data-lens", "wide")
+
+            def send(text):
+                nonlocal card_count
+                page.goto(origin + "/#chat")
+                page.locator("#operator-chat-input").wait_for()
+                expect(cards).to_have_count(card_count)
+                page.locator("#operator-chat-input").fill(text)
+                page.locator("#operator-chat-send").click()
+                card_count += 1
+                expect(cards).to_have_count(card_count)
+                card = cards.last
+                expect(card).to_contain_text("待确认")
+                return card
+
+            def confirm(card):
+                card.get_by_role("button", name="确认执行修改", exact=True).click()
+                expect(card).to_contain_text("已执行")
+                open_home()
+
+            def room():
+                response = context.request.get(origin + "/api/v1/persona/home")
+                assert response.ok
+                return response.json()
+
+            open_home()
+            expect(slot).to_have_value("window")
+            move = send("请把家园布置的琥珀台灯改成「床头柜」")
+            expect(move).to_contain_text("床头柜")
+            assert room()["revision"] == 0
+            confirm(move)
+            expect(slot).to_have_value("bedside")
+            expect(panel).to_contain_text("已固定")
+            assert room()["revision"] == 1
+            page.reload()
+            open_home()
+            expect(slot).to_have_value("bedside")
+
+            undo = send("撤销上次家园布置修改")
+            confirm(undo)
+            expect(slot).to_have_value("window")
+            assert room()["revision"] == 2
+            assert room()["items"][0]["locked_until"] is None
+
+            # Reverse direction: ordinary editor writes the same resource revision.
+            slot.select_option("bedside")
+            panel.get_by_role("button", name="保存布置", exact=True).click()
+            expect(panel).to_contain_text("第 3 版")
+            back = send("请把家园布置的琥珀台灯改成「窗台」")
+            expect(back).to_contain_text("床头柜")
+            expect(back).to_contain_text("窗台")
+            confirm(back)
+            expect(slot).to_have_value("window")
+            assert room()["revision"] == 4
+            panel.get_by_role("button", name="撤销上次布置", exact=True).click()
+            expect(slot).to_have_value("bedside")
+            final = room()
+            assert final["revision"] == 5 and final["items"][0]["locked_until"] is None
+            assert all(not item["grants"] for item in final["items"])
+        finally:
+            browser.close()
+
+def test_home_resource_browser(settings, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from tuber_studio.app import create_app
+
+    adapter = ControlledPlatform()
+
+    async def prepare(runtime):
+        await runtime.heartbeat.close()
+
+    def verify(runtime):
+        lamp = runtime.home.view().items[0]
+        assert lamp.slot == "bedside" and lamp.locked_until is None
+        assert not adapter.sent
+
+    run_browser_studio(settings, monkeypatch, adapter, home_roundtrip, verify=verify, prepare=prepare)
+    with TestClient(create_app(settings, adapter=adapter)) as client:
+        client.post("/api/v1/system/auth/login", json={"token": settings.admin_token}).raise_for_status()
+        room = client.get("/api/v1/persona/home").raise_for_status().json()
+        assert room["revision"] == 5 and room["items"][0]["slot"] == "bedside"
+        assert not room["items"][0]["grants"] and not adapter.sent

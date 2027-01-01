@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import Body, Depends, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi import Body, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import Response, StreamingResponse
 from pydantic import Field
 
 from ...agent.api.owner_memory import (
@@ -133,9 +133,9 @@ def register_agent_routes(
         return await operator_chat.clear()
 
     @app.get(prefix + "/chat/events", dependencies=deps, responses=ERROR_RESPONSES, tags=["agent"])
-    async def chat_delivery_events():
+    async def chat_delivery_events(task_activity: Annotated[bool, Header(alias="X-Studio-Task-Activity")] = False):
         return StreamingResponse(
-            operator_chat.transport.delivery_events(),
+            operator_chat.transport.delivery_events(task_activity=task_activity),
             media_type="text/event-stream",
             headers={"X-Accel-Buffering": "no"},
         )
@@ -152,6 +152,14 @@ def register_agent_routes(
     @app.get(prefix + "/chat/turns/{request_id}", dependencies=deps, responses=ERROR_RESPONSES, tags=["agent"])
     async def get_turn(request_id: UUID):
         return operator_chat.visible_turn(operator_chat.current_turn(str(request_id), read_only=True))
+
+    @app.get(prefix + "/chat/turns/{request_id}/picture", dependencies=deps, tags=["agent"], response_class=Response,
+             responses={200: {"content": {"image/png": {}}}, **ERROR_RESPONSES})
+    async def private_picture(request_id: UUID):
+        from ...agent.chat.pictures import read
+        item = read(operator_chat.context, str(request_id))
+        return Response(content=item["content"], media_type="image/png",
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
     @app.get(
         prefix + "/chat/turns/{request_id}/inspection-image",

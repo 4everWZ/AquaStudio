@@ -439,3 +439,73 @@ async def test_always_on_activity_control_specs_and_routes(settings, store):
             headers=headers,
         )
         assert invalid.status_code == 422
+
+
+def test_operation_clock_distinguishes_owner_absence_and_autonomy(store):
+    now = datetime.fromisoformat("2026-12-30T20:15:00+08:00").timestamp()
+    day = 86400
+    store.set("operations_binding", {"account_id": "a", "character_id": "whale", "enabled_at": now - 300})
+    store.set("operations_policy", {"enabled": True, "emergency": False})
+    store.set("browsing_policy", {"autonomous_window": {"enabled": True, "start": "19:00", "end": "22:00"}})
+    store.execute("CREATE TABLE IF NOT EXISTS browsing_rounds (id TEXT,account_id TEXT,character_id TEXT,"
+                  "preview INT,config TEXT,source_pipeline TEXT,created_at REAL,updated_at REAL)")
+    for ident, account, days, preview, source in [
+        ("auto", "a", 3, 0, "discovery"), ("manual", "a", 1, 0, "manual"),
+        ("preview", "a", 1, 1, "discovery"), ("other", "b", 1, 0, "discovery"),
+    ]:
+        store.execute("INSERT INTO browsing_rounds VALUES (?,?,?,?,?,?,?,?)",
+                      (ident, account, "whale", preview, '{"autonomous_batch":true}', source, now-days*day, now-days*day))
+    store.execute("CREATE TABLE IF NOT EXISTS operator_chat_turns (request_id TEXT PRIMARY KEY,character_id TEXT,"
+                  "character_version INT,message TEXT,result TEXT,created_at REAL)")
+    for key, message, when in [("private-op", "你好", now-day), ("delivery", "", now-60)]:
+        store.execute("INSERT INTO operator_chat_turns VALUES (?,?,?,?,?,?)",
+                      (key, "whale", 1, message, '{"owner_source":"owner","account_id":"a"}', when))
+    svc = AlwaysOnActivityService(store)
+    public = svc.snapshot("whale", account_id="a", now=now)["operation_clock"]
+    owner = svc.snapshot("whale", account_id="a", scope="owner", now=now)["operation_clock"]
+    assert public["in_window"] and public["last_autonomous_activity_at"] == now-3*day
+    assert public["last_autonomy_enabled_at"] == now-300 and "last_owner_interaction_at" not in public
+    # A standalone activity reader has no authenticated owner relation or history grant.
+    # The app-backed positive and withdrawal cases are covered in test_activity_gaps.py.
+    assert owner["last_owner_interaction_at"] is None
+    assert public["local_time"].endswith("20:15:00+08:00")
+
+
+def test_window_opening_retains_pre_window_autonomous_activity(store):
+    now = datetime.fromisoformat("2026-12-30T20:15:00+08:00").timestamp()
+    start = datetime.fromisoformat("2026-12-30T19:00:00+08:00").timestamp()
+    day = 86400
+    store.set("operations_binding", {"account_id": "a", "character_id": "whale", "character_version": 4,
+                                    "enabled_at": start - day * 2})
+    store.set("operations_policy", {"enabled": True, "emergency": False})
+    store.set("browsing_policy", {"autonomous_window": {"enabled": True, "start": "19:00", "end": "22:00"}})
+    store.execute("CREATE TABLE browsing_rounds (id TEXT,account_id TEXT,character_id TEXT,character_version INT,"
+                  "preview INT,config TEXT,metrics TEXT,status TEXT,source_pipeline TEXT,created_at REAL,updated_at REAL)")
+    for ident, account, preview, source, viewed, timestamp in [
+        ("previous", "a", 0, "discovery", 1, start - 3 * day),
+        ("queued", "a", 0, "discovery", 0, start - 60),
+        ("manual", "a", 0, "manual", 1, start - 180),
+        ("preview", "a", 1, "discovery", 1, start - 90),
+        ("wrong-account", "b", 0, "discovery", 1, start - 30),
+        ("current", "a", 0, "discovery", 1, start + 180),
+    ]:
+        store.execute("INSERT INTO browsing_rounds VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                      (ident, account, "whale", 4, preview, '{"autonomous_batch":true}', json.dumps({"viewed": viewed}),
+                       "completed" if viewed else "queued", source, timestamp-10, timestamp))
+    store.execute("CREATE TABLE clock_writes(account_id TEXT,character_id TEXT,character_version INT,started_at REAL,"
+                  "automatic INT,resolved_status TEXT,channel TEXT)")
+    store.execute("CREATE VIEW operation_write_attempts AS SELECT * FROM clock_writes")
+    for channel, automatic, status, ts in [
+        ("messages", 1, "published", start-120),
+        ("comments", 0, "published", start-60),
+        ("comments", 1, "uncertain", start-10),
+    ]:
+        store.execute("INSERT INTO clock_writes VALUES(?,?,?,?,?,?,?)", ("a", "whale", 4, ts, automatic, status, channel))
+    svc = AlwaysOnActivityService(store)
+    today = svc.snapshot("whale", account_id="a", now=now)
+    assert today["operation_clock"]["last_autonomous_activity_at"] == start + 180
+    assert today["operation_clock"]["previous_window_activity_at"] == start - 3 * day
+    assert "今天这段自主活动开始前" in today["summary"]
+    tomorrow = svc.snapshot("whale", account_id="a", now=now + day)
+    assert tomorrow["operation_clock"]["previous_window_activity_at"] == start + 180
+    assert "今天这段自主活动开始前" not in tomorrow["summary"]

@@ -12,6 +12,14 @@ from .models import (
     SocialPolicy,
     SocialTemporaryOverrideRequest,
 )
+from .tea_models import TeaPolicy
+
+TEA_CONTROL_SPECS = system_policy_specs(
+    TeaPolicy, "teahouse",
+    {"mode": ("茶水间参与方式", "T0"), "interval_minutes": ("茶水间回访间隔", "T0"),
+     "daily_limit": ("茶水间每日决策次数", "T0"), "auto_local": ("茶水间免逐条审核自动发表", "T2")},
+    settings_href="#social/teahouse", writable_fields=frozenset({"mode", "interval_minutes", "daily_limit"}),
+)
 
 SOCIAL_CONTROL_SPECS = (
     *system_policy_specs(

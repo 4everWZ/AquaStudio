@@ -4,6 +4,7 @@ import json
 from typing import Literal, get_args
 
 from .gallery_search import model_fields, shortlist
+from .meme_attribution import attribution_allowed
 
 CurationChoice = Literal["auto", "save", "archive"]
 
@@ -106,6 +107,10 @@ async def select_meme(runtime, catalog, character, event, text, *, mode="direct_
     role = character["id"] if isinstance(character, dict) else character
     audience = usage or usage_scope("", "", role)
     items = catalog.eligible(character, **audience)
+    # Legacy Bilibili selection without a channel profile has no verified credit projection.
+    items = [item for item in items if attribution_allowed(profile, item)]
+    if mode == "direct_message":
+        items = [item for item in items if item.get("standalone_response") != "no"]
     if mode == "dynamic":
         items = [item for item in items if item.get("usage_scope", "all_channels") == "all_channels"]
     if profile is not None:
@@ -123,7 +128,7 @@ async def select_meme(runtime, catalog, character, event, text, *, mode="direct_
     purpose = (
         "按公开动态正文的情绪选择一张配图，正文、来源和署名随动态保留。"
         if mode == "dynamic"
-        else "私信是简单问候、致谢或情绪互动时，可以用一张表情代替文字。解释、引用或其他重要信息使用文字回复。"
+        else "私信是简单问候、致谢或情绪互动时，可用确能独立表达的表情代替文字。若候选不匹配或明确需要额外文字才完整，选择文字；独立性未知时结合已有语用标签判断。解释、引用或其他重要信息使用文字回复。"
     )
     value = await runtime.operation_llm.generate_json(
         [

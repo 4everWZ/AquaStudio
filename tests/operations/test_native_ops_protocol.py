@@ -458,7 +458,7 @@ def test_shared_video_base_identical_prefix_and_owner_takeover_history():
     timeline = [
         {"comment_id": "601", "author_uid": "300", "author_name": "路人", "text": "视频里的参数怎么调？"},
         {"comment_id": "602", "author_uid": "100", "author_name": "号主", "text": "这里我先手工回复一下，先把温度调低。"},
-        {"comment_id": "603", "author_uid": "100", "author_name": "Aqua", "text": "收到，后面看盐水浓度就行。"},
+        {"comment_id": "603", "author_uid": "100", "author_name": "Aqua", "text": "收到，后面看盐水浓度就行。", "author_origin": "autonomous"},
         {"comment_id": "605", "author_uid": "888", "author_name": "Aqua", "text": "我的投稿已经做完了。",
          "speaker_role": "Aqua", "publication": "confirmed", "parent_comment_id": "602", "parent_verified": False},
         {"comment_id": "999", "thread_id": "999", "author_uid": "100", "text": "这是另一个讨论楼。"},
@@ -565,8 +565,8 @@ async def test_native_comments_and_dm_channels_preserve_takeovers_and_skip(brows
         root = {"comment_id": "601", "platform_user_id": "100", "display_name": "Aqua", "content": "可以做浮力小实验。"}
         browse_target = json.dumps({"bvid": BV, "root": "0", "parent": "0"})
         browsing.store.execute(
-            "INSERT INTO browsing_intents(id,account_id,character_id,kind,status,text,target,receipt,updated_at) "
-            "VALUES('root-601','100','whale','top_level','published',?,?,?,?)",
+            "INSERT INTO browsing_intents(id,account_id,character_id,kind,status,text,target,receipt,updated_at,source_pipeline,auto_authorized) "
+            "VALUES('root-601','100','whale','top_level','published',?,?,?,?,'inbox',1)",
             (root["content"], browse_target, '{"rpid":"601"}', time.time()),
         )
         browsing.comments.import_items(BV, [root, source])
@@ -1172,3 +1172,75 @@ async def test_native_bare_mention_includes_work_and_parent(browsing):
     assert decision.action == "skip" and not browsing.adapter.sent
     assert "杯底有气泡" in prompt and "第0段盐水" in prompt and "第2段盐水" in prompt
     assert "第1段盐水" not in prompt and "第3段盐水" not in prompt
+
+@pytest.mark.parametrize("imported", [False, True])
+@pytest.mark.parametrize("origin", ["owner_manual", "autonomous", "unknown", "unknown_receipt"])
+async def test_native_followup_distinguishes_receipt_origin_and_can_stop(browsing, imported, origin):
+    from tuber_studio.operations.channels.comments.timeline import observe_thread, scoped_thread_context
+
+    row = await _prepared_row(browsing)
+    root = {"comment_id": "601", "thread_id": "601", "platform_user_id": "300", "content": "觉得AI没有意识是人类傲慢。"}
+    prior = {"comment_id": "602", "thread_id": "601", "parent_comment_id": "601",
+             "platform_user_id": "100", "content": "下次不要觉得了"}
+    source = {"comment_id": "603", "thread_id": "601", "parent_comment_id": "602",
+              "platform_user_id": "300", "content": "哦"}
+    now = time.time()
+    for i, item in enumerate((root, prior, source)):
+        item["created_at"] = now - 30 + i
+    with browsing.store.db:
+        observe_thread(browsing.store, row | {"preview": False}, BV, [root, prior, source], via="comment_visit")
+    if origin != "unknown":
+        pipeline, auto = {"owner_manual": ("manual", 0), "autonomous": ("inbox", 1), "unknown_receipt": (None, None)}[origin]
+        browsing.store.execute(
+            "INSERT INTO browsing_intents(id,account_id,character_id,kind,status,text,target,receipt,updated_at,source_pipeline,auto_authorized) "
+            "VALUES('prior-602','100','whale','reply_public','published',?,?,?,?,?,?)",
+            (prior["content"], json.dumps({"bvid": BV, "root": "601", "parent": "601"}),
+             json.dumps({"rpid": "602", "code": 0, "published_at": now - 29}), now - 29, pipeline, auto),
+        )
+    target = {"bvid": BV, "oid": "42", "root": "601", "parent": "603"}
+    context = scoped_thread_context(browsing.store, row, source, [root, prior, source], target)
+    assert context["parent"]["comment_id"] == "602" and context["root"]["comment_id"] == "601"
+    expected = "unknown" if origin == "unknown_receipt" else origin
+    assert next(x for x in context["timeline"] if x["comment_id"] == "602")["author_origin"] == expected
+    assert context["parent"]["author_origin"] == expected
+    if origin == "owner_manual":
+        assert "号主手动提交" in context["parent"]["speaker_role"]
+    captured = []
+
+    def handle(request):
+        captured.append(json.loads(request.content))
+        return _resp_calls("finish", [("skip", "skip_reply", {"reason": "no_interest", "explanation": "对话自然结束"})])
+
+    client = await _attach_responses(browsing.runtime, browsing.settings, handle)
+    try:
+        if imported:
+            browsing.comments.import_items(BV, [source])
+            record = browsing.store.one("SELECT * FROM comments WHERE video_id=? AND comment_id='603'", (BV,))
+            event = browsing.comments._comment_event(record) | browsing.comments._comment_actors(
+                record, browsing.runtime.character, "100",
+            )
+            reply, _ = await generate_native_comment_reply(browsing.comments, record, browsing.runtime.character, event, {}, "100")
+            assert reply is None
+        else:
+            decision = await browsing.decisions._response(
+                row, _sample_material(), context, {"public:603"}, "reply_public", {"lock_wait_seconds": 0},
+            )
+            assert decision.action == "skip"
+    finally:
+        await client.close()
+    request, = captured
+    prompt = request["input"]
+    assert "skip_reply" in json.dumps(request["tools"], ensure_ascii=False)
+    assert any(root["content"] in str(m["content"]) for m in prompt)
+    assert any("[当前待回应]" in str(m["content"]) and "哦" in str(m["content"]) for m in prompt)
+    prior_msgs = [m for m in prompt if prior["content"] in str(m["content"])]
+    assert prior_msgs
+    if origin == "autonomous":
+        assert any(m["role"] == "assistant" for m in prior_msgs)
+    elif origin == "owner_manual":
+        assert all(m["role"] == "user" for m in prior_msgs)
+        assert any("号主手动" in str(m["content"]) for m in prior_msgs)
+    else:
+        assert all(m["role"] == "user" for m in prior_msgs)
+        assert any("执笔人未确认" in str(m["content"]) for m in prior_msgs)
+    assert not browsing.adapter.sent

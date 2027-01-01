@@ -7,16 +7,15 @@ import wave
 
 import httpx
 import pytest
-from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from tests.support.social_media_wire import WX_KEY as _KEY
+from tests.support.social_media_wire import WX_SESSION as _SESSION
+from tests.support.social_media_wire import WX_URL as _URL
+from tests.support.social_media_wire import wx_encrypt as _encrypt
+from tests.support.social_media_wire import wx_media as _media
 from tuber_studio.core.social import MAX_SOCIAL_VOICE_BYTES, Outbound, SocialVoice
 from tuber_studio.infra.platforms.weixin import WeixinILinkChannel
-
-_SESSION = {"base": "https://ilinkai.weixin.qq.com", "bot_id": "bot", "user_id": "peer", "token": "bot-token"}
-_KEY = b"a" * 16
-_PARAM = "signed+query/?="
-_URL = "https://novac2c.cdn.weixin.qq.com/c2c/download?encrypted_query_param=signed%2Bquery%2F%3F%3D"
 
 
 def _message(voice, **overrides):
@@ -45,20 +44,6 @@ def _wav():
         wav.setframerate(16000)
         wav.writeframes(b"\x00\x00" * 16000)
     return data.getvalue()
-
-
-def _encrypt(content):
-    padder = padding.PKCS7(128).padder()
-    encryptor = Cipher(algorithms.AES(_KEY), modes.ECB()).encryptor()
-    return encryptor.update(padder.update(content) + padder.finalize()) + encryptor.finalize()
-
-
-def _media(**overrides):
-    return {
-        "encrypt_query_param": _PARAM,
-        "aes_key": base64.b64encode(_KEY.hex().encode()).decode(),
-        **overrides,
-    }
 
 
 async def test_ilink_only_bound_native_voice_and_platform_transcript(monkeypatch):

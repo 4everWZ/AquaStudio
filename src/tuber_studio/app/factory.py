@@ -138,7 +138,7 @@ def register_all_routes(
         app, runtime, store, account, comments, browsing, dynamics, messages, auth.require_admin
     )
     register_operations_channel_routes(
-        app, store, account, comments, browsing, dynamics, messages, auth.require_admin
+        app, store, account, comments, browsing, dynamics, messages, auth.require_admin, admin_guard=auth.admin_guard
     )
     register_video_production_routes(app, runtime, store, browsing, auth.require_admin)
     register_entry_routes(app, settings, store, auth, web_dir=web_dist)

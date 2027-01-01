@@ -8,7 +8,7 @@ from ...core.models import StrictModel
 from ...core.store import dump
 from ...persona.memory.daily import MemoryChanged, contains_memory_credential
 from ..tasks.delivery import evidence_index
-from ..tasks.runtime import MAX_STEPS
+from ..tasks.planning import MAX_STEPS
 from .owner_memory import Get, MemoryUse, OwnerNote, Search, check_use, citation, private_rows, read_stamp
 from .private_editor_memory import connect_private_editor
 

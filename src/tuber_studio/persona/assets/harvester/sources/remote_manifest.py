@@ -12,6 +12,7 @@ import httpx
 
 from .....core.meme_plugins import MemeCandidate, MemePullResult, TagMode
 from .....core.plugins import PluginHealth, PluginMeta
+from .community_metadata import native_inventory
 from .github_tree import MAX_FEED_JSON_BYTES, _default_fetch_bytes, parse_public_https_url
 from .manifest_scope import manifest_scope
 
@@ -74,6 +75,15 @@ class RemoteManifestSourcePlugin:
         except (UnicodeDecodeError, json.JSONDecodeError):
             raise ValueError("远程订阅源返回的 JSON 无效") from None
 
+        inventory = native_inventory(payload, res["url"])
+        if inventory is not None:
+            # Empty inventory is valid (upstream withdrew all items).
+            # No remote original is read by this path, even for trusted subscriptions.
+            return MemePullResult(inventory=inventory, next_cursor=manifest_digest, has_more=False)
+
+        if source_cfg.get("last_inventory"):
+            raise ValueError("仅索引的来源格式变化；不读取原图")
+
         if isinstance(payload, list):
             entries, credits = payload, {}
         elif isinstance(payload, dict) and isinstance(payload.get("entries"), list):
@@ -83,18 +93,20 @@ class RemoteManifestSourcePlugin:
 
         base_url = httpx.URL(res["url"])
         candidates: list[MemeCandidate] = []
+        snapshot = {}
         for entry in entries:
             if not isinstance(entry, dict):
-                continue
+                raise ValueError("逐项原件清单包含无效条目，无法确认完整修订")
             raw_img = entry.get("url") or entry.get("download_url") or entry.get("path")
             if not isinstance(raw_img, str) or not raw_img.strip():
-                continue
+                raise ValueError("逐项原件缺少地址，无法确认完整修订")
             resolved_url = str(base_url.join(raw_img.strip()))
             declared_sha = str(entry.get("sha256") or "")
             credit = credits.get(entry.get("credit"), {}) if isinstance(credits, dict) else {}
             author = str(
                 (credit.get("author") if isinstance(credit, dict) else "")
                 or entry.get("author")
+                or source_cfg.get("source_author")
                 or sub_name
                 or "remote_feed"
             )[:300]
@@ -113,6 +125,15 @@ class RemoteManifestSourcePlugin:
             if not src_url.startswith(("http://", "https://")):
                 src_url = resolved_url
             filename = str(entry.get("path") or Path(urlsplit(resolved_url).path).name)
+            item_key = str(entry.get("id") or entry.get("path") or resolved_url)
+            if not item_key or len(item_key) > 2048 or item_key in snapshot:
+                raise ValueError("清单逐项身份重复或无效")
+            evidence_revision = hashlib.sha256(json.dumps({
+                "entry": {k:v for k,v in entry.items() if k not in {"url","download_url","revision"}},
+                "asset": declared_sha or [resolved_url, entry.get("revision")], "credit":credit, "license":lic,
+                "author":author, "usage_scope":manifest_scope(source_cfg,credit,entry),
+            }, sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+            snapshot[item_key] = evidence_revision
             candidates.append(
                 MemeCandidate(
                     source_plugin_id=self.meta.id,
@@ -133,6 +154,8 @@ class RemoteManifestSourcePlugin:
                     tag_mode=default_tag_mode,
                     extra={
                         "filename": filename,
+                        "source_item": item_key, "source_revision": evidence_revision,
+                        "author_declared":bool((credit.get("author") if isinstance(credit,dict) else "") or entry.get("author") or source_cfg.get("source_author")),
                         "source_kind": "remote_feed",
                         "provenance_url": src_url[:2048],
                         "revision": str(
@@ -148,4 +171,4 @@ class RemoteManifestSourcePlugin:
                     },
                 )
             )
-        return MemePullResult(items=candidates, next_cursor=manifest_digest, has_more=False)
+        return MemePullResult(items=candidates, next_cursor=manifest_digest, has_more=False, snapshot=snapshot)

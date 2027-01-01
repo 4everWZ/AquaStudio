@@ -195,3 +195,30 @@ def test_article_automatic_grant_not_inherited(studio):
     result = client.portal.call(service.create_for_schedule, service.source(source), lambda: True)
     assert result["state"] == "unknown" and len(transport.calls) == 1
     assert not runtime.video_evolution.opportunities(unused=True)
+
+def test_article_from_verified_feedback_stays_draft_despite_automatic_grant(studio):
+    from tuber_studio.core.articles import Article, Section
+    from tuber_studio.operations.channels.comments.timeline import observe_thread
+
+    client, runtime, _ = studio
+    runtime.account.display_account_id = lambda: "100"
+    transport = runtime.account.article_client = OpenClient()
+    transport.account_id = "100"
+    service = runtime.articles
+    client.put(BASE + "/policy", json={"auto_publish_enabled": True}).raise_for_status()
+    assert service.grant()
+    observe_thread(
+        runtime.store, {"account_id": "100", "character_id": runtime.character["id"], "round_id": "own-feedback"},
+        "BV1000000001", [{"comment_id": "61", "thread_id": "61", "platform_user_id": "200",
+                         "content": "能不能写一份完整流程，方便查阅"}],
+        via="own_comment", resource_author_uid="100",
+    )
+    topic = next(t for t in runtime.video_evolution.opportunities() if t.kind == "feedback")
+    body = Article(
+        title="完整流程", summary="说明" * 110, category=12, collection=7,
+        sections=[Section(heading="流程", text="说明" * 120)],
+    )
+    service.infer = AsyncMock(return_value=body)
+    result = client.portal.call(service.create_for_schedule, service.source(topic.id), lambda: True)
+    assert result["state"] == "draft" and not transport.calls
+    assert service.grant()  # The owner's existing article grant is not changed.

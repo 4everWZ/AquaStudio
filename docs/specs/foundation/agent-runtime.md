@@ -7,25 +7,60 @@
 已认证号主可以用自然语言在 `Aqua Studio`（OpenAI 风格可折叠侧栏工作台，一级入口为 `对话与脉冲`、`渠道活动`、`直播台`、`角色与声音`、`设置`）中查询事实、执行获准操作或交办。Chats 与 `omni.asr.v1` 签名的语音通话采用角色分工与严格单向分层结构（`chat/{models,context,front_dialogue,l2_bridge,sse_events,heartbeat_feed,router/*,dispatcher/*,transport,service}`、`heartbeat/*`、`skills/*`、`voice/*` 与 `tasks/*`）：
 
 - **后台路由脑（`llm-default / Responses`，`agent/chat/router/`）：** 在 `OperationTurns` 最高优 `"chat"` 车道（对排队的 `"chat"` 严格抢占所有运营后台车道）上使用平坦 `<= 7` 路工具（`chat` / `delegate_task` / `instant_read` / `direct_action` / `steer_task` / `prepare_publication` / `clarify`，配合 `temperature=0.0`、`parallel_tool_calls=False` 与原生多轮 `recent_dialogue`）统一承接文字分流、多轮指代消歧与语音指令分流；所有四域设置与会话控制（`live` / `operations` / `persona` / `system`）均经 `direct_action(action="configure_control", domains, scope_hint, mode)` 交由 Stage-2 `ControlPlaneEngine` 编译执行，详见[统一控制面规范](control-plane.md)；结合最近对话与编号候选清单，单数模糊指代（「那条」「那个」）跨越同类多候选且未唯一点名时返回 `clarify`（换题时自动忽略上轮 `clarification`），禁止猜选或全选；前文绑定视频或历史对象时不裁剪 `prepare_publication` 等核心路由工具；并在进入前台生成前释放 `"chat"` 路由车道。
-- **两层扁平派发与防套娃（深度 ≤ 1，参考 Dots / Muse）：** 前台路由为第一层（Layer 1），`TaskRuntime` + `delegation.advance()` 为第二层（Layer 2），最大派发深度严格限制为 `1`——`ACTIVE_TASK_EXECUTION`（`ContextVar`）在 `_invoke()` 与 `delegation.advance()` 期间激活，`TaskRuntime.create()` 检测到嵌套调用即拒绝（`ValueError`），且后台工作菜单永不暴露 `delegate_task`。
+- **两层扁平派发与防套娃（深度 ≤ 1）：** 前台路由为第一层（Layer 1），`TaskRuntime` + `delegation.advance()` 为第二层（Layer 2），最大派发深度严格限制为 `1`——`ACTIVE_TASK_EXECUTION`（`ContextVar`）在 `_invoke()` 与 `delegation.advance()` 期间激活，`TaskRuntime.create()` 检测到嵌套调用即拒绝（`ValueError`），且后台工作菜单永不暴露 `delegate_task`。
 - **窄工具集 `TaskProfile` 与检测结果摘要压缩：** `delegate_task` 可选声明 `profile`（`meme_harvest` / `video_production` / `media_inspection` / `general_research`），`delegation.advance()` 按 `TASK_TOOL_PROFILES[profile]` 与当前获准私有工具求交严格收窄后台可用工具菜单（`read_tools` 在此窄集内继续收敛）；`sync_meme_sources`（`responses_only=True`）等后台检测/采集工具只在本地 `runtime/meme_inbox/` 与 SQLite 留存图像与全量明细，仅向模型回传含 `evidence_id` 的精简结构化统计摘要，避免原始字节或大表撑爆上下文。
 - **前台快查不污染多轮历史与图库入口分离：** `instant_read` 支持只读轻量入口 `meme_gallery_status`（调用 `meme_harvester_status` 当场读取待审箱数量、主图库数量与最多 20 条订阅源同步状态，不触发网络同步），而订阅源同步与批量视觉筛选走后台 `delegate_task(profile="meme_harvest")`；`assistant_history()` 对所有 `instant_read` 回合只保留简洁自然语言 `reply_text`（隔离 `tool_receipt` / `card.data` / `direct_context` 及 `{`/`[` 开头原始 JSON），确保后续 `front_dialogue` 多轮对话不被结构化载荷污染。
 - **前台文字表达与 Omni 语音分工（`agent/chat/front_dialogue.py`、`agent/chat/l2_bridge.py`、`agent/voice/`）：** Chats 前台文字接话通过 `persona/context/tree.py`（`owner_chat` `Base -> Branch` + 4 支柱 `self_model` + 严格 `scope="owner"` Layer 1 记忆）与 `chat_profile(omni)` 运行在 `llm-default`（`/llm/v1/chat/completions`，默认开启思考）最高优 `"chat"` 车道（`chat_text_generation()`）上，彻底与 Omni 音频生成解耦；`omni-default` 仅用于 `agent/voice/` 私有语音通话（听、说、打断），通过同一套 `runtime.tasks` 交办与共享摘要协同工作，挂断后后台任务继续推进，但不向文字 Chats 泄露原始通话转录全文。
 - **执行、平静反馈与 SSE 推流层（`agent/chat/dispatcher/`、`agent/chat/sse_events.py`、`agent/chat/transport.py`）：** `delegate_task` 须先在 `runtime.tasks` 落盘并获得真实 `task_id` 后才发送前台「已开始」承接语；校验授权、作用域、记忆撤销与任务版本后执行即时读取／控制／立项，通过 `/api/v1/agent/chat/stream` 流式返回当前轮次（发出 `tool_activity` 供前端渲染折叠「思考与工具」胶囊、`memory_updated` 供渲染可点击「已更新记忆」胶囊直达 `ManageMemoriesModal`、`stage` 标识当前阶段），并通过 `calm_constraint_message` 将内部委派／校验约束转译为平静自然语言（不泄露异常堆栈或退役称呼「工坊号主」）；后台完成、待审批回执与主动脉冲经 `GET /api/v1/agent/chat/events` 主动推送，后台中间工具日志不灌入文字聊天上下文。钟点与日期取工坊本地时钟。即时工具按当前原话和可见对象执行；写入另核对目标、权限和当前版本。
+- **工作台 Pet 任务感知：** 私有工作台订阅同一 Chat SSE（`X-Studio-Task-Activity: true`）时，初次连接、真实根任务生命周期变更、注意事项确认、重连和既有心跳回查提供按当前账号、角色版本及授权代次投影的具名任务状态。无需第二份任务队列，无底模重判。只投影根任务的简短目标、状态与修订；排队／预约／执行／等待工具／待确认／待补充／暂停可见，终态仅保留未确认的现存注意事项；同一任务抽屉确认后不重播。默认折叠且没有语音提示或自动导航，宠物隐藏时不可见，私有通话打开时隐藏卡片。点击确切任务 ID（`#chat/task/<id>`）打开原任务抽屉与现有审批／结果，沿用原读写权限；其他账号、角色或撤销绑定的任务不进入当前投影，原历史仍由任务管理读取。正常 Chat SSE 客户端未请求该投影时保持原事件。局部运行验证见 `tests/browser/companion_task_acceptance.py`。
+
 
 观看统计、已读视频及片段、公开评论和动态记录通过 `workshop_lookup` 接入 Chats 与后台任务。业务日以工坊时区为准，观看数按 BV 去重，分别读回已取得内容、完整覆盖和正在读取。统计用观看账本与已保存结果，具体内容回到字幕、转写、采样画面或评论原文。标题相同时保留 BV 与作者供选，链接由真实 BV、分 P、时码或平台编号生成。动态草稿可以查阅，发布状态和链接来自已确认的提交记录。后台从聊天接手时，已关联的材料可按当前授权重新读取，并把这次读取作为任务证据保存。
 
 回执可记录对象类型、稳定 ID、来源版本及作用域。身份、设置、运营、直播、游戏、视频、任务和成果各自从领域服务取值。同一账号和角色下的相关追问回读当前值。换话题、撤销历史引用及失去当前授权会断开引用。绑定号主的 UID 和主页可直接读已核验的绑定，查最新公开资料按 UID 联网核对；运营登录身份来自单独的核验状态。旧对话保留原文。
 
-角色名称与常用称呼用于定位当前角色。工具按场景、账号授权、作用域和 Provider 能力开放。运营网页取材和任务工具使用同一组授权条件，角色名称和预设 ID 只提供表达与对象信息。
+角色名称与常用称呼用于定位当前角色。工具按场景、账号授权、作用域和 Provider 能力开放。运营网页取材和任务工具使用同一组授权条件，角色名称和预设 ID 只提供表达与对象信息。 原创图片沿唯一 create_image 私有技能及社交单动作工具集合，能力与参数由同一创作域按实际可用后端给出；明确选择程序画布时无需再次调用文字模型，参见[原创工具](../operations/generated-images.md#主动原创工具与程序画布)。
 
 明确联网查证使用与后台共用的搜索、开页和地址校验。新闻或当日资料的发布日期从实际打开的网页提取，按工坊时区检查。正文和链接以读取结果为准。空记录、来源暂不可用和权限状态保留工具原答。即时读取到期时，可按号主的交付要求建立只读后台任务，沿用候选链接、已开的来源及原查证日期。JSON、SSE 和通话文字共用决策、读回和回执。
 
 需要找回过去的素材时，Omni 把当前问题和必要指代交给后台 `recall_memory`。后台返回选中的摘录和稳定引用，Omni 用角色口吻交付。超过前台预算时，原会话内登记只读任务，并沿用已经取得的回执。公开动态用同一查询目录与公开作用域。旧稿与发布结果继续经动态模块读取。
 
+## 主聊天与独立消息执行
+
+**设计目标**：号主默认进入一条普通、永久的聊天时间线，不需要创建或选择任务。每条被受理的新用户消息（包括普通问候与对旧气泡的 Reply）都拥有独立、可恢复的 execution session；是否交办长期任务、调用 subagent，另由该消息的真实意图决定。借鉴 [How we designed Muse](https://muse.ai/blog/how-we-designed-muse)、[Meta 的 Muse 帮助](https://www.meta.com/help/superintelligence/1331373868832401/) 和 [Introducing dots](https://openai.com/index/introducing-dots/) 的主聊天与并行工作体验；这些公开资料不是两者内部线程实现的证明，本节约定的是 Aqua Studio 自身的设计。
+
+已有 P0 私聊草稿从 TaskRuntime 回投。以正式基线 dddb6c51 的阻塞回归为起点，独立消息执行已在2153c94a覆盖普通私聊：`agent/chat/executions.py` 将受理、状态与安全重试写入 `operator_chat_executions`，成功结果按原受理时间原子转入现有 `operator_chat_turns`；两表仅在私聊展示/寻址汇合，未完成或失败不会进入模型历史。没有新任务面板、额外 Task 或 subagent。前台 `useOperatorChatStream` 按执行 ID 管理独立流和取消，临时对话仍不持久化，语音调用继续走原通话授权。普通消息的历史在本轮选定，读取时复核原源而不因其他执行的新答复失效；可复用经实际前缀核验的只读摘要，后台维护统一更新共享摘要，Reply 只保存原消息 ID 与所读版本，按当前授权回读原件，不复制历史文本。重启后保留未完成消息及可安全重试状态，普通对话的已选历史保留原来源 ID 并重新核验，不把稍后完成的其他执行回填到旧会话；已进入可能写入的派发阶段必须先核对，不能重复提交。 刷新后仅向对应 owner、账号、角色及版本、会话投影仍可重试的原始用户输入字段（包括 Reply 目标、视频选段、明确意图和当前可引用的成果坐标），严格沿原请求 ID 匹配；不返回通话凭证、历史工具数据或回执。引用撤回时不提供重试输入，实际受理也须复核原引用。 独立获准的工作台晚聊事实只在普通私聊的成功完成事务记录私有实际完成时刻与当前授权绑定；它不替代气泡的受理时间、不返回给聊天投影，也不包括临时、通话、工具/任务输出或失败。动态仅按 [独立匿名事实权限](../operations/dynamic-operations.md) 使用元数据。
+
+### 身份、关联与生命周期
+
+- `conversation_id` 表示用户可见时间线及其授权范围；不是模型上下文，也不是任务 ID。每条成功受理的用户消息获得稳定 `message_id` 与 `execution_id`（现有 UUID 可作两者的确定一一映射，不要求额外重复 ID）；生成的助手消息拥有自己的稳定 ID，并绑定发起它的消息、执行和版本。通过同一输入的既有 `request_id` 幂等受理，参数不符的重试明确冲突。新消息、新版本编辑或主动重新生成才产生新的执行；旧消息和已生成答复保留原版本，旧结果标记归属并不得覆盖新执行。
+- `reply_to_message_id` 是可选的明确引用，允许回复用户或助手的旧气泡，保留其消息、确切版本和所属执行。每次 Reply 都新开一条消息执行，通过引用恢复所需信息，不继承被引用执行的完整 transcript；若是在调整已有长期 Task，则另绑定其真实 `task_id`、目标和当前修订，使用现有 steer/确认等接口，不能把一条 Reply 直接等同于续写 Task 或授权发布。
+- 普通消息执行在受理后持久记录 queued/running/terminal 状态及结果。前台按执行键恢复流，刷新或换客户端可重新从持久记录加载；取消指定执行，仅停止该执行的未完成步骤，已发生的外部效果核对回执、不假定回滚。长期 Task 可跨诸多消息执行持续运行；其内部的 subagent 是辅助执行单元，自己不占新的用户消息身份，也不直接对外发言。
+- 以 `chat/{models,context,transport,delivery}`、现有会话记录及 `TaskRuntime` 承接改造，不另建可见任务页、不套一层通用 agent、不另造任务调度器。旧记录能证明关联才迁移，不能证明的历史引用保留未知；回执、语音播放事实、临时聊天和清空私聊的原有语义保持不变。
+
+### 按需上下文及共享状态
+
+每个执行组装本轮输入与角色/权限、显式回复锚、当前未解决事项中真正相关的原文（含正在执行的 Task 及其有效摘要、回执）、共享世界状态与可引用的长期记忆。普通邻近追问可选取有关前文；新话题不必继承上个执行的历史、工具轨迹或澄清。先解决明确锚点与作用域，再选择必要上下文；按源 ID 回读，按实际模型预算组装，有歧义时才澄清，不以固定最近 N 轮作为长期连续性的主机制。对长工作独立保存必要轨迹和可回查压缩摘要。
+
+私聊、QQ/其他接入渠道、公开运营的权威状态仍归现有领域和协议，不将共享上下文等同全员可读。共享记忆和事实具有来源、受众、作用域、版本/当前状态和必要时的时效；读取及发布重新授权，私聊原文、秘密、未公开草稿不进入公开生成。公开渠道只能消费公开事实和已明确允许发布、脱敏后的投影。并发执行允许读取各自一致的状态快照及必要时重新读取最新值；迟到回复保留真实历史，不能让旧事实或旧授权覆盖已提交的新状态。写入与确认依旧由领域服务按目标、当前版本和回执处理，不让模型上下文成为权威。
+
+### 并发、投影与验收
+
+逻辑独立不要求多个模型同时占显卡；沿用网关容量和优先级，可独立排队、取消、完成。不能因同一个聊天的前一条消息运行中就阻止后续消息持久受理、查阅或定位独立执行；资源有余时允许无依赖的执行交错，领域写操作仍按目标约束序列化。结果通过现有 SSE/持久投影连回原消息，可依序显示、就位更新，不按到达顺序猜属主，也不把 Task 私有工具日志添加进主聊模型历史。
+
+独立及正式融合前验证：[独立执行及授权](../../../tests/agent/test_chat_execution_sessions.py)、[Edge 实际界面](../../../tests/browser/chat_execution_acceptance.py)、[ChatPage](../../../frontend/src/features/chat/ChatPage.test.tsx)。基线复现 A 挂起令 B 超时；候选真实隔离 ASGI/SQLite+Edge 验证 B 先完成、刷新继续 A、原答复 Reply 只回读 A、停止 D 不影响 E、重发同 ID 不重复提交、撤回原源后隐藏派生内容、安全重试与提交阶段中断区分。隔离回放不外发；整合后真实同底座、独立两Chat和原引用追问通过，刷新后保留原始提交的同ID重试经实际 Edge/API复验。17:13 正式上线2153c94a，真实网关长稳负载、外部渠道及实际领域写入继续核回执。当前聊天没有原气泡编辑/重新生成入口，未来加入时遵守下列版本契约；普通新消息和 Reply 现在均新建执行。
+
+实现验收须至少覆盖：
+
+1. A 开始慢查询/写草稿但未完成；随后问 B 无关问题，A/B 各自保留独立执行及上下文；有可用槽位时 B 可先完成，成果分别绑定其原气泡。
+2. 多轮无关话题后，引用 A 旧答复说「展开第二项」，准确读取 A 的相应版本；显式 Reply 仍创建新执行，新任务不受 A 的无关指令污染。
+3. 取消或重发 B（相同 request ID）不取消 A、不重复领域动作；刷新恢复各消息和仍运行任务。编辑后旧结果不冒充新版本，不用修改过的历史重新解释原确认。
+4. 执行 A 使用事实旧版本，B 更新事实后 A 晚到，当前事实仍为 B 的版本；已有 Task 的明确调整走版本化控制。
+5. QQ/私聊与公开评论、动态之间验证原文不可越界，且引用撤权后读回/发布失败；只读任务、可发布脱敏投影和真实外部送达回执各守原有授权。
+
 ## 对话控制与能力目录
 
-询问「先告诉我你能调什么」只读取由 `ControlRegistry` 全部已注册域（`live` / `operations` / `persona` / `system`）与 `TaskRuntime` 动态生成的只读能力目录（`workbench_tools.capabilities(runtime)`）。所有设置查询、会话临时覆盖、定时排班、场景模式切换、宠物形象选择、记忆读写、图库收割配置及系统健康检查均由 Stage-1 `configure_control` 交由 Stage-2 编译器与 `ControlPlaneEngine` 统一编排执行，完整的风险分级（`T0` / `T1` / `T2`）、作用域隔离与 Undo 边界见[统一控制面与风险分层规范](control-plane.md)。
+询问「先告诉我你能调什么」只读取由 `ControlRegistry` 全部已注册普通控制域（`live` / `operations` / `persona` / `system`）、`TaskRuntime` 和实际 `ResourceService` 动态生成的只读能力目录（`workbench_tools.capabilities(runtime)`）。Chat 编辑命令或具体资源插件停用时，报告该入口不可用；可用资源仅表示可以预览、核对和由号主确认，不等于已经授权修改。所有设置查询、会话临时覆盖、定时排班、场景模式切换、宠物形象选择、记忆读写、图库收割配置及系统健康检查均由 Stage-1 `configure_control` 交由 Stage-2 编译器与 `ControlPlaneEngine` 统一编排执行，完整的风险分级（`T0` / `T1` / `T2`）、作用域隔离与 Undo 边界见[统一控制面与风险分层规范](control-plane.md)。
 
 后台委派工具目录与公开渠道均不提供设置读写、控制编排或高危权限入口；任何 `T2` 高危设置（凭据、网关、登录、号主绑定、清库、记忆/历史总开关、自动发布开关）在对话中被提及时均会拆入 `blocked_t2_ops` 并给出对应工作台设置页链接，绝不在聊天中自动执行。
 
@@ -43,11 +78,11 @@
 
 号主在桌面和手机工作台接续同一个 Agent 的聊天或任务，可以闲聊、提问、交代一份工作、中途改要求、打开活动看进度或叫停。Agent 能接住当前话题、回忆相关信息、查资料、动用获准工具并交付结果。大肥鱼接入后沿用同一套交互。视频、直播和游戏各有自己的场景与控制入口，任务、可用经历和状态经业务主机接续。
 
-普通聊天由 `chat_llm`（`llm-default`，默认开启思考）纯文字流式接话。需要事实时，`router` 按当前对象与最近上下文路由到对应读取动作或后台任务，回复与转述均以 `DeliveryPacket` 中的实际回执为准。暂时读不到时指出具体对象，需要补充或消歧时由 `clarify` 问缺的那项。耗时工作先由 `delegate_task` 持久化 `task_id` 后再返回自然承接语，号主可继续闲聊。聊天交办需要决定、完成或失败时，经 `/api/v1/agent/chat/events` 与原对话同步，也可从私有活动打开。公开发声使用场景自身的权限、时限和交付回执。角色语气和日常表达沿用角色卡。
+普通聊天由 `chat_llm`（`llm-default`，默认开启思考）纯文字流式接话。需要事实时，`router` 按当前对象与最近上下文路由到对应读取动作或后台任务，回复与转述均以 `DeliveryPacket` 中的实际回执为准。暂时读不到时指出具体对象，需要补充或消歧时由 `clarify` 问缺的那项。耗时工作把任务与原对话回执写入同一事务；提交后立即显示受理卡，不等模型润色，也不等后台完成，号主可以继续闲聊。原评取材和拟稿只读取已绑定的原评与公开资料，只在本次私聊交付未发送的草稿，分列原楼和已读参考；只有原楼时直说。发布是独立的显式操作。任务推送与刷新历史显示同一份核验回执。聊天交办需要决定、完成或失败时，经 `/api/v1/agent/chat/events` 与原对话同步，也可从私有活动打开。公开发声使用场景自身的权限、时限和交付回执。角色语气和日常表达沿用角色卡。
 
 普通私有通话使用网关以 `omni.asr.v1` 签名的最终来话转写，与文字 Chats 共用同一后台 `turn_router` 路由。明确语音交办使用 Chats 的任务入口，任务和原对话回执绑定通话及话轮。同一次来话重送返回原回执。语音改口和停止只绑定本次通话中能明确指向的任务。通话可以继续双工接话，分流器只决定交办动作。需要决定、待核对与最终结果通过新消息与推送事件回到原对话，挂断后可查看。同一任务修订和实质结果只显示对应的交付。清空私聊后，已有工作继续在活动区交付。通话内选朗读时，独立朗读使用当前角色音色，并在播放前复核任务版本和授权。临时通话保持只聊。
 
-开启历史引用后，号主可以在私聊中用任务 ID、BV、原来源或理由原文查找旧成果，也可指定长期目标或 `r1 v2` 这样的版本。检索覆盖同一认证号主和角色可读的任务及成果版本；编辑角色卡或更换运营账号后仍可查阅。询问当时的选择依据时，Omni 从可读版本中选择来源版和理由原文行。工坊回读该版，核对原文后以纯文本显示作者、版本、行号和引文。缺乏对应理由时显示缺口。「查看引用原稿」打开所引版本和已有来源链接。其它私聊仍可自然生成。临时聊天、动态与直播交接不读取这份私有回查。改口与审批仍使用各自的执行授权。
+开启历史引用后，号主可以在私聊中用任务 ID、BV、原来源或理由原文查找旧成果，也可指定长期目标或 `r1 v2` 这样的版本。检索覆盖同一认证号主和角色可读的任务及成果版本；编辑角色卡或更换运营账号后仍可查阅。询问当时的选择依据时，Omni 从可读版本中选择来源版和理由原文行。工坊回读该版，核对原文后以纯文本显示作者、版本、行号和引文。缺乏对应理由时显示缺口。「查看引用原稿」打开所引版本和已有来源链接。其它私聊仍可自然生成。临时聊天、动态与直播交接不读取这份私有回查。改口与审批仍使用各自的执行授权。长期目标的一次性来信或评论条件工作可由号主显式选择一个已保存私有成果的精确任务 ID / revision / edition（活动表单，或私聊明确坐标、当前实际打开版本的引用）；自由文本里的未明确指定来源不获授权，不自动分配历史检索；已打开成果的坐标只是上下文，原话明确指向所选成果才作为授权，单纯总结新来信不自动附带旧材料；从原始消息中核对该具体源的完整语句，明确排除不因坐标出现或模型截取名词就变成授权。完整的排除加新事件任务仍只按新事件执行，省去否定的路由结果不配置。引用按既有 owner/角色历史读权限、来源许可及历史配置修订核实。事件队列只存引用，授权的文本工作按当前权限回读原版并与新事件证据独立标识；后续编辑不改变选定版次。执行与交付前复核，派生私有成果的后续读取也受原来源撤权约束。不改变原平台提交、任务控制和证明链。
 
 私有视频选材的每项成果绑定一个主帧。后台 Responses 提交候选，前台 Omni 按号主当前要求选材、写理由并核对文字。独立网页出处可以共引；附加视频时点须有同源同窗的抽样回执。工坊从持久回执显示 BV、分 P、实际采样秒数、链接与覆盖缺口。单帧只覆盖该时点，同窗多帧仍属抽样。音轨需要独立听审依据。一般文字研究可继续在一项内引用多份来源。
 
@@ -95,7 +130,7 @@ Dots 的持续运行和跨入口接续对应工坊同一份任务、活动和版
 
 后台路由 `prepare_publication`（前文存在视频或动态候选时不裁剪该能力）或进度查询进入发布审核与查询。完成消息、账号登录入口及逐项结果取自执行层。只有平台回执核实的动态才提供已发状态和编号，有真实地址时提供帖子链接。部分失败分项显示，超时沿原写入账本对账。任务完成的消息、状态与异步回流通知在提交时按任务、修订和状态去重。关闭浏览器或换个话题后，原对话仍能收到结果。
 
-定期复查继续使用按目标授权的时间和来源。第一次有结果及后续有变化时，来自对话的任务在原对话交付。可为同一目标等待指定 B 站 UID 的下一条新私信，并明确交代一项收到后要做的私有文本工作。收件游标、单次授权消耗和后续任务同时保存，后续任务只拿该封来信作为材料，成果回到原对话。需要另行发布或发送的动作沿对应的确认入口。
+定期复查继续使用按目标授权的时间和来源。第一次有结果及后续有变化时，来自对话的任务在原对话交付。可为同一目标等待指定 B 站 UID 的下一条新私信，并明确交代一项收到后要做的私有文本工作。收件游标、单次授权消耗和后续任务同时保存；后续任务只拿该事件及这次明确选择的既有成果作为材料。Chat 授权的来信和评论跟踪，持久保存本次授权消息 ID 和条件版本；普通提醒与一次性后续任务均向该消息所属的原私有会话回交，验证当前执行身份及该消息真实存在、目标一致，不回退到创建目标的旧对话。重新明确相同授权只更新回交锚点，保留待消费进度。清空或缺失授权消息时不重建已删对话，仍在私有活动交付；旧无明确对话绑定的工作台授权保留既有入口行为。需要另行发布或发送的动作沿对应的确认入口。
 
 后台保存当前修订的工具计划，逐步校验并执行，记录结果和检查点，再继续、等待或交付。独立任务可以并行推进，仍共用模型调用配额。条件读取本轮已保存回执。工具参数使用已注册的契约，网页地址来自目标中直接给出的链接或本轮检索回执。模型被共享网关拒绝准入时，任务保留原游标并等待后续准入。
 
@@ -127,11 +162,11 @@ Dots 的持续运行和跨入口接续对应工坊同一份任务、活动和版
 - **自然口语简报：** 通过 L2 `self_model` 以 `Aqua` 第一人称自然口吻生成 1–2 句简短脉冲，经 `sanitize_pulse_text` 过滤堆栈、凭据及退役标签「工坊号主」，落盘 `agent_heartbeat_pulses` 并经 `agent/chat/heartbeat_feed.py` 幂等写入聊天流及 `GET /api/v1/agent/chat/events`。
 - **后台维护与目标节拍：** `HeartbeatService` 周期驱动 `MemoryDreamingService.run_once` 与 `AlwaysOnGoalRunner.step_due_goals`，在不抢占前台直接互动的前提下推进后台记忆整理与到期长期目标。
 - **跨渠道主动联系与约定（`agent/heartbeat/owner_contact.py`、`app/contact_wiring.py`）：** `OwnerContactService`（挂在 `runtime.owner_contact` 与 `heartbeat.owner_contact`）持久化分离四类记录：同一号主联系意愿与拒接状态（`owner_contact_state`，不重复存首选渠道）、独立到期/跟进/停止条件的约定进度（`owner_commitments`）、单次主动联系请求（`owner_contact_requests`，携带联系原因、关联事项、首选或原始会话、有效时间、所需媒体与防重复标识）及逐条文字/表情/语音/来电回执（`owner_contact_receipts`）。单一持久化首选渠道权威来自 `social.policy` 与有时效临时覆盖，`contact_adapter.py` 直接复用 `runtime.social` 的 `owner_authorization`、`resolve_owner_session`、`deliver_proactive`、`recheck_delivery`，同一事项禁止 Chat 与外部渠道重复发送。`app/contact_wiring.py` 将 `runtime.social.subscribe_verified_dm` 绑定至 `owner_contact.record_verified_owner_utterance`，按经核验工坊账号与主主体作用域写入（绝不以 QQ UID 等外渠标识充当工坊账号），过滤转发、引用、过期、冒名、审批/核验口令与跨角色消息。区分 `daily_share`（真实经历、情绪、想念与有限次 `fresh_news` 机会；未回复逐步拉大退避且跨日不清空，普通有效回复恢复日常联系意愿）、`commitment_followup`（仅明确指向具体约定的已核验直聊确认才停止对应提醒，绝不猜完成）、`task_report`（沿 `TaskOriginScope` 按原任务会话路由）和 `urgent_fault`；提交前重核最新回复、约定状态、渠道绑定（换绑）、权限与取消状态，遇 `uncertain` 回执先调回查对账再决策；跨平台仅共享获准记忆摘要、脱敏联系状态、约定摘要与任务进度。工坊来电在 `app/contact_wiring.py` 对接真实 `PrivateCallManager`，统一 `SocialPolicy.studio_incoming_calls` 与 `PrivateCallPolicy.incoming_enabled`，拒接回馈联系状态并冷却防连拨，停止画面/记忆共享与换绑即时取消旧授权并清零画面源，外部渠道仅允许已核验的原生来电（禁止链接兜底）。心跳侧联系配置在 `agent/heartbeat/control_specs.py` 声明并经 `GET/PUT /api/v1/system/heartbeat` 读写（`commitment_max_reminders=0` 表示不限）。
-- **具身观察源与双轨日报（`agent/observations/`、`agent/heartbeat/{observation_hook,digest}.py`、`persona/memory/observations.py`）：** `ObservationPluginRegistry` 经 `arun_isolated` 故障隔离运行 `system_evolution`、`ai_feeds`、`bilibili_sightings`、`operator_drop` 与默认关闭的 `fictional_life` 观察源（全部受控写入 `ObservationLedger`）。`SystemEvolutionPlugin` 将能力/衣橱/模型/通道变化翻译为自然第一人称事实并剥离提交哈希、模块路径、蛇形标识与私网地址；`AIFeedsPlugin` 默认以 `surface_policy="silent_store"` 静默入库，经 `SaliencyGate` 阻断常规脉冲刷屏；`BilibiliSightingsPlugin` 仅绑定已核实回执的动态/视频 URL 与逐字评论。`build_daily_digest_event` / `build_daily_digest_view` 严格分离号主私有 `highlights` 与公开非虚构 `public_candidates`，并经 `maybe_enqueue_digest_illustration` 非阻塞调度 `daily_digest` 插画；控制与晋升接口位于 `app/routes/observations.py`（`/api/v1/agent/observations*`、`/api/v1/agent/digest/*`），`promote-dynamic` / `promote-video` 严格拒绝 `scope="owner"` 或 `fictional=True` 记录。
+- **具身观察源与双轨日报（`agent/observations/`、`agent/heartbeat/{observation_hook,digest}.py`、`persona/memory/observations.py`）：** `ObservationPluginRegistry` 经 `arun_isolated` 故障隔离运行 `system_evolution`、`ai_feeds`、`bilibili_sightings`、`operator_drop` 与默认关闭的 `fictional_life` 观察源（全部受控写入 `ObservationLedger`）。`SystemEvolutionPlugin` 将能力/衣橱/模型/通道变化翻译为自然第一人称事实并剥离提交哈希、模块路径、蛇形标识与私网地址；`AIFeedsPlugin` 默认以 `surface_policy="silent_store"` 静默入库，经 `SaliencyGate` 阻断常规脉冲刷屏；`BilibiliSightingsPlugin` 绑定当前账号、角色的真实原楼和公开作品归属，区分账号投稿与工坊公开回执，不由账号推断角色自主作者。账号反馈在新采集、主动候选、公开回查、当前日报和动态/视频晋升中均核验同一非空当前作用域；旧快照或观察自身账号不代替当前认证源。`build_daily_digest_event` / `build_daily_digest_view` 严格分离号主私有 `highlights` 与公开非虚构 `public_candidates`，并经 `maybe_enqueue_digest_illustration` 非阻塞调度 `daily_digest` 插画；控制与晋升接口位于 `app/routes/observations.py`（`/api/v1/agent/observations*`、`/api/v1/agent/digest/*`），`promote-dynamic` / `promote-video` 严格拒绝 `scope="owner"` 或 `fictional=True` 记录。
 - **错过约定时机：** 恢复时先核对约定已完成、取消或过期的状态。未设到期上限且错过下次提醒满一天的约定暂停并在获准的号主上下文注明需要重新确定安排，不自动补发旧提醒。号主明确完成、取消或重新安排后按该次原话恢复相应状态。原提交待核对时继续查原回执，核实送达仍计一次，暂停等待重新评估的约定保持暂停。
 - **角色虚构日常：** `persona.fictional_life_enabled` 为 T0 持久开关，新装默认关闭；可通过控制面或 `PUT /api/v1/persona/activity-state/settings` 的 `fictional_life_enabled` 字段启停，不支持临时覆盖或排班。开启后复用心跳和后台推理车道，按账号、角色和本地四时段幂等生成，可选择无事发生并保留跨日意图。使用当前角色卡、已核验观看与公开游戏进度、公开记忆、可核验日历和仍可分享的旧故事；不读取旧动态正文，私有来源不能进入公开故事。故事是虚构材料，不代表已说过或平台送达。角色卡版本随事件保存，修改卡片不清除同角色历史；角色或账号切换与关闭开关时，在途结果不落库。撤回公开授权或归档后，相关故事及依赖它的后续故事不再提供公开引用。冬至日期当前覆盖 UTC+8 地区 2026–2029，来自[香港天文台历法表](https://www.hko.gov.hk/en/gts/time/conversion.htm)；范围外不猜测日期，圣诞日历来源为[美国国会图书馆](https://www.loc.gov/item/today-in-history/december-25/)。
 
-**升级反馈的证据。** `SystemEvolutionPlugin` 按角色和账号分别保存前台推理、对话与后台文本的模型设置指纹。首次采集只建立基线，设置改变时最多公开说明哪一项变了。切回上一次设置、前台连接检查结果和试用记录仅供号主查看。插件只读当前服务已有结果，连接检查通过只证明可达，实际生成须有正常结束、非空输出和有效用量记录。两者均不能证明质量提升、已经发布或播出。变更后重新收集证据，观察记录不包含模型名、端点、错误详情或生成原文。
+**升级反馈的证据。** `SystemEvolutionPlugin` 按角色和账号分别保存前台推理、对话与后台文本的模型设置指纹。首次采集只建立基线，设置改变时最多公开说明哪一项变了。切回上一次设置、前台连接检查结果和试用记录仅供号主查看。插件只读当前服务已有结果，连接检查通过只证明可达，实际生成须有正常结束、非空输出和有效用量记录。两者均不能证明质量提升、已经发布或播出。变更后重新收集证据，观察记录不包含模型名、端点、错误详情或生成原文。对具有独立生活价值的显式公开能力里程碑，可声明 `requires`：由实际已注册 TaskRuntime 工具、启用就绪的插件能力和领域服务自身的可用性报告共同验证；普通插件开关仍只供回顾。首次建立基线不发事件，同角色/账号的同一里程碑只记录一次，禁用后公开候选和号主当前系统体验同步停止投影，恢复不复记或刷新时间。真实功能新增不等于亲身试用、作品完成、效率提高或平台发表；感想由角色根据当时的真实事实自行取舍。
 
 ### Always-On 长期目标引擎（`agent/goals/`）
 
@@ -140,12 +175,13 @@ Dots 的持续运行和跨入口接续对应工坊同一份任务、活动和版
 - **持久化状态机（`always_on_goals` & `always_on_goal_steps`）：** 记录目标作用域（`owner`/`public`）、预算、下一次到期时间（退避/暂停控制）与步骤轨迹；严格限定递归深度 `<= 1`（`ACTIVE_GOAL_EXECUTION` / `ACTIVE_TASK_EXECUTION` 上下文标记禁止目标步骤再次派生子目标）。
 - **审批门控（T1/T2 `waiting_approval`）：** 涉及对外发布或高风险变更的步骤停在 `waiting_approval`，须经 `/api/v1/agent/goals/{goal_id}/approve`（或前端 `#chat-activity` 抽屉 `#chat-always-on-goals`）写入不可变审批回执后方可执行下一步，拒绝或取消时记录状态并终止推进；支持 `GET/POST /api/v1/agent/goals*` 增查启停与单步/全量审批控制。
 - **执行与续跑：** 手动推进和心跳共用同一个目标执行器。私有目标绑定当前账号与角色，普通工作交给现有持久委派任务；目标保存任务 ID，等待执行、补充信息或原任务审批时保持阻塞，只有任务有经自身校验的交付才完成。暂停、恢复和取消经原任务控制协议传播，任务的审批和平台权限不由目标审批代替。指定查询的研究仅在取得公开来源后完成；无执行器、来源或有效授权时保留失败原因。公开目标暂不委派到私有任务。
-- **委派任务控制：** 目标保存 `pending_task_control`，直到原任务落实暂停、恢复或取消。目标控制和心跳都按绑定的任务 ID、账号和角色核对任务归属，任务版本变化时重新读取后再处理。重启后心跳继续核对未落实的控制。恢复只解除该目标为原任务设置的暂停，保留独立暂停和原审批要求。
+- **委派任务控制：** 目标保存 `pending_task_control`，直到原任务落实暂停、恢复或取消。目标控制和心跳都按绑定的任务 ID、账号和角色核对任务归属，任务版本变化时重新读取后再处理。重启后心跳继续核对未落实的控制。恢复只解除该目标为原任务设置的暂停，保留独立暂停和原审批要求。 同一可读长期目标的历史事件授权和当前可配置的执行作用域独立：执行 epoch 变更后，来信和评论楼授权视图都必须清空失效来源、条件、读取位置和后续工作，不把旧授权预填为新授权。历史原行、回执及配置版本仍按原权限保留。
 
 ### Remotion 自动制片技能（`agent/skills/remotion_video.py`、`agent/skills/video_plugins/`）
 
-`register_remotion_tools` 在 `TaskRuntime` 注册 4 个受 Schema 约束的 `responses_only` 工具（`plan_video_script` → `generate_remotion_project` → `render_remotion_video` → `stage_or_publish_bilibili_video`），对应[自动制片与视频投稿契约](../operations/video-production.md)：
+`register_remotion_tools` 在 `TaskRuntime` 注册 5 个受 Schema 约束的 `responses_only` 工具（`plan_video_script`、`generate_remotion_project`、`render_remotion_video`、`stage_or_publish_bilibili_video` 与 `video_workspace`），对应[自动制片与视频投稿契约](../operations/video-production.md)：
 
+- **能力发现、改稿和交付：** 号主 Chat 的能力目录显示当时真实登记的制片工具和环境就绪状态；普通能力咨询不建立任务。实际制片、修改和导出经原 `video_production` 委派；`video_workspace` 查询当前模板、参考动效、音轨和环境，读取指定工程/镜头，按明确工程版本编辑或导出，复用所有公开素材及账号/角色/版本校验。真实生成的 ZIP 通过原工件链接私下返回，不需要投稿才能交付。如果仅要求修改或可编辑工程，不强制渲染或进入投稿。
 - **严格公开来源隔离：** `assert_public_video_sources` 仅允许 `watched_video`、`public_incident`、`operator_topic`、`web_research`、`public_memory`、`public_comment`、`observation`（仍严格校验 `scope="public"` 与 `fictional=False`），显式拒绝 `owner:`、`private:`、`dm:`、`chat:` 等私域前缀、凭据片段及注入到扩展插件字段的私有记忆。
 - **插件化模板、媒体槽位与竖屏支持：** `VideoPluginHub` 管理 `VideoTemplatePlugin`（10 个内置模板 + `SocialThreadCard` / `UpdateSpotlight` 展示插件，与 `remotion-studio/src/templates/{manifest.json,registry.ts}` 保持三端一致）、`VideoMediaSlotPlugin`（`VisualDirectorMediaSlotPlugin`）与 `VideoAudioPackPlugin`（`FilesystemAudioPackPlugin`），支持 `16:9`（`1920x1080` / `1280x720`）与 `9:16` 竖屏短视频（`1080x1920`），仅把校验通过的 JSON props 注入预置 React/Remotion 模板（不执行模型生成的任意代码），经并发信号量（默认 `max_render_concurrency=2`）与 `ffprobe` 校验音画同步（漂移 `<= 0.5s`）。
 - **审阅闸门与幂等投稿：** 制片模型工具把成片放入待审核队列。服务端按号主确认或有效定时授权提交，通过 `operations/facade.py` 使用 `canonical_intent("bilibili", "video_publish", content_hash, character_id)` 绑定一次投稿。创作中心返回有效回执后记录受理，匿名读回原稿件及账号后记录公开可见。 [视频投稿细节](../operations/video-production.md#32-发布模式与幂等回执)
@@ -190,6 +226,8 @@ Dots 的持续运行和跨入口接续对应工坊同一份任务、活动和版
 | 排序、数量与排除 | 明确按时间、优先级或用户给定顺序选取，排序冲突时用稳定 ID 定序。「最多三条来信」「三个人」「三次发送」是不同计数，限定的计数在业务事务中落实。工作开始前保存本轮候选对象与实际排除理由。快照外的新事件按后续任务或用户明确指定的持续窗口处理。涉及未知发送结果时保留原计数占位，沿原动作核对。 |
 | 步骤、条件与完成 | 保存明确的先后、依赖及跳过条件，条件引用同一任务中指定步骤和对象的可验证字段。「只看／先起草／先问我／符合才发／失败就停」会约束可执行步骤。条件未满足时记录跳过，条件所需数据缺失时等待或给部分结果。完成判定核对覆盖需求和真实回执。 |
 | 权限、改动与交付 | 区分读、起草、通知号主、对外发送、修改及控制设备。授权绑定能力、对象范围、内容或参数、数量、有效期和触发条件。已有授权范围内按既有规则推进，需确认时展示实际动作。改单产生新修订，保留已核实结果并撤回尚未提交的旧动作。通知、文件、视频引用和公开表达各按实际选择的交付渠道发送。 |
+
+**已有事件条件的范围。** B 站指定评论楼可同时限定作者 UID、评论原文必须包含的关键词及 HTTPS 链接文字；来信和评论均支持事先交办的一次性私有文本工作。匹配回执、入队和消费版本原子提交；未满足条件仅记录跳过。确证原生评论或根楼撤回时，复用 `core/comment_lifecycle.py` 的当前来源权威，禁止建立已撤根楼的新跟踪，跳过已撤事件并保留历史事实；正常同楼新原生 ID 及其他账号不受影响。执行及交付校验源行、内容、账号/角色、目标与配置版本，撤权、确证撤回或变化即停止，已在途的晚到结果不得完成交付。已完成成果按精确版本保存原生事件来源；旧成果只有同版保留的真实事件授权证明时才查撤回，不猜测归属。已明确撤回来源的成果仍可在历史中查看和下载，但不得用于新成果引用、主动召回或对原回交气泡发起新 Reply；递归验证已绑定成果的来源，既有私有授权仍适用。只使用绑定的事件材料，不自动访问链接、对外发送或扩大任务权限。普通跨任务语义条件和主题归并仍按当前计划待验收。
 
 ### 任务怎样落到现有 API
 

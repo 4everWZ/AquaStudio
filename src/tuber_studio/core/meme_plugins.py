@@ -48,10 +48,24 @@ class MemeCandidate(StrictModel):
         return self
 
 
+class MemeIndexEntry(StrictModel):
+    """Index evidence only: never a downloadable candidate or usage permission."""
+
+    external_ref: str
+    title: str = ""
+    source_url: str = ""
+    credit: str = ""
+    declared_license: str = ""
+    tags: list[str] = Field(default_factory=list)
+    notes: dict[str, str] = Field(default_factory=dict)
+
+
 class MemePullResult(StrictModel):
     """Paged result returned by a pull-mode MemeSourcePlugin."""
 
     items: list[MemeCandidate] = Field(default_factory=list)
+    inventory: list[MemeIndexEntry] | None = None
+    snapshot: dict[str, str] | None = None  # complete downloadable item key -> evidence revision
     next_cursor: str | None = None
     has_more: bool = False
 

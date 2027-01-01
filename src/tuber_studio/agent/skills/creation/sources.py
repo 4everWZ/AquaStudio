@@ -3,11 +3,11 @@
 import json
 import re
 
-from ....core.models import content_hash
 from ....core.plugins import PluginMeta
 from ....core.video_creation import Topic
 from ....operations.facade import latest_completed_video
 from ....persona.memory.projection import automatic_public_memory
+from .audience import feedback_key, observed_feedback
 
 
 class Source:
@@ -172,13 +172,13 @@ class AudienceQuestions(Source):
             "ORDER BY s.observed_at DESC LIMIT 20",
             (*scope.key(), now),
         )
-        items = {}
+        items = observed_feedback(self.store, scope, now)
         for row in rows:
             for comment in json.loads(row["comments"]):
                 text = " ".join(comment.split())
                 if not text:
                     continue
-                key = "response:" + content_hash([row["platform_id"], text])[:24]
+                key = feedback_key(row["platform_id"], text)
                 items.setdefault(
                     key,
                     Topic(
@@ -187,9 +187,9 @@ class AudienceQuestions(Source):
                         public_kind="public_comment",
                         topic=text[:140],
                         source_label="投稿 " + row["platform_id"],
-                        reason="公开评论提供了可继续讨论的角度。",
+                        reason="历史反馈样本，可用于人工复盘；自主制片需有可回查的观众原楼。",
                         evidence=f"原作《{row['title']}》的观众留言「{text}」",
                         created_at=row["observed_at"],
                     ),
                 )
-        return list(items.values())[:12]
+        return sorted(items.values(), key=lambda t: -t.created_at)[:12]

@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from pydantic import Field, PositiveInt, field_validator
 
 from ...core.models import StrictModel
+from ...persona.assets.harvester import summarize_source_revisions
 from ..chat.lookup import operator_facts, workshop_lookup
 from ..chat.lookup.dynamic_publication import register_dynamic_publication
 from ..chat.models import VideoSelection
@@ -168,6 +169,13 @@ def register_workbench_task_tools(tasks, runtime, store, browsing):
             "last_status": row.get("last_status"),
             "last_synced_at": row.get("last_synced_at"),
             "last_error": str(row.get("last_error") or "")[:200],
+            "indexed_count": int(row.get("indexed_count") or 0),
+            "metadata_only": bool(row.get("metadata_only")),
+            "revision_delta": {
+                key: int(row["revision_delta"].get(key, 0))
+                for key in ("added", "changed", "withdrawn", "revoked_assets", "tracked", "permission_unverified")
+                if row.get("revision_delta") and key in row["revision_delta"]
+            },
         }
 
     async def run_meme_status(request, args):
@@ -280,7 +288,7 @@ def register_workbench_task_tools(tasks, runtime, store, browsing):
             "discarded": discarded,
             "pending_vision": pending_vision,
             "errors": errors[:20],
-        }
+        } | summarize_source_revisions(source_entries or [sync_res])
 
     tasks.register(
         "meme_harvester_status",

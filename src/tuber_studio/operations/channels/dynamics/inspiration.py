@@ -13,6 +13,7 @@ from .dedup import (
     filter_auto_dynamic_sources,
     recent_consumed_source_ids,
 )
+from .life_sources import life_seeds
 from .materials import dynamic_model_material, published_reply_resource
 
 
@@ -21,7 +22,7 @@ def current_context(sources):
     picked = {}
     for source in sources:
         kind = source.get("type")
-        if kind in {"calendar_opportunity", "fictional_life_event"} and (
+        if kind in {"calendar_opportunity", "fictional_life_event", "autonomy_return", "public_life_event"} and (
             kind not in picked or (source.get("observed_at") or 0) > (picked[kind].get("observed_at") or 0)
         ):
             picked[kind] = source
@@ -69,16 +70,16 @@ class InspirationMixin:
     def _interest_rows(self):
         return self.interests.list(self._character()["id"], self._source_account())
 
-    def _candidate_pool(self, deferred, manual):
+    def _candidate_pool(self, deferred, manual, *, life_only=False):
         groups = [row["source_ids"] or [d["id"] for d in json.loads(row.get("context_sources") or "[]")]
                   for row in deferred]
         deferred_ids = [sid for group in groups for sid in group]
         interests = self._interest_rows()
         active = [r["source_id"] for r in interests if r["state"] in {"following", "saved"}]
         priority = list(dict.fromkeys([*deferred_ids, *active[:8]]))
-        sources = self._sources()
+        sources = self._sources(purpose="dynamic")
         if priority:
-            sources.extend(s for s in self._sources(bound_ids=priority) if s["id"] in priority)
+            sources.extend(s for s in self._sources(bound_ids=priority, purpose="dynamic") if s["id"] in priority)
         if not manual:
             consumed = recent_consumed_source_ids(
                 self.store, account_id=self._source_account(), character_id=self._character()["id"],
@@ -94,6 +95,8 @@ class InspirationMixin:
                 [s for s in sources if not (_source_keys(s) & paused_keys)],
                 consumed_ids=consumed,
             )
+        # Current life initiates autonomous expression. Read/liked external material stays
+        # available through public recall and the ordinary interaction pipeline.
         sources = dedupe_watched_video_projections(sources, bound_ids=priority)
         matches = recall.match_public_sources(sources, recall.RecallQuery(), terms=[])
         candidates = [item[2] for item in matches.values()]
@@ -108,7 +111,8 @@ class InspirationMixin:
         preferred = list({s["id"]: s for s in [*due, *ordered]}.values())
         keep = max(4, len(complete[0])) if complete else 4
         context = current_context(candidates)
-        return list({s["id"]: s for s in [*preferred[:keep], *context, *current, *preferred[keep:]]}.values())[:8]
+        primary = balanced(life_seeds(candidates), priority, limit=6) if life_only else []
+        return list({s["id"]: s for s in [*context, *primary, *preferred[:keep], *current, *preferred[keep:]]}.values())[:8]
 
     def _reconsideration(self, due, sources):
         """Carry only current public material or a short, unpublished standalone idea."""
@@ -137,10 +141,10 @@ class InspirationMixin:
         char, account = self._character()["id"], self._source_account()
         rows = self._interest_rows()
         active = {r["source_id"]: r for r in rows}
-        candidates = balanced(self._sources())
+        candidates = balanced(self._sources(purpose="dynamic"))
         ids = list(active)
         if ids:
-            candidates.extend(s for s in self._sources(bound_ids=ids) if s["id"] in active)
+            candidates.extend(s for s in self._sources(bound_ids=ids, purpose="dynamic") if s["id"] in active)
         items = []
         for source in {item["id"]: item for item in candidates}.values():
             sid = source["id"]

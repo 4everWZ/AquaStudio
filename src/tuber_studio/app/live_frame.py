@@ -38,6 +38,8 @@ def build_live_world_state_messages(
     cognitive_brief: dict[str, Any] | Any = None,
     fictional_life: dict[str, Any] | None = None,
     interrupted_spoken: str | None = None,
+    memory_account: str | None = None,
+    on_highlights=None,
 ) -> list[dict[str, Any]]:
     """Build compact stateless World-State prompt messages without ContextManager history."""
     if event.get("platform") == PRIVATE_LIVE_VOICE_PLATFORM:
@@ -72,11 +74,14 @@ def build_live_world_state_messages(
             limit=2,
             max_tokens=150,
             include_incidents=False,
+            account_id=memory_account,
         )
         if daily_memory_enabled and daily_memory
         else []
     )
     if anecdotes:
+        if on_highlights:
+            on_highlights(anecdotes)
         slow_sections.append("近期生活与社群新鲜事：" + dump(anecdotes))
     if organized:
         slow_sections.append(

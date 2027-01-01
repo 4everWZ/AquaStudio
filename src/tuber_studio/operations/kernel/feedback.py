@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from ...core.contact_restrictions import explicit_peer_rejection
 from ...core.errors import (
     ContextWindowExceeded,
     PlatformRejected,
@@ -743,6 +744,7 @@ class FeedbackPublication:
                     error.wait_for == "rate_limit"
                     or is_media_permission_rejection(error.code)
                     or is_terminal_target_rejection(error.code)
+                    or explicit_peer_rejection(error)
                 ):
                     raise
                 if not getattr(error, "write_token", None):

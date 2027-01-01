@@ -37,3 +37,12 @@
 点击家园时三维代码和私有房间 GET 同步开始。家园直达时三维模块与个性化页面同时开始下载。Three.js 本身解码后仍为 620,606 B，首次下载依然受带宽影响。平面图使用当前房间物品与位置，仅在私有工作台等待渲染器时出现。独立浏览器验收刻意暂停三维脚本，验证桌面和窄屏选物、加载后保留选择、跨页通话层不重建、脚本失败仍可用清单。公开取景和导出在隔离环境回归。
 
 隔离演练截图见[桌面平面图](20261220-workbench-loading/plan.png)和[窄屏平面图](20261220-workbench-loading/plan-narrow.png)。回放入口为 `tests/browser/workbench_loading.py`。
+
+
+## 12/31 TLS 多标签输运
+
+独立候选基线 `4de702ef`，实际正式镜像 `be790f28` 的 Nginx 1.22.1 / OpenSSL 3.0.22 具备 `--with-http_v2_module`。两标签隔离 Edge 首次真实复现：每个标签各持有控制、聊天、私有通话三个常驻 SSE，HTTP/1.1 下新增请求排队，Chat 原请求未受理、服务器历史0；仅关闭第二标签，未重发，0.219 s 后实际创建唯一待确认提案。生产模板原只监听 TLS HTTP/1.1。候选唯一运行变更是兼容该版本的 `listen 8443 ssl http2;`。不改应用事件、后端连接、凭据、证书、媒体、权限或网关。
+
+同一正式镜像，断网临时容器中的真实 Nginx、临时独立证书、Core/SQLite 和 Chromium。旧监听 ALPN 为 http/1.1，两个标签原请求再次未受理，只关闭另一个标签后 0.083 s 完成；新监听 ALPN 为 h2，显式只 HTTP/1.1 客户端健康仍200。支持 H2 的两个标签均保持打开，原请求实际完成0.061 s。这是单次验收观察，不作一般吞吐或延迟倍数宣称。两标签原六条常驻 SSE 和重新加载、附加事件观察共记录11条实际 h2 流响应；真实家园提案确认、另一标签读回及逆向撤销有连续 `control_updated`。真实本地私有通话登记 active→ended 两个 `call_state`，未启动麦克风或外部拨号。两条原 WebSocket 路由实际与本地协议夹具双向收发，夹具核收不到工坊 Cookie/Authorization；真实原 GIF 的 Range 返回206、`GIF89a`、6字节。两标签同时独立执行固定命令，真实3个请求 ID 与 proposal ID 在刷新之后不重复、房间实际回到窗台；平台适配器写入0，无模型、外部账户或 GPU 操作。旧 H1 房间GET也曾在第二标签停在读取，本次以原 Chat 受理及释放连接观察为可复现资格。
+
+现有 `tests/core/test_deployment_profiles.py -k workstation_edge` 六项全部通过。完整真实复验入口为 `tests/browser/workstation_edge_transport.py`（在现有 workstation 镜像内以独立 root 容器运行实际 Nginx，`--network none`、只读源码挂载、临时目录、`AQUA_EDGE_TRANSPORT_PROBE=isolated`；不挂任何生产数据/证书/凭据，临时证书仅本回放）。仍需正式切换后在实际受信任 HTTPS 入口复验；此次不宣称真实 Omni 音画推理、外部通话或生产已变。导出前端、业务模型及外部权限不因 TLS 监听改变。上游协议参考 [HTTP/2 模块](https://nginx.org/en/docs/http/ngx_http_v2_module.html) 与 [WebSocket 代理](https://nginx.org/en/docs/http/websocket.html)。

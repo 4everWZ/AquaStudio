@@ -305,7 +305,7 @@ async def test_channel_a_ssrf_etag_manifest_and_github_dir(settings, store, monk
                             "title": "测试摇摆",
                             "emotions": ["cheerful"],
                             "tags": ["跳舞"],
-                            "path": "/images/dance.gif",
+                            "path": "/images/dance.gif", "sha256":hashlib.sha256(gif_bytes).hexdigest(),
                             "author": "FeedAuthor",
                         }
                     ]
@@ -357,12 +357,17 @@ async def test_channel_a_ssrf_etag_manifest_and_github_dir(settings, store, monk
 
     # Owner-authorized source and actual license evidence. A remote entry cannot skip recognition.
     vision.error = None
-    vision.result = {"matches_character": False, "clean_ok": True, "confidence": .9, "title": "摇摆动图", "emotions": ["idle"]}
+    vision.result = {"matches_character": False, "clean_ok": True, "confidence": .9, "title": "摇摆动图",
+        "emotions": ["idle"], "tags":["摇摆"], "description":"图形来回移动", "usage_triggers":["摇摆"],
+        "action_description":"框横移", "emotion_progression":"平静", "interaction_direction":"向前",
+        "relationship_context":"轻松聊天", "action_group":"摇摆", "meme_reference":"无特定梗",
+        "avoid_context":"严肃求助", "standalone_response":"yes"}
     sub_m = harvester.add_source(
         {
             "kind": "remote_feed",
             "name": "ManifestFeed",
             "license_name": "样本许可",
+            "license_url": "https://cdn.example.org/manifest.json",
             "target_kind": "manifest",
             "url": "https://cdn.example.org/manifest.json",
             "auto_approve": True,
@@ -378,7 +383,7 @@ async def test_channel_a_ssrf_etag_manifest_and_github_dir(settings, store, monk
     res_m2 = await harvester.sync_source(sub_m["source_id"])
     assert res_m2["status"] == "not_modified" and etag_calls == 2
 
-    # A provider outage goes to technical retry, then missing license goes to the owner's review.
+    # An automatically synchronized source with unverified rights never downloads images.
     vision.error = RuntimeError("unavailable")
     sub_gh = harvester.add_source(
         {
@@ -390,18 +395,10 @@ async def test_channel_a_ssrf_etag_manifest_and_github_dir(settings, store, monk
         }
     )
     res_gh = await harvester.sync_source(sub_gh["source_id"])
-    assert res_gh["status"] == "ok" and res_gh["pending_vision"] == 1
-    assert len(catalog.list("whale")) == 1 and not harvester.list_inbox()["items"]
-    vision.error = None
-    assert (await harvester.drain_queue())["added_inbox"] == 1
-    item = harvester.list_inbox()["items"][0]
-    assert item["ai_tagged"] and item["license_required"] and item["review_reason"]
-    with pytest.raises(ValueError, match="来源|许可"):
-        await harvester.approve_inbox_item(item["item_id"])
-    accepted = await harvester.approve_inbox_item(item["item_id"], license_name="样本许可", license_note="补充说明")
-    assert accepted["asset"]["license"]["name"] == "样本许可"
-    assert "补充说明" in accepted["asset"]["license"]["note"]
-    assert "来源未声明许可" in accepted["asset"]["license"]["note"]
+    assert res_gh["status"] == "ok" and res_gh["permission_unverified"] == 1
+    assert res_gh["pending_vision"]==0 and len(catalog.list("whale")) == 1
+    assert not harvester.list_inbox()["items"]
+    assert (await harvester.drain_queue())["processed"]==0
 
 
 async def test_channel_b_comment_piggybacking_hooks_and_queue_bound(settings, store):

@@ -85,7 +85,7 @@ async def generate_native_comment_reply(
         account_id=account_id,
         character_id=character["id"],
     )
-    timeline_comments = timeline_data.get("comments") or []
+    timeline_comments = [item for item in timeline_data.get("comments", []) if not item.get("withdrawn")]
     confirmed_ids = {str(item["comment_id"]) for item in timeline_comments if item.get("publication") == "confirmed"}
     browsing = getattr(runtime, "browsing", None)
     source = comment_source(row)

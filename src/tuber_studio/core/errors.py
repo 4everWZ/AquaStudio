@@ -21,6 +21,15 @@ class PlatformReadError(ValueError):
         return cls("restricted", f"平台限制读取（HTTP {status}），请稍后重试", http_status=status)
 
 
+class NativeCommentWithdrawn(PlatformReadError):
+    """An authenticated, exact native comment read explicitly reported deletion."""
+
+    def __init__(self, comment_id, account_id):
+        super().__init__("not_found", "原评论已删除（code 12022）", code=12022)
+        self.comment_id = str(comment_id)
+        self.account_id = str(account_id)
+
+
 class PlatformAccountExpired(PlatformReadError):
     def __init__(self, message):
         super().__init__("permission", message)
@@ -87,6 +96,13 @@ def platform_recovery_condition(code):
 
 class PublishUncertain(ValueError):
     """A final publication may have reached the platform."""
+
+
+class PlatformCommentRestricted(ValueError):
+    """Confirmed account-wide restriction; there is no inferred expiry."""
+
+    def __init__(self):
+        super().__init__("平台明确限制该账号评论发送，保留草稿，待确认解除")
 
 
 class SendLimitReached(ValueError):

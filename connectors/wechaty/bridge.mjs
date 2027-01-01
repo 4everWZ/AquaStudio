@@ -5,10 +5,11 @@ import { openJournal } from "./journal.mjs";
 const id = value => typeof value === "string" && /^[^\s\x00-\x1f\x7f]{1,256}$/u.test(value);
 const voiceCaps = ["voice_direct", "voice_group"];
 const receiveVoiceCaps = ["receive_voice_direct", "receive_voice_group"];
+const receiveVisualCaps = ["receive_visual_direct", "receive_visual_group"];
 const mediaCaps = ["image_direct", "image_group", "gif_direct", "gif_group", ...voiceCaps];
-const allowed = new Set([...mediaCaps, ...receiveVoiceCaps, "direct", "group", "mentions", "unmentioned", "mention_send",
+const allowed = new Set([...mediaCaps, ...receiveVoiceCaps, ...receiveVisualCaps, "direct", "group", "mentions", "unmentioned", "mention_send",
   "proactive_direct", "proactive_group", "readback"]);
-const routes = new Set(["/v1/connect", "/v1/poll", "/v1/voice", "/v1/send", "/v1/readback", "/v1/logout"]);
+const routes = new Set(["/v1/connect", "/v1/poll", "/v1/voice", "/v1/visual", "/v1/send", "/v1/readback", "/v1/logout"]);
 const rejected = {state:"rejected"};
 const uncertain = {state:"uncertain"};
 const imageLimit = 8 * 1024 * 1024;
@@ -53,14 +54,16 @@ export function createBridgeSession(bot, {
 }) {
   const caps = new Set(capabilities);
   const receiveVoice = receiveVoiceCaps.some(cap => caps.has(cap));
+  const receiveVisual = receiveVisualCaps.some(cap => caps.has(cap));
   const sendVoice = voiceCaps.some(cap => caps.has(cap));
   const online = () => bot.isLoggedIn === true && bot.currentUser?.id === accountId;
   if (!id(accountId) || !online() || !database || typeof token !== "string"
       || !/^[a-zA-Z0-9_-]{43,128}$/.test(token) || !Number.isInteger(port) || port < 0 || port > 65535
       || (mediaCaps.some(cap => caps.has(cap)) && typeof FileBox?.fromBuffer !== "function")
       || ((sendVoice || receiveVoice) && !Number.isInteger(bot.Message?.Type?.Audio))
-      || (receiveVoice && typeof bot.Message.find !== "function")
-      || [...voiceCaps, ...receiveVoiceCaps].some(cap => caps.has(cap) && !caps.has(cap.split("_").at(-1)))
+      || (receiveVisual && !Number.isInteger(bot.Message?.Type?.Image))
+      || ((receiveVoice || receiveVisual) && typeof bot.Message.find !== "function")
+      || [...voiceCaps, ...receiveVoiceCaps, ...receiveVisualCaps].some(cap => caps.has(cap) && !caps.has(cap.split("_").at(-1)))
       || [...caps].some(cap => !allowed.has(cap)) || (caps.has("readback") && typeof verifyReceipt !== "function")) {
     throw new Error("Invalid Wechaty identity or bridge configuration");
   }
@@ -84,10 +87,12 @@ export function createBridgeSession(bot, {
     if (!message || message.self()) return;
     const type = message.type();
     const voice = receiveVoice && type === bot.Message.Type.Audio;
-    if (!voice && type !== bot.Message.Type.Text) return;
+    const visual = receiveVisual && (type === bot.Message.Type.Image
+      || Number.isInteger(bot.Message.Type.Emoticon) && type === bot.Message.Type.Emoticon);
+    if (!voice && !visual && type !== bot.Message.Type.Text) return;
     const room = message.room();
     const scope = room ? "group" : "direct";
-    if (voice && !caps.has("receive_voice_" + scope)) return;
+    if (voice && !caps.has("receive_voice_" + scope) || visual && !caps.has("receive_visual_" + scope)) return;
     const author = message.talker();
     const peer = room ? room.id : author.id;
     if (!caps.has(scope) || !id(author?.id) || author.id === accountId || !id(peer) || !id(message.id)) return;
@@ -96,8 +101,8 @@ export function createBridgeSession(bot, {
     const mentioned = !!room && Array.isArray(message.payload?.mentionIdList)
       && message.payload.mentionIdList.includes(accountId);
     if (room && !caps.has(mentioned ? "mentions" : "unmentioned")) return;
-    const text = voice ? "" : message.text();
-    if (!voice && (typeof text !== "string" || text.length > 20000 || !text.trim())) return;
+    const text = voice || visual ? "" : message.text();
+    if (!voice && !visual && (typeof text !== "string" || text.length > 20000 || !text.trim())) return;
     const at = message.date().getTime() / 1000;
     if (!Number.isFinite(at) || at <= 0) return;
     const kind = author.type?.();
@@ -108,7 +113,7 @@ export function createBridgeSession(bot, {
       return {id:message.id, kind:"message", scope, peer, sender:author.id, source_kind:origin, at, text:""};
     }
     return {id:message.id, kind:"message", scope, peer, sender:author.id, source_kind:origin, name:(author.name() || "").slice(0,256),
-      text, voice:voice || undefined, at, mentioned, forwarded:!!message.payload?.forwarded || !!message.payload?.quote};
+      text, voice:voice || undefined, visuals:visual ? [{kind:type === bot.Message.Type.Image ? "image" : "sticker", readable:typeof message.toFileBox === "function"}] : undefined, at, mentioned, forwarded:!!message.payload?.forwarded || !!message.payload?.quote};
   }
   function receive(message) {
     if (!active(journal.session())) return;
@@ -117,24 +122,27 @@ export function createBridgeSession(bot, {
   }
 
   // Fetch only a native message already seen by this account and this bridge session.
-  async function voiceData(session, sourceRef) {
+  async function mediaData(session, sourceRef, kind) {
     if (sourceRef?.account_id !== accountId) return;
     const {id:wire, scope, peer, sender} = sourceRef;
-    if (!id(wire) || !id(peer) || !id(sender) || !caps.has("receive_voice_" + scope)) return;
+    const voice = kind === "voice";
+    const matches = e => voice ? e?.voice : e?.visuals?.[0]?.readable;
+    const limit = voice ? voiceLimit : imageLimit;
+    if (!id(wire) || !id(peer) || !id(sender) || !caps.has("receive_" + kind + "_" + scope)) return;
     const source = journal.source({scope, peer, reply_to:wire});
-    if (!source?.voice || source.sender !== sender) return;
+    if (!matches(source) || source.sender !== sender) return;
     const message = await bot.Message.find({id:wire});
     const event = inbound(message);
-    if (!event?.voice || event.id !== wire || event.scope !== scope || event.peer !== peer
+    if (!matches(event) || !voice && event.visuals[0].kind !== source.visuals[0].kind || event.id !== wire || event.scope !== scope || event.peer !== peer
         || event.sender !== sender || event.at !== source.at || event.forwarded !== source.forwarded
         || event.mentioned !== source.mentioned) return;
     const valid = () => active(session) && (scope === "group" ? !journal.departed(peer) : message.talker().friend() === true);
     if (!valid()) return;
     if (scope === "group" && (!(await message.room().has(bot.currentUser)) || !valid())) return;
     const file = await message.toFileBox();
-    if (!valid() || file.size > voiceLimit) return;
+    if (!valid() || file.size > limit) return;
     const bytes = await file.toBuffer();
-    if (!valid() || !Buffer.isBuffer(bytes) || !bytes.length || bytes.length > voiceLimit) return;
+    if (!valid() || !Buffer.isBuffer(bytes) || !bytes.length || bytes.length > limit) return;
     return bytes.toString("base64");
   }
   const membership = kind => (room, members, operator, date) => {
@@ -256,8 +264,8 @@ export function createBridgeSession(bot, {
       if (!Number.isSafeInteger(cursor) || cursor < 0) return done(400);
       return done(200, {...response, ...journal.batch(cursor)});
     }
-    if (req.url === "/v1/voice") {
-      const data = await voiceData(session, body.source);
+    if (req.url === "/v1/voice" || req.url === "/v1/visual") {
+      const data = await mediaData(session, body.source, req.url === "/v1/voice" ? "voice" : "visual");
       return active(session) ? done(200, {...response, data}) : done(401);
     }
     const result = await send(session, body.message, req.url === "/v1/readback", () => res.destroyed);

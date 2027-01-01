@@ -88,8 +88,8 @@ def register_dynamic_publication(tasks, dynamics):
             kind = source["type"]
             if allow_manual and row["manual"] and kind == "operator_topic":
                 continue
-            if kind not in {"published_reply", "public_incident", "watched_video", "public_memory", "public_comment", "own_reflection"} or (
-                    kind not in {"public_memory", "own_reflection"} and not (source.get("source_url") or source.get("public_sources"))):
+            if kind not in {"published_reply", "public_incident", "watched_video", "public_memory", "public_comment", "own_reflection", "autonomy_return", "public_life_event"} or (
+                    kind not in {"public_memory", "own_reflection", "autonomy_return", "public_life_event"} and not (source.get("source_url") or source.get("public_sources"))):
                 raise ValueError("这条限定发布路径只能使用已核实的公开出处")
             item = {key: source[key] for key in ("id", "type", "text", "source_url", "public_sources", "receipt_id")
                     if key in source}

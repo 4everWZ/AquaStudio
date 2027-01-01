@@ -22,6 +22,7 @@ from tuber_studio.core.social import (
 
 from ..social_http import SocialHTTP, TransportError, required
 from .onebot import QQOneBotChannel
+from .visual import read_visual
 from .voice import VOICE_UPLOAD_BYTES, download_voice, is_silk
 from .webhook import verify
 
@@ -101,6 +102,8 @@ class QQChannel(SocialAdapter):
                 "image_group",
                 "voice_direct",
                 "voice_group",
+                "receive_visual_direct",
+                "receive_visual_group",
                 "receive_voice_direct",
                 "receive_voice_group",
             ],
@@ -139,6 +142,9 @@ class QQChannel(SocialAdapter):
 
     async def download_voice(self, session: dict, context: dict) -> VoiceInput:
         return await download_voice(self.http.transport, session, context)
+
+    async def download_visual(self, session: dict, context: dict, index: int):
+        return await read_visual(self.http.transport, session, context, index)
 
     async def send(self, session: dict, message: Outbound, before_send: BeforeSend) -> Delivery:
         if not self.accepts_content(message):

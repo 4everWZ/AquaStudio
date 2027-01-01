@@ -26,13 +26,13 @@ from ...persona.characters.front_persona import character_names
 from ...persona.context.sources import read_turn
 from ...persona.memory.activity_gaps import owner_conversation_key
 from ...persona.memory.daily import HIGHLIGHT_ACCOUNT_FILTER, MemoryChanged
+from ...persona.memory.daily.visibility import permalink_withdrawn, row_withdrawn
 from ..memory_organizer import recall as recall_memory
 from ..memory_organizer.owner_memory import citation
 from ..tasks.history import TaskHistory, history_preference
 from .assistant_output import workbench_fields
-from .delivery import delivery_turn_id, record_chat_delivery, waiting_delivery
+from .delivery import delivery_turn_id, project_task_delivery, record_chat_delivery
 from .lookup import operator_facts, outgoing_queue, workshop_lookup
-from .lookup.dynamic_publication import PUBLICATION_TOOL, publication_progress
 from .lookup.operator_task_patch import editable_fields
 from .lookup.personal_agent import (
     ConversationObject,
@@ -73,6 +73,15 @@ class ChatContext:
             "CREATE TABLE IF NOT EXISTS operator_chat_turns ("
             "request_id TEXT PRIMARY KEY, character_id TEXT NOT NULL, character_version INTEGER NOT NULL, "
             "message TEXT NOT NULL, result TEXT NOT NULL, created_at REAL NOT NULL)"
+        )
+        store.execute(
+            "CREATE TABLE IF NOT EXISTS operator_chat_executions (request_id TEXT PRIMARY KEY, "
+            "character_id TEXT NOT NULL, character_version INTEGER NOT NULL, message TEXT NOT NULL, "
+            "result TEXT NOT NULL, created_at REAL NOT NULL)"
+        )
+        store.execute(
+            "CREATE INDEX IF NOT EXISTS operator_chat_execution_age "
+            "ON operator_chat_executions(character_id,character_version,created_at DESC,request_id DESC)"
         )
         store.execute("CREATE TABLE IF NOT EXISTS operator_chat_cleared_requests (request_id TEXT PRIMARY KEY)")
         self.runtime.tasks.record_chat_delivery = record_chat_delivery
@@ -124,7 +133,9 @@ class ChatContext:
         return read_turn(authorized_turns, "turn:" + str(request_id), validate=validate, offset=offset, revision=revision)
 
     def turn(self, request_id):
-        return self.store.one("SELECT * FROM operator_chat_turns WHERE request_id=?", (request_id,))
+        return self.store.one("SELECT * FROM operator_chat_turns WHERE request_id=?", (request_id,)) or self.store.one(
+            "SELECT * FROM operator_chat_executions WHERE request_id=?", (request_id,),
+        )
 
     def current_turn(self, request_id, *, read_only=False):
         row = self.turn(request_id)
@@ -134,6 +145,10 @@ class ChatContext:
         saved = json.loads(row["result"])
         if saved.get("owner_source", self.private_owner) != self.private_owner:
             raise HTTPException(404, "找不到这段对话记录")
+        if (saved.get("execution", {}).get("status") in {"queued", "running", "dispatching", "failed", "cancelled"}
+                and (saved.get("account_id") != self.account()
+                     or saved.get("conversation_id") != self.conversation(char))):
+            raise HTTPException(404, "找不到当前会话的这条执行")
         if read_only and saved.get("private_owner") == self.private_owner:
             return row
         if row["character_version"] != char["version"]:
@@ -203,6 +218,12 @@ class ChatContext:
         return row["type"] if row else None
 
     def recall_visible(self, result):
+        if memory := result.get("memory"):
+            rows = self.experience_rows(item_id=memory["id"])
+            if (not rows or rows[0]["status"] not in {"active", "archived"}
+                    or rows[0]["updated_at"] != memory["updated_at"]
+                    or not self.runtime.daily_memory._source_evidence(rows[0])):
+                return False
         if "recalled_sources" not in result:
             return True
         if (result.get("recall_scope") != self.runtime.tasks.scope()
@@ -216,7 +237,7 @@ class ChatContext:
         return True
 
     def assistant_history(
-        self, char, account, *, discussion=False, full_turns=False, recalled_sources=(), include_source_ids=False,
+        self, char, account, *, discussion=False, full_turns=False, recalled_sources=(), include_source_ids=False, source_ids=None,
     ):
         if not history_preference(self.runtime)["history_enabled"]:
             return []
@@ -238,12 +259,15 @@ class ChatContext:
         pairs = []
         for row in rows:
             source = "turn:" + row["request_id"]
-            if source in recalled_sources:
+            if source in recalled_sources or (source_ids is not None and source not in source_ids):
                 continue
             saved = json.loads(row["result"])
-            if saved.get("call_origin") or not self.recall_visible(saved):
-                continue
-            if saved.get("clock_fields"):
+            if saved.get("reply_anchor"):
+                from .executions import anchor_available
+                if not anchor_available(self, saved):
+                    continue
+            if (saved.get("call_origin") or saved.get("clock_fields") or not self.recall_visible(saved)
+                    or any(item.get("statement_kind") == "historical_owner_quote" for item in saved.get("recalled_sources", []))):
                 continue
             if fictional := saved.get("fictional_life"):
                 if fictional["account_id"] != account:
@@ -458,7 +482,8 @@ class ChatContext:
                 ConversationObject(
                     kind="recalled_source",
                     identity=item["id"],
-                    label=labels.get(item["type"], "查到的记忆"),
+                    label=("当时原话（非当前偏好自动引用）" if item.get("statement_kind") == "historical_owner_quote"
+                           else labels.get(item["type"], "查到的记忆")),
                 )
                 for item in result["recalled_sources"][:4]
             ]
@@ -616,13 +641,14 @@ class ChatContext:
 
     def visible(self, result, *, historical=False):
         if not self.recall_visible(result):
-            return {"reply_text": "这条回复引用的资料已变化。", "card": None}
+            message = "这条公开经历当前不可引用。" if result.get("memory") else "这条回复引用的资料已变化。"
+            return {"reply_text": message, "card": None}
         if "lookup_items" in result and result.get("assistant_read_scope") != object_scope(self.runtime):
             return {"reply_text": "这条记录当前不可查看。", "card": None}
         publication_scope = result.get("publication_scope")
         if publication_scope is not None and publication_scope != self.binding(self.runtime.character):
             return {"reply_text": "请切回当时的账号和角色查看稿件。", "card": None}
-        if "owner_command_receipt" in result:
+        if "owner_command_receipt" in result or "picture_receipt" in result:
             from .owner_commands import refresh_owner_receipt
             result = refresh_owner_receipt(self, result)
         if reference := result.get("task_reference"):
@@ -637,15 +663,7 @@ class ChatContext:
             self.runtime.validate_memory_delivery(audit, historical=historical)
         except ValueError:
             return {"reply_text": "这条回复引用的记忆已变更。", "card": None}
-        if memory := result.get("memory"):
-            rows = self.experience_rows(item_id=memory["id"])
-            if (
-                not rows or rows[0]["status"] not in {"active", "archived"}
-                or rows[0]["updated_at"] != memory["updated_at"]
-                or not self.runtime.daily_memory._source_evidence(rows[0])
-            ):
-                return {"reply_text": "这条公开经历当前不可引用。", "card": None}
-        if memory or (audit and audit.get("organized_memory")):
+        if result.get("memory") or (audit and audit.get("organized_memory")):
             result = result | {"memory_dependent": True}
         if audit and audit.get("organized_memory"):
             scope = self.runtime.memory_organizer.scope()
@@ -669,9 +687,9 @@ class ChatContext:
                 "submission", "binding", "account_id", "memory", "confirmations", "organized_memory", "fictional_life",
                 "memory_intent", "assistant_context", "clarification_request", "private_owner",
                 "owner_source", "execution_scope", "conversation_objects", "object_scope", "direct_context",
-                "publication_scope", "call_origin", "task_origin", "lookup_items", "lookup_candidates",
+                "publication_scope", "call_origin", "task_origin", "event_watch_origin", "lookup_items", "lookup_candidates",
                 "lookup_request", "lookup_chosen", "recalled_sources", "recall_scope", "recall_history",
-                "recall_audit", "owner_command_receipt",
+                "recall_audit", "owner_command_receipt", "picture_receipt", "workbench_life_reply",
             }
         }
         card = result.get("card")
@@ -765,8 +783,23 @@ class ChatContext:
             ]}
         return result
 
-    def visible_turn(self, row):
+    def visible_turn(self, row, *, project_reply=True, historical=True):
         result = json.loads(row["result"])
+        if execution := result.get("execution"):
+            result["execution"] = {k: v for k, v in execution.items() if k in {"status", "execution_id", "retryable"}}
+        if anchor := result.pop("reply_anchor", None):
+            if project_reply:
+                from .executions import anchor_binding, reply_anchor
+                try:
+                    current = reply_anchor(self, anchor["message_id"], self.conversation(self.runtime.character))
+                except HTTPException:
+                    current = None
+                if anchor_binding(current) == anchor:
+                    result["reply_anchor"] = {"message_id": anchor["message_id"], "text": current["text"]}
+                else:
+                    result["reply_anchor"] = {"message_id": anchor["message_id"], "unavailable": True}
+                    result["reply_text"] = "这条回复引用的资料已变化。"
+                    result["card"] = None
         if (result.get("card") or {}).get("type") in {"control_confirmation", "control_receipt"}:
             # Control state is owned by the runtime service; a transcript is only a projection.
             from .control_cards import project_control_turn
@@ -774,71 +807,7 @@ class ChatContext:
             controls = self.runtime.control_service
             result = project_control_turn(controls, row["request_id"], result)
         if delivery := result.get("task_delivery"):
-            turn = {
-                "request_id": row["request_id"],
-                "assistant_only": True,
-                "message": "",
-                "task_delivery": delivery,
-                "character_name": result.get("character_name"),
-            }
-            task = self.runtime.tasks.current(delivery["task_id"])
-            if (not task or result["account_id"] != self.account() or delivery["revision"] != task["revision"]
-                    or (result.get("conversation_id") and result["conversation_id"] != self.conversation(self.runtime.character))
-                    or delivery["status"] != task["status"]):
-                return turn | {"hidden": True}
-            steps = self.runtime.tasks._current_steps(task)
-            if not steps and task["status"] == "cancelled":
-                steps = task["steps"][-1:]
-            if delivery["step_id"] and (not steps or steps[-1]["id"] != delivery["step_id"]):
-                return turn | {"hidden": True}
-            view = self.runtime.tasks.view(task)
-            approval = steps[-1].get("approval") if view["status"] == "awaiting_approval" and steps else None
-            if approval and not any(step.get("id") == delivery["step_id"] for step in view["steps"]):
-                approval = None
-            action = steps[-1] if steps and steps[-1]["tool"] == PUBLICATION_TOOL and self.runtime.tasks.can_control(task) else {}
-            checkpoint = action.get("checkpoint") or {}
-            items = (action.get("result") or {}).get("items")
-            pending_items = checkpoint.get("items")
-            if items is None and pending_items:
-                items = list(pending_items.values())
-            interaction = checkpoint.get("interaction")
-            if delivery["status"] == "waiting" and (
-                not waiting_delivery(steps) or delivery_turn_id(task, "waiting", steps)[0] != row["request_id"]
-            ):
-                return turn | {"hidden": True}
-            reply = result.get("reply_text") or view["message"]
-            if action and approval:
-                reply = "核对这批待发动态后，勾选要公开发布的草稿。"
-            elif items is not None and delivery["status"] != "waiting":
-                reply = publication_progress(items, len(items))
-            if items is not None:
-                items = [{key: value for key, value in item.items() if key != "write_token"} for item in items]
-            artifact = self.runtime.tasks.workspace.latest(task["id"]) if delivery["status"] == "completed" else None
-            artifact_link = None
-            if (artifact and artifact["task_revision"] == delivery["revision"]
-                    and self.runtime.tasks.edition_recallable(task["id"], artifact["task_revision"])):
-                artifact_link = (
-                    f"/api/v1/agent/tasks/{task['id']}/artifacts/"
-                    f"{artifact['task_revision']}/{artifact['edition']}?download=true"
-                )
-            sources = recall_memory.delivery_citations(view["steps"], (task["plan"] or {}).get("selected", {}))
-            return turn | {
-                "reply_text": reply,
-                "reply_format": "markdown",
-                **({"sources": sources} if sources else {}),
-                "card": {"type": "task_delivery", "data": {
-                    "id": task["id"],
-                    "status": view["status"],
-                    "approval": approval,
-                    "revision": task["revision"],
-                    "step_id": delivery["step_id"],
-                    "can_control": self.runtime.tasks.can_control(task),
-                    "items": items,
-                    "interaction": interaction,
-                    "artifact_download": artifact_link,
-                    "title": task["goal"] if (task["creative_goal_id"] and task["creative_goal_id"] != task["id"]) else None,
-                }},
-            }
+            return project_task_delivery(self, row, result, delivery)
         card = result.get("card") or {}
         message = row["message"]
         if result.get("account_id") != self.account() and result.get("private_owner") != self.private_owner:
@@ -852,10 +821,24 @@ class ChatContext:
                     **result,
                     "card": {"type": card["type"], "data": unavailable},
                 }
+        visible = self.visible(result, historical=historical)
+        if project_reply and visible.get("execution", {}).get("retryable"):
+            from .executions import retry_submission
+            inputs = retry_submission(self, row, result)
+            if inputs is not None:
+                visible["submission"] = inputs
+            else:
+                visible["execution"] = visible["execution"] | {"retryable": False}
         return {
             "request_id": row["request_id"],
+            "message_id": row["request_id"] if message else None,
+            "assistant_message_id": (
+                "assistant:" + row["request_id"] if visible.get("reply_text")
+                and visible.get("execution", {}).get("status", "completed") == "completed" else None
+            ),
             "message": message,
-            **self.visible(result, historical=True),
+            "created_at": row["created_at"],
+            **visible,
         }
 
     @staticmethod
@@ -918,13 +901,21 @@ class ChatContext:
         if item_id is not None:
             sql += " AND id=?"
             params.append(item_id)
-        return self.store.all(sql + " ORDER BY highlight_date DESC,id DESC LIMIT ?", (*params, limit))
+        rows = self.store.all(sql + " ORDER BY highlight_date DESC,id DESC", tuple(params))
+        current = []
+        for row in rows:
+            if not row_withdrawn(self.store, account, row):
+                current.append(row)
+                if len(current) >= limit:
+                    break
+        return current
 
     def saved_experiences(self):
         memory = self.runtime.daily_memory
         scope = self.runtime.memory_organizer.scope()
         entries = [
-            (entry, [ref["href"] for ref in row["source"].get("references", []) if ref.get("href")])
+            (entry, [ref["href"] for ref in row["source"].get("references", []) if ref.get("href")
+                     and not permalink_withdrawn(self.store, scope[0], ref["href"], anchor=row["source"].get("thread"))])
             for row in memory.organized(scope, limit=50)
             if row["memory_kind"] == "experience" and row["status"] == "active"
             and (entry := memory.owner_projection(row)) is not None

@@ -29,16 +29,16 @@ import {
 } from "./chatComposer";
 import { useOperatorChatStream } from "./useOperatorChatStream";
 
-export function ChatPage() {
+export function ChatPage({ routeTaskId }: { routeTaskId?: string } = {}) {
   const companion = useCompanion();
-  return companion ? <ChatContent /> : (
+  return companion ? <ChatContent routeTaskId={routeTaskId} /> : (
     <WorkbenchCompanion chatVisible>
-      <ChatContent />
+      <ChatContent routeTaskId={routeTaskId} />
     </WorkbenchCompanion>
   );
 }
 
-function ChatContent() {
+function ChatContent({ routeTaskId }: { routeTaskId?: string }) {
   const companion = useCompanion();
   const { status, settings } = useAppSession();
 
@@ -54,23 +54,31 @@ function ChatContent() {
   const shortcutsPanelRef = useRef<HTMLDivElement | null>(null);
   const rangeRowIdRef = useRef(0);
   const lastRangeFocusIdRef = useRef<number | null>(null);
-  const pendingDraftRef = useRef<{
-    value: string;
-    action: ShortcutInputAction | null;
-    videoId: string;
-    videoRanges: VideoRangeDraft[];
-  } | null>(null);
-
   const [controlsPending, setControlsPending] = useState(false);
   const [reasoningSaving, setReasoningSaving] = useState(false);
   const [openMenu, setOpenMenu] = useState<"shortcuts" | "more" | null>(null);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(Boolean(routeTaskId));
   const [drawerSection, setDrawerSection] = useState<ActivitySection>("activity");
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(routeTaskId ?? null);
+  const priorRouteTask = useRef(routeTaskId);
+  useEffect(() => {
+    if (routeTaskId) {
+      setSelectedTaskId(routeTaskId);
+      setDrawerSection("activity");
+      setDrawerOpen(true);
+    } else if (priorRouteTask.current) {
+      setDrawerOpen(false);
+      setSelectedTaskId(null);
+    }
+    priorRouteTask.current = routeTaskId;
+  }, [routeTaskId]);
   const [tempChatOpen, setTempChatOpen] = useState(false);
 
   const [selectedAction, setSelectedAction] = useState<ShortcutInputAction | null>(null);
   const [inputValue, setInputValue] = useState("");
+  const [replyTo, setReplyTo] = useState<{ message_id: string; text: string } | null>(null);
+  const sendSequence = useRef(0);
+  const composerRetry = useRef<{ requestId: string; payload: string } | null>(null);
   const [videoId, setVideoId] = useState("");
   const [videoRanges, setVideoRanges] = useState<VideoRangeDraft[]>([]);
 
@@ -78,6 +86,15 @@ function ChatContent() {
     timelineRef,
     controlsPending,
   });
+  const priorScope = useRef<string | null>(null);
+  useEffect(() => {
+    if (priorScope.current && priorScope.current !== chat.scopeKey) {
+      setReplyTo(null);
+      composerRetry.current = null;
+      sendSequence.current += 1;
+    }
+    priorScope.current = chat.scopeKey;
+  }, [chat.scopeKey]);
 
   const resizeInput = useCallback(() => {
     const input = inputRef.current;
@@ -119,19 +136,6 @@ function ChatContent() {
   useEffect(() => {
     resizeInput();
   }, [inputValue, selectedAction, resizeInput]);
-
-  useEffect(() => {
-    if (chat.pending || !pendingDraftRef.current) return;
-    const draft = pendingDraftRef.current;
-    pendingDraftRef.current = null;
-    if (!chat.statusMessage.isError) return;
-    setInputValue((cur) => (cur ? cur : draft.value));
-    setVideoId((cur) => (cur ? cur : draft.videoId));
-    setVideoRanges((cur) => (cur.length ? cur : draft.videoRanges));
-    if (draft.action) {
-      setSelectedAction((cur) => cur ?? draft.action);
-    }
-  }, [chat.pending, chat.statusMessage.isError]);
 
   // Focus newly added video range row end input
   useEffect(() => {
@@ -221,6 +225,7 @@ function ChatContent() {
       const selection = parseVideoSelection(videoId, videoRanges);
       return {
         message: `看完整视频：${selection.bvid}`,
+        ...(replyTo ? { reply_to_message_id: replyTo.message_id } : {}),
         intent: { action: "full_video" },
         video_selection: selection,
       };
@@ -229,7 +234,7 @@ function ChatContent() {
     const topic = inputValue.trim();
     const shortcut = selectedAction ? SHORTCUT_INPUTS[selectedAction] : null;
     if (!shortcut || !selectedAction) {
-      return { message: topic };
+      return { message: topic, ...(replyTo ? { reply_to_message_id: replyTo.message_id } : {}) };
     }
 
     const hasVideoFields =
@@ -244,14 +249,15 @@ function ChatContent() {
 
     return {
       ...(selection ? { video_selection: selection } : {}),
+      ...(replyTo ? { reply_to_message_id: replyTo.message_id } : {}),
       message,
       intent,
     };
-  }, [inputValue, selectedAction, videoId, videoRanges]);
+  }, [inputValue, selectedAction, videoId, videoRanges, replyTo]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (chat.pending || reasoningSaving) return;
+    if (reasoningSaving) return;
     let payload: ChatSubmissionPayload;
     try {
       payload = buildSubmission();
@@ -260,28 +266,29 @@ function ChatContent() {
       return;
     }
 
-    const submittedDraft = {
-      value: inputValue,
-      action: selectedAction,
-      videoId,
-      videoRanges,
-    };
-    pendingDraftRef.current = submittedDraft;
+    const sequence = ++sendSequence.current;
+    const snapshot = { inputValue, selectedAction, videoId, videoRanges, replyTo };
+    const encoded = JSON.stringify(payload);
+    const retryId = composerRetry.current?.payload === encoded ? composerRetry.current.requestId : undefined;
+    composerRetry.current = null;
     setInputValue("");
     setVideoId("");
     setVideoRanges([]);
     selectAction(null);
     focusComposer(null);
 
+    setReplyTo(null);
     void chat.submit(payload, {
-      fromComposer: true,
-      onAccepted: () => {
-        pendingDraftRef.current = null;
-        setInputValue((cur) => (cur === submittedDraft.value ? "" : cur));
-        setVideoId((cur) => (cur === submittedDraft.videoId ? "" : cur));
-        setVideoRanges((cur) => (cur.length === submittedDraft.videoRanges.length ? [] : cur));
-        selectAction(null);
-        focusComposer(null);
+      fromComposer: true, requestId: retryId,
+      onFailed: (requestId) => {
+        // Recovery belongs to the failed submission, never to a later draft.
+        if (sendSequence.current !== sequence || inputRef.current?.value) return;
+        composerRetry.current = { requestId, payload: encoded };
+        setInputValue(snapshot.inputValue);
+        setVideoId(snapshot.videoId);
+        setVideoRanges(snapshot.videoRanges);
+        setSelectedAction(snapshot.selectedAction);
+        setReplyTo(snapshot.replyTo);
       },
     });
   };
@@ -382,7 +389,7 @@ function ChatContent() {
   const handleClearChat = async () => {
     const cleared = await chat.clearChat();
     if (cleared) {
-      pendingDraftRef.current = null;
+      setReplyTo(null);
       setDrawerOpen(false);
       setInputValue("");
       setVideoId("");
@@ -401,12 +408,11 @@ function ChatContent() {
   const videoMode = selectedAction === "full_video";
   const showVideoFields = videoMode || selectedAction === "agent_task";
   const currentShortcut = selectedAction ? SHORTCUT_INPUTS[selectedAction] : null;
-  const inFlight = Boolean(chat.transient);
   const hasComposerInput = videoMode
     ? Boolean(videoId.trim())
     : Boolean(inputValue.trim() || selectedAction);
   const showEmptyState =
-    chat.turns.length === 0 && !chat.transient && !chat.nextCursor && !chat.historyNote;
+    chat.turns.length === 0 && !chat.nextCursor && !chat.historyNote;
 
   return (
     <section
@@ -555,6 +561,17 @@ function ChatContent() {
 
         <div id="operator-chat-feed" className="operator-chat-feed" role="log" aria-label="私聊消息">
           {chat.turns.map((turn) => {
+            const running = chat.transients[turn.request_id];
+            const status = turn.execution?.status;
+            const active = Boolean(running || ["queued", "running", "dispatching"].includes(status || ""));
+            const chooseReply = (assistant: boolean) => {
+              const text = assistant ? turn.reply_text : turn.message;
+              if (!text) return;
+              const messageId = assistant ? turn.assistant_message_id || "assistant:" + turn.request_id
+                : turn.message_id || turn.request_id;
+              setReplyTo({ message_id: messageId, text });
+              focusComposer();
+            };
             const suppressCard = Boolean(
               (turn.sources?.length &&
                 ["operation_events", "operation_event"].includes(turn.card?.type || "")) ||
@@ -565,13 +582,40 @@ function ChatContent() {
                 key={turn.request_id}
                 className="operator-chat-turn"
                 data-request-id={turn.request_id}
+                data-execution-active={active || status === "failed" ? "true" : "false"}
               >
-                {!turn.assistant_only && <p className="operator-chat-user">{turn.message}</p>}
-                <div
-                  className="operator-chat-reply"
-                  title={turn.character_name || undefined}
-                >
-                  <AssistantAnswer turn={turn} />
+                {turn.reply_anchor && !turn.assistant_only && (
+                  <div className={styles.replyQuote}>
+                    {turn.reply_anchor.unavailable ? "引用已不可用" : turn.reply_anchor.text || "回复一条消息"}
+                  </div>
+                )}
+                {!turn.assistant_only && (
+                  <>
+                    <p className="operator-chat-user">{turn.message}</p>
+                    <div className={styles.bubbleActions}>
+                      <button type="button" onClick={() => chooseReply(false)}>回复消息</button>
+                    </div>
+                  </>
+                )}
+                <div className="operator-chat-reply" title={turn.character_name || undefined}>
+                  {active ? (
+                    <>
+                      {!!running?.toolActivities.length && <ToolActivityDisclosure activities={running.toolActivities} defaultOpen />}
+                      {running?.partial ? <MarkdownText allowLinks={false} text={running.partial} /> :
+                        <span className="chat-thinking-stage">
+                          <span className="chat-thinking-dot" aria-hidden="true" />
+                          <span>{running?.stageText || (status === "dispatching" ? "正在处理操作" : "思考中…")}</span>
+                        </span>}
+                      {!!running?.memoryUpdates.length && <MemoryUpdatedPill updates={running.memoryUpdates} />}
+                    </>
+                  ) : <AssistantAnswer turn={turn} />}
+                </div>
+                <div className={styles.bubbleActions}>
+                  {active && status !== "dispatching" && <button type="button" onClick={() => void chat.stopGeneration(turn.request_id)}>停止生成</button>}
+                  {!active && turn.reply_text && status !== "failed" && status !== "cancelled" && (
+                    <button type="button" onClick={() => chooseReply(true)}>回复这条答复</button>
+                  )}
+                  {status === "failed" && turn.execution?.retryable && turn.submission && !turn.reply_anchor?.unavailable && <button type="button" onClick={() => chat.retryTurn(turn)}>重试这条消息</button>}
                 </div>
                 {turn.card && !suppressCard && (
                   <div className="operator-chat-card">
@@ -595,35 +639,6 @@ function ChatContent() {
             );
           })}
 
-          {chat.transient && (
-            <article className="operator-chat-turn" data-request-id={chat.transient.request_id}>
-              <p className="operator-chat-user">{chat.transient.message}</p>
-              <div className="operator-chat-reply">
-                {chat.transient.toolActivities.length > 0 && (
-                  <ToolActivityDisclosure
-                    activities={chat.transient.toolActivities}
-                    defaultOpen
-                  />
-                )}
-                {chat.transient.partial ? (
-                  <MarkdownText allowLinks={false} text={chat.transient.partial} />
-                ) : chat.transient.stageText ? (
-                  <span className="chat-thinking-stage">
-                    <span className="chat-thinking-dot" aria-hidden="true" />
-                    <span>{chat.transient.stageText}</span>
-                  </span>
-                ) : chat.transient.toolActivities.length === 0 ? (
-                  <span className="chat-thinking-stage">
-                    <span className="chat-thinking-dot" aria-hidden="true" />
-                    <span>思考中…</span>
-                  </span>
-                ) : null}
-                {chat.transient.memoryUpdates.length > 0 && (
-                  <MemoryUpdatedPill updates={chat.transient.memoryUpdates} />
-                )}
-              </div>
-            </article>
-          )}
         </div>
       </div>
 
@@ -633,6 +648,12 @@ function ChatContent() {
         className="operator-chat-compose"
         onSubmit={handleSubmit}
       >
+        {replyTo && (
+          <div className={styles.replyQuote}>
+            <span>回复：{replyTo.text}</span>
+            <button type="button" aria-label="取消引用" onClick={() => setReplyTo(null)}>×</button>
+          </div>
+        )}
         <fieldset
           id="operator-chat-video-fields"
           className="operator-chat-video-fields"
@@ -867,19 +888,10 @@ function ChatContent() {
           <button
             className="operator-chat-icon operator-chat-send"
             id="operator-chat-send"
-            type={inFlight ? "button" : "submit"}
-            aria-label={
-              inFlight
-                ? chat.stopping
-                  ? "正在停止生成"
-                  : "停止生成"
-                : videoMode
-                  ? "安排只读取材"
-                  : "发送"
-            }
-            data-generating={inFlight ? "true" : "false"}
-            disabled={inFlight ? chat.stopping : chat.pending || reasoningSaving || !hasComposerInput}
-            onClick={inFlight ? () => void chat.stopGeneration() : undefined}
+            type="submit"
+            aria-label={videoMode ? "安排只读取材" : "发送"}
+            data-generating="false"
+            disabled={reasoningSaving || !hasComposerInput}
           >
             <span className="operator-chat-arrow" aria-hidden="true" />
             <span className="operator-chat-stop" aria-hidden="true" />
@@ -898,6 +910,7 @@ function ChatContent() {
           }}
           onClose={(restoreFocus) => {
             setDrawerOpen(false);
+            if (routeTaskId) window.location.hash = "#chat";
             if (restoreFocus) {
               activityToggleRef.current?.focus({ preventScroll: true });
             }

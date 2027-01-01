@@ -713,6 +713,29 @@ async def test_automatic_dynamic_publishes_caption_and_bound_thread_image(servic
     monkeypatch.setattr(module, "publish_image", publish_image)
     await service.set_policy({"enabled": True})
     decision = await service.evaluate()
+    assert decision["action"] == "collect" and not decision["post_id"] and not sent
+
+    # The same bound source can illustrate an independent, explicitly recorded
+    # life incident. A reply receipt alone is not evidence of this incident.
+    from tuber_studio.persona.memory.daily import DailyMemoryService
+
+    char = service._character()
+    incident = DailyMemoryService(service.store).record_public_incident(
+        char["id"], char["version"], incident_key="insurance-joke",
+        highlight_date="2026-12-31", headline="自己的公开趣事",
+        anecdote="我与观众认真讨论了自己的运营成本，笑说给尾巴买保险。",
+        public_sources=[{"bvid": "BV13S4i6fE82", "thread_id": "323449273328",
+                         "comment_id": "323449273328",
+                         "quote": "以后我卖你赛博保险。"}],
+    )
+    service.runtime.operation_llm.output = json.dumps({
+        "action": "post", "reason": "分享自己的运营趣事", "content": caption,
+        "source_ids": [f"incident:{incident}", source["id"]], "next_evaluation_seconds": 1800,
+        "illustration": "comment_card", "link_source_ids": [source["id"]],
+    })
+    service.runtime.operation_llm.calls.clear()
+    due(service)
+    decision = await service.evaluate()
     assert decision["post_id"], json.dumps(decision, ensure_ascii=False)
     post = service._post(decision["post_id"])
     assert post["content"] == caption
@@ -1401,3 +1424,36 @@ async def test_zero_candidate_mention_demotes_while_ambiguous_mention_blocks_app
     assert len(ambiguous_post["presentation"]["pending_mentions"][0]["candidates"]) == 2
     with pytest.raises(ValueError, match="请先选择这条动态要 @ 的账号"):
         service.review(ambiguous_post["id"], "approve")
+
+
+def test_dynamic_cards_and_links_project_caption_points_without_losing_context(service):
+    # Recreate the observed failure: two hardware corrections, plus a
+    # separate tutorial/contact thread that the draft saw but never discussed.
+    records = [
+        ("nvlink", "BV13S4i6fE82", "101", "3090 支持 NVLink"),
+        ("throughput", "BV1d8pU6xEZX", "102", "推理吞吐不是游戏 FPS"),
+        ("tutorial", "BV1ad4y1N7yH", "103", "如何联系你学习短片"),
+    ]
+    sources = [
+        {"id": sid, "type": "public_incident", "text": quote,
+         "public_sources": [{"bvid": bv, "comment_id": cid, "quote": quote}]}
+        for sid, bv, cid, quote in records
+    ]
+    points = [{"text": quote, "source_ids": [sid]} for sid, _, _, quote in records[:2]]
+    points.append({"text": "连着给人当客服", "source_ids": ["tutorial"]})
+    data = service._parse({
+        "action": "post", "reason": "两次纠错", "content": "3090 支持 NVLink，推理吞吐不是游戏 FPS。",
+        "source_ids": ["tutorial", "nvlink", "throughput"], "points": points,
+        "next_evaluation_seconds": 1800, "illustration": "comment_card",
+        "link_source_ids": ["nvlink", "throughput"],
+    }, sources)
+    assert data["link_source_ids"] == ["nvlink", "throughput"]
+    data["presentation"] = {"image_choice": "comment_card", "points": points,
+                            "link_source_ids": ["nvlink", "throughput"], "card_source_ids": data["card_source_ids"]}
+    saved = service._save_decision(service._character(), True, data, sources)
+    post = service._post(saved["post_id"])
+    assert {s["id"] for s in post["sources"]} == {"tutorial", "nvlink", "throughput"}
+    assert {item["quote"] for item in post["comment_card"]["comments"]} == {item[3] for item in records[:2]}
+    assert len(post["outgoing_links"]) == 2
+    assert all("reply103" not in url for url in post["outgoing_links"])
+    assert service.sent == []

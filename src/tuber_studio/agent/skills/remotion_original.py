@@ -222,6 +222,7 @@ class OriginalMediaMixin:
             for item in (scene.visual_props.uploaded_video_file, scene.visual_props.uploaded_image_file)
             if item
         }
+        required.update(ref for scene in plan.scenes if scene.visual_props.motion for ref in scene.visual_props.motion.assets())
         if not required.issubset({u["rel_path"] for u in uploads}):
             raise ValueError("复制所需的媒体已失效")
         project_dir = None

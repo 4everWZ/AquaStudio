@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 
+from ....core.contact_restrictions import require_contact_allowed
 from ....core.errors import PlatformRejected, SendLimitReached, UnknownPublication
 from ....core.identity import owner_uids, runtime_identity
 from ....core.models import content_hash
@@ -478,6 +479,8 @@ class DirectMessages(
             if reconciled is None:
                 raise ValueError("私信仍待核对，不会重发")
             return reconciled
+        require_contact_allowed(self.store, draft["platform"], draft["account_id"],
+                                draft["platform_user_id"], "messages")
         self._check_sharing(draft)
         self.operations.assert_review_writable(
             draft["account_id"] or self.display_account_id() or self.operations.policy()["account_id"]
@@ -713,6 +716,7 @@ class DirectMessages(
 
                 def check_admission(*, reserve=True):
                     nonlocal token
+                    require_contact_allowed(self.store, row["platform"], account_id, row["platform_user_id"], "messages")
                     if submission:
                         submission.check(publishing=True)
                     audit = json.loads(row.get("answer_check") or "{}")

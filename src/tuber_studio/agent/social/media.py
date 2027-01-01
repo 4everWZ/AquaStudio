@@ -4,8 +4,11 @@ import json
 import logging
 import sqlite3
 
+from ...core.drawing import DrawingScope
 from ...core.models import content_hash
 from ...core.social import SocialImage
+from ...persona.assets.meme_attribution import delivery_credit
+from ...persona.assets.meme_representation import delivery_mime, prepare_representation
 from ...persona.assets.meme_selection import choice_fields, ranked_candidates
 from .accounts import caps
 from .models import SocialMediaOptions, SocialMeme
@@ -17,12 +20,7 @@ def preview(asset_id):
 
 
 def allowed_asset(profile, asset):
-    return (
-        asset["usage_scope"] in profile.allowed_meme_scopes
-        and asset["mime_type"] in profile.allowed_mimes
-        and (not asset.get("animated") or asset["mime_type"] == "image/gif")
-        and 0 < asset["bytes"] <= profile.max_bytes
-    )
+    return delivery_mime(profile, asset) is not None
 
 
 def audience(t, character_id):
@@ -45,7 +43,29 @@ class Media:
                 except (ValueError, OSError):
                     continue
                 result[image] = preview(image)
+        for m in rows:
+            if m["direction"] == "out" and (artifact := json.loads(m["audit"] or "{}").get("artifact_id")):
+                try:
+                    self.preview_creative(m["id"])
+                except (ValueError, LookupError, OSError):
+                    continue
+                result[artifact] = f"/api/v1/operations/social/messages/{m['id']}/image"
         return result
+
+    def creative_scope(self, t, source):
+        return DrawingScope(account_id=t["account_id"], character_id=self.runtime.character["id"],
+            channel=t["channel"], thread_id=t["id"], source_id=source, private=True)
+
+    def preview_creative(self, mid):
+        m = self.message(mid)
+        t, a = self.conversation(m["thread"])
+        if m["direction"] != "out" or m["grant"] != self.guard_key(t, a):
+            raise ValueError("原创图片所属会话已变化")
+        audit = json.loads(m["audit"] or "{}")
+        if not audit.get("artifact_id") or not audit.get("creation_source"):
+            raise ValueError("消息没有原创图片工件")
+        return self.runtime.operation_images.creation.read(self.creative_scope(t, audit["creation_source"]),
+            audit["artifact_id"], profile=self.image_profile(t, a), with_text=bool(m["text"]))
 
     def image_profile(self, t, a):
         require_scope(t, a)
@@ -81,22 +101,38 @@ class Media:
             for asset in catalog.eligible(character, **scope)
             if not asset.get("missing") and allowed_asset(profile, asset)
         ]
-        ranked = ranked_candidates(
-            eligible,
-            "",
-            context,
-            character=character,
-            store=self.store,
-            audience=scope,
-            interaction={
-                "relationship_stage": (relationship or {}).get("stage"),
-                "current_emotion": (relationship or {}).get("current_emotion"),
-            },
-        )
-        # A later incoming message may change the ranking while the operator reviews an old draft.
-        if drafts:
-            selected = set(drafts) - {asset["asset_id"] for asset in ranked}
-            ranked.extend(asset for asset in eligible if asset["asset_id"] in selected)
+        # Resolve only ranked static derivatives, not the whole gallery on every turn.
+        # If a representation is oversized or unavailable, remove that asset and rank again.
+        resolved = {}
+        while True:
+            ranked = ranked_candidates(
+                eligible, "", context, character=character, store=self.store, audience=scope,
+                interaction={
+                    "relationship_stage": (relationship or {}).get("stage"),
+                    "current_emotion": (relationship or {}).get("current_emotion"),
+                },
+            )
+            # A later incoming message may change the ranking while the operator reviews an old draft.
+            if drafts:
+                selected = set(drafts) - {asset["asset_id"] for asset in ranked}
+                ranked.extend(asset for asset in eligible if asset["asset_id"] in selected)
+            failed = set()
+            for item in ranked:
+                aid = item["asset_id"]
+                if aid not in resolved:
+                    target = delivery_mime(profile, item)
+                    try:
+                        if target != item["mime_type"]:
+                            data = catalog.read(aid, character, audience=scope)
+                            target = prepare_representation(profile, data["asset"], data["content"]).mime
+                        resolved[aid] = target
+                    except (ValueError, OSError):
+                        resolved[aid] = None
+                if not resolved[aid]:
+                    failed.add(aid)
+            if not failed:
+                break
+            eligible = [asset for asset in eligible if asset["asset_id"] not in failed]
         return SocialMediaOptions(
             can_send_voice=voice,
             standalone=profile.supports_image_only,
@@ -107,30 +143,35 @@ class Media:
                     meme_id=item["asset_id"],
                     label=item["title"],
                     url=preview(item["asset_id"]),
-                    mime=item["mime_type"],
-                    labels=choice_fields(item),
+                    mime=resolved[item["asset_id"]],
+                    labels=choice_fields(item) | ({"delivery_credit": credit} if (credit := delivery_credit(profile, item)) else {}),
                 )
                 for item in ranked
             ],
         )
 
     def image_for_send(self, t, a, body):
+        if body.artifact_id:
+            draft = self.check_draft(t, a, body)
+            audit = json.loads(draft["audit"] or "{}")
+            data = self.runtime.operation_images.creation.read(self.creative_scope(t, audit["creation_source"]),
+                body.artifact_id, profile=self.image_profile(t, a), with_text=bool(body.text))
+            return SocialImage(artifact_id=body.artifact_id, mime=data["mime_type"], sha256=data["sha256"], content=data["content"])
         if not body.meme_id:
             return None
         profile = self.image_profile(t, a)
         character = self.runtime.character
         data = self.runtime.pets.catalog.read(body.meme_id, character, audience=audience(t, character["id"]))
         asset = data["asset"]
-        if not allowed_asset(profile, asset) or not profile.allows_image(
-            data["mime_type"], with_text=bool(body.text), size=len(data["content"])
-        ):
-            raise ValueError("当前渠道或会话不支持此图片或图文组合")
+        representation = prepare_representation(profile, asset, data["content"], with_text=bool(body.text))
         return SocialImage(
-            meme_id=body.meme_id, mime=data["mime_type"], sha256=asset["sha256"], content=data["content"]
+            meme_id=body.meme_id, mime=representation.mime, sha256=asset["sha256"], content=representation.content,
+            delivery_sha256=representation.delivery_sha256, source_mime=representation.source_mime,
+            credit=representation.credit,
         )
 
     def record_image(self, t, packet, character_id, receipt, audit):
-        if not packet.image or not receipt:
+        if not packet.image or not packet.image.meme_id or not receipt:
             return
         try:
             self.runtime.pets.catalog.record_usage(

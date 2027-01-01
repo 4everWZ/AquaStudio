@@ -1,6 +1,7 @@
 """Settle rejected sends and unavailable source evidence."""
 import time
 
+from ...core.contact_restrictions import explicit_peer_rejection, record_contact_stop
 from ...core.errors import (
     PlatformReadError,
     PlatformRejected,
@@ -49,6 +50,11 @@ def degrade_intent_text_only(store, row: dict, *, reason: str = "", reset_status
 def settle_browsing_rejection(browsing, row: dict, error: PlatformRejected, *, automatic: bool, is_like: bool, had_image: bool) -> str:
     """Record capability restrictions, target termination, or review parking after a `PlatformRejected`."""
     identity = row["id"]
+    if row["kind"] in {"reply_public", "comment_like", "comment_dislike"} and (recipient := row["target"].get("recipient")):
+        if peer_stop := explicit_peer_rejection(error):
+            record_contact_stop(browsing.store, "bilibili", row["account_id"], recipient, "comments", peer_stop)
+            mark_intent_source_unavailable(browsing.store, identity, public_error(error), rejected=True)
+            return "rejected_by_platform"
     if is_media_permission_rejection(error.code):
         record_comment_capability_restriction(
             browsing.store,

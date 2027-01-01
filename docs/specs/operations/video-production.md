@@ -1,6 +1,6 @@
 # 自动制片与视频投稿契约
 
-公开选题也可用于[长图文与专栏](articles.md)。创作场次选中长图文时交给文章域，视频模式、模板、渲染与投稿开关均不参与。
+公开选题也可用于[长图文与专栏](articles.md)。创作场次选中长图文时交给文章域，视频模式、模板、渲染与投稿开关均不参与。 两域观众评论反馈共用[原生评论生命周期](comment-operations.md)的当前来源资格；明确撤回的原生来源不能继续选题、生成或使用旧稿投稿，已完成作品与历史回执保留。
 
 ## 验收现状
 
@@ -48,17 +48,35 @@
 | --- | --- |
 | `title` / `summary` / `tags` | 投稿标题（<=80 字）、简介（附公开来源 URL）、分区与标签。 |
 | `video_mode` / `duration_preset` | 6 种创作模式（`commentary` / `daily_vlog` / `watched_roundup` / `project_showcase` / `explainer` / `self_intro`）、3 档时长预设（`short` 4–6 镜 / `standard` 8–12 镜 / `deep_dive` 12–18 镜）与画幅预设（`ASPECT_PRESETS`：`landscape_1080p`、`landscape_720p`、`portrait_9_16_1080p` `1080x1920`）。 |
-| `scenes[]` | 有序场景列表（支持 1–24 镜），每项指定由 `VideoPluginHub` 注册的模板（10 个内置模板：`TitleCard`、`CodeWalkthrough`、`ChartCompare`、`MemeCutaway`、`QuoteSpotlight`、`TimelineSummary`、`ChapterBumper`、`ArchitectureFlow`、`UIShowcase`、`KineticStatement`，以及展示插件模板 `SocialThreadCard`、`UpdateSpotlight`，或运行期动态注册的 `VideoTemplatePlugin`），以及 `chapter_title`、`theme`（`dark_tech` / `aqua_light` / `cinema`）、`transition`、`camera_motion`、`avatar_layout`。 |
+| `scenes[]` | 有序场景列表（支持 1–24 镜），每项指定由 `VideoPluginHub` 注册的模板（10 个内置模板：`TitleCard`、`CodeWalkthrough`、`ChartCompare`、`MemeCutaway`、`QuoteSpotlight`、`TimelineSummary`、`ChapterBumper`、`ArchitectureFlow`、`UIShowcase`、`KineticStatement`，新增可组合 `MotionScene`、展示插件模板 `SocialThreadCard`、`UpdateSpotlight`，或运行期动态注册的 `VideoTemplatePlugin`），以及 `chapter_title`、`theme`（`dark_tech` / `aqua_light` / `cinema`）、`transition`、`camera_motion`、`avatar_layout`。 |
 | `scenes[].visual_props` | 支持扩展结构：`chapter_number`、`stat_callout`、`diagram_nodes[]`、`diagram_edges[]`、`code_steps[]`、`ui_focus_regions[]`、展示插件字段（`thread_items[]`、`before_after`、`spotlight_points[]`、`extra_props`）、上传图片 `uploaded_image_file` 与上传短视频片段 `uploaded_video_file`（每任务最多 12 份上传媒体，图片 `<=8MB`，`.mp4`/`.webm` `<=30MB`）。 |
 | `scenes[].original` | 原声镜头的 `clip_id`、`start_ms`、`end_ms`。对应已登记的独立高光，禁止任意路径、替换原画或同时添加口播。 |
-| `scenes[].lines[]` | 原声镜头传空数组。讲述镜头使用口播台词（每镜最多 16 句），含 `avatar_cue`、`emphasis[]`、`reveal_step`、`visual_focus` 与逐句音效 `sfx`（`none` / `pop` / `whoosh` / `chime` / `chapter_hit`）。 |
+| `scenes[].lines[]` | 原声及明确静默的自由动效镜头传空数组。讲述镜头使用口播台词（每镜最多 16 句），含 `avatar_cue`、`emphasis[]`、`reveal_step`、`visual_focus` 与逐句音效 `sfx`（`none` / `pop` / `whoosh` / `chime` / `chapter_hit`）。 |
 | `sources[]` | 引用的公开来源标识（含 `observation` 公开非虚构观察记录、`brief_text` 最多 30000 字、`reference_urls` 最多 6 条与 `include_workspace_docs` 白名单仓库文档）；所有扩展视觉字段（含插件自定义字段、节点、代码步进、标注与焦点区）均经过 `assert_public_video_sources` 隔离校验，严禁引用 `owner` 记忆、凭据或 `dm_inbox` 私聊原文。 |
+
+### 工程编辑与版本
+
+工作台从视频详情读取 `job.revision`，在 `PATCH /api/v1/operations/videos/{job_id}/plan` 提交 `expected_revision`。Chat 的 `video_workspace` 用 inspect 获取同一修订。通用编辑缺少修订返回 422，旧修订返回 409。保存发生在原件引用事务内，写入时再核对身份、授权、状态和版本。包装编辑还核验成片审核版本，标题、简介和标签的变动可复用原编码，审核绑定随稿件更新。脚本简介最多 1,000 字，提交时另核对平台限制。标签去除首尾空白后不允许重复、井号前缀或内含逗号。
+
+### 投稿前：先看成片，再写包装
+
+在「视频 → 对应任务 → 成片预览与发布 → 稿件元数据」选择受众，生成标题和简介候选。每组文案以及每个建议标签给出对应分镜；可按问题、演示路线或原片主题取舍。选择候选只填入编辑框，保存后复用现有成片并重新绑定人工复核版本。旧版本不能覆盖已改稿。Chat 的 `prepare_video_metadata` / `save_video_metadata` 与工作台使用同一服务。发布前可用 1–10 个普通标签；当前两个投稿适配器的简介上限均为 250 字，超长先修改，保留片中来源与署名。
+
+「查公开活动」只读[官方活动目录](https://www.bilibili.com/blackboard/activity-list.html)的前三页，按片中具体术语和当前展示时间筛选，显示链接、检索时间和命中主题。标题里的“AI”等宽泛词不能单独触发推荐。平台拒绝或网络中断时不重试绕过；界面区分无匹配、部分返回和不可用。目录展示期不等于征稿截止；请从活动规则核对指定话题、分区、时长、原创／首发、独家与账号资格，在创作中心手动选择。附有近期正式规则的候选可用成片实测时长、画幅筛查，干跑结果不算实测。账号资格、另行公告的截止与新增授权保留人工核对；过核验有效期后不再展示缓存条款。该查询不携带账号、稿件或普通标签；选词、存稿、查询均不会报名或发送。投稿页还须单独处理[创作声明](https://www.bilibili.com/opus/1208869908996161576)。开源 [biliup](https://github.com/biliup/biliup/blob/master/crates/biliup/src/uploader/bilibili.rs) 也分别存储普通 tag 与 mission 字段；工坊不从 tag 推断活动 ID。
 
 ### 2.2 Audio-First 节拍同步、包络闪避与视觉质检
 
 1. **Audio-First 对齐与包络提取：** 逐句调用 TTS 合成 WAV，使用保留音高的 FFmpeg `atempo` 调整讲述语速（默认 1.25 倍，允许 0.5–2 倍），读取变速后的实测音频帧数并填充气口停顿；随后通过 `extract_audio_envelope` 计算逐帧平滑语音包络 `audioEnvelope[]`，在 Remotion 中驱动 BGM 自动闪避（说话时压低至 `~0.07`，停顿/章节过门升至 `~0.22`）与浮动 `AquaOverlay` 声纹光环。原声镜头保留裁切后的真实时码与音轨。工作台「环境就绪度与制片策略」及 Chat 持久控制项 `system.video.default_narration_speed` 共用策略。生成接口和工具允许传 `narration_speed` 覆盖当次讲述速度，工程清单记录实际倍率；变速参与配音复用身份，盲评副本默认沿用源工程速度。历史未记录速度的音轨按 1 倍认定。
-2. **多音效与 BGM 套件：** `prepare_bgm_and_sfx_kit` 优先通过 `VideoPluginHub.audio_packs`（如 `FilesystemAudioPackPlugin` 读取 `assets/bgm/<pack_id>/pack.json` 并经符号链接校验）加载自定义套件，缺失或未配置时复用 `assets/bgm/*.wav` 或合成 Lo-fi 和弦铺底与 5 路短音效（`transition`、`whoosh`、`pop`、`chime`、`chapter_hit`）。
+2. **多音效与 BGM 套件：** `prepare_bgm_and_sfx_kit` 优先通过 `VideoPluginHub.audio_packs`（如 `FilesystemAudioPackPlugin` 读取 `assets/bgm/<pack_id>/pack.json` 并经符号链接校验）加载自定义套件，未显式选择时可复用 `assets/bgm/*.wav` 或合成 Lo-fi 和弦铺底与 5 路短音效（`transition`、`whoosh`、`pop`、`chime`、`chapter_hit`）。
 3. **媒体槽位与 Contact Sheet / VLM 审片：** 工程生成阶段通过 `VideoPluginHub.media_slots`（如 `VisualDirectorMediaSlotPlugin` 以 `video_asset` 渠道生成 `1344x768` / `768x1344` 封面或 B-roll，并在未启用生图或后端不可用时无阻塞跳过）；渲染后处理阶段调用 `extract_scene_contact_sheet` 为每个分镜截取 45% 位置代表帧并拼合 `contact_sheet.png`（通过 `/api/v1/operations/videos/{job_id}/media/contact_sheet` 提供预览），支持触发非阻塞 `POST /api/v1/operations/videos/{job_id}/visual-review` 检查版式与单调性风险。
+
+### 2.2.1 自由动效与可编辑时序（隔离候选）
+
+Agent 与工作台共用制片领域：`video_workspace` 读取当前真实已登记模板、音轨包、构思参考及 Node/浏览器/FFmpeg/FFprobe 渲染环境就绪状态；指定账号/角色/版本工程后读镜头与工件，按 `expected_revision` 修改镜头或完整脚本，结构变化须重生成工程，按确切当前版本导出可编辑 ZIP。过期工程版本与撤回、异账号或角色素材拒绝。能力咨询不建立任务；实际创作在原 `video_production` 工具集内独立策划、生成、按需渲染或导出，只有明确要求投稿才进入原审阅边界。工具能力仅代表已具备接口或环境，不证明实际模型构思、本人试用或剪映本体打开。真实启用就绪后由[成长观察](../foundation/agent-runtime.md)产生可选生活事实。
+
+参考 [video-shotcraft](https://github.com/Vincentwei1021/video-shotcraft)（公开源码，Apache-2.0；音轨和演示媒体另有许可，未引入外部原件）。现有分镜、原声高光、主题与模板插件不变。新增 `MotionScene` 是可组合的场景图而非固定镜头卡；元素类型、父子分组、图层入出点、坐标/尺寸、可编辑文字/数字/真实数据、矢量路径、图/视频和文本遮罩、确定性关键帧缓动、独立相机与音效均由结构化契约管理，模型不得写执行脚本或任意路径。明确无声分镜有实际目标时长，讲述仍按真实配音，而原声不替换原画。当明确选择强节拍时，以已有音轨包真实PCM分析网格，静默片段末端可对齐节拍，原声和台词帧长不篡改；失配明确报错。用户在既有镜头编辑入口预览同一 Remotion shot、修改图层/轨道/关键帧并保存；生成当前版本可导出同源时间轴与完整可编辑工程，包括源码、原有依赖锁、已准入素材、字幕和音频，公开来源和原稿权限在导出时复核。现有注册音轨包通过列表与策划/脚本编辑 `audio_pack_id` 明确选择；非法或已撤回条目拒绝，不静默改用另一音轨。清空选择复用默认策略。`GET /motion-references` 提供上游 Apache-2.0 文档元数据（124 条镜头、150 个风格、10 类）；构思参考不执行代码、不下载演示、不自动生成版权音乐。模型自主决定镜头的真实结构；用户可在编辑器查看并选择 `recipe_reference`，不能把参考索引误认为 150 个逐项复制模板。所有图层直接编辑，预览实例按需打开，不同时挂载全片多个播放器。
+
+`GET /{job_id}/media/timeline` 返回由实际 Remotion props 编译的绝对帧 `shots/motion_layers/captions/narration/music/sfx/transitions`。`POST /{job_id}/export-editable` 与 `GET /{job_id}/media/editable` 制作、回读绑定本版的 ZIP；改稿必须重新生成，不可返回旧版本。此 ZIP 还包含 `tools/export_jianying.py`；用户在本地显式运行使用 pyJianYingDraft 0.3.1 生成独立原生草稿，不自动安装到系统剪映目录、不投稿。无字幕无音轨的 visual plate 仍保留原图、镜头、运镜与图层内动画；原生草稿逐镜切 plate、字幕和原声/讲述/Music/SFX 各有独立轨道，帧时间换算用各起止点而非累计舍入。BGM 使用同帧钟语音闪避音轨，可在剪映调整整段；原始音轨与所有内部 motion layers 仍在可编辑 Remotion 工程。原生草稿本地路径绑定，移动后需重新按本地导出生成；内部 motion layer 不声称变成剪映原生关键帧。后处理按真实画面长度裁切音轨，原生贴合测试与最终同源音频攻击另核验。当前仅为隔离候选；真实 363 帧音画、浏览器编辑/刷新、独立原生草稿与 75 帧原声及字幕验收见[Code to Video 验收](../../../evaluations/results/20261218-code-to-video.md#2026-12-31自由动效与分轨验收)。外部模型输出速度、完整构思质量、上游 150 种视觉逐项复核、Windows 剪映本体打开仍未验。
 
 ### 2.3 工作台辅助接口与本地 UI 截屏
 
@@ -89,6 +107,8 @@
 | GET /{job_id}/experiments/{key}/play/{side}、POST /{job_id}/experiments/{key}/vote | 双方通过质检后按固定随机顺序播放 A、B。检查版本、模板、原始配音和上传素材，改稿后需重新比较。一次记录选择和意见，可都不采用。可迁移的节奏值只影响后续选题策划，不改号主策略，私下意见不进入公开提示。 |
 
 同一工程按镜头 ID 记录受影响范围，复用未变的配音与裁切素材，最终视频仍整体编码。渲染输入检查素材、字幕与镜头时码，输出核对实际解码帧数、音轨静音和削波风险。叙事与字幕遮挡需看成片。反馈用于发现新问题和复盘，累计播放或互动数不说明某次改剪的因果效果，也不能推算逐秒流失。
+
+收件链已经核验过账号作品、公开楼层和发言者时，复用该条原楼观察进入创作选题，不另发起评论轮询。保留 BV 与原评链接、实际文字和身份绑定；同账号同角色的历史公开制片回执可以证明工坊投稿，不绑定回执的账号视频仅称为账号投稿。工坊回执不证明角色自主作者。由公开观察晋升的账号反馈在选题、规划、脚本编辑、生成和续跑按当前凭据绑定账号、角色及可核验原楼复查，当前无账号或旧账号不同不允许借原观察的账号继续；普通无账号公开来源仍不受该专属规则影响。角色版本更新不重新消费已处理的同一反馈。普通互动可留在原楼，由角色选择具有具体问题或改进价值的后续作品，无策划判断时不把反馈自动变成制片任务。没有原楼绑定的旧反馈样本保留人工复盘，不自动选题。生成和复核时核对原楼文字及归属是否变化。新反馈派生稿初始留审（视频 preview_review，文章 draft），不自行继承外发授权；号主审核并明确确认时仍走现有投稿入口。
 
 ### 2.6 成片来源复核
 

@@ -7,7 +7,7 @@ import time
 
 import httpx
 
-from ....core.errors import platform_rejection
+from ....core.errors import NativeCommentWithdrawn, platform_rejection
 from ....core.text import validate_comment_body
 from .browsing_fields import _identifier, _text
 from .client import (
@@ -59,9 +59,15 @@ class PublicThreads:
         root_id = target["root"]
         items, head, page = {}, None, 1
         for _ in range(8):
-            data = await self._get("/x/v2/reply/reply", {
-                "oid": target["oid"], "type": target["type"], "root": root_id, "pn": page, "ps": 20,
-            })
+            try:
+                data = await self._get("/x/v2/reply/reply", {
+                    "oid": target["oid"], "type": target["type"], "root": root_id, "pn": page, "ps": 20,
+                })
+            except PlatformReadError as error:
+                # This endpoint addresses the root, not an arbitrary missing child.
+                if error.code == 12022:
+                    raise NativeCommentWithdrawn(root_id, await self.self_uid()) from None
+                raise
             replies = data.get("replies") or []
             root = data.get("root")
             if not isinstance(replies, list):
@@ -102,9 +108,14 @@ class PublicThreads:
         if scoped["resource_type"] != "video" or type(page) is not int or page < 1:
             raise ValueError("视频评论楼页码无效")
         root_id = scoped["root"]
-        data = await self._get("/x/v2/reply/reply", {
-            "oid": scoped["oid"], "type": 1, "root": root_id, "pn": page, "ps": 20,
-        })
+        try:
+            data = await self._get("/x/v2/reply/reply", {
+                "oid": scoped["oid"], "type": 1, "root": root_id, "pn": page, "ps": 20,
+            })
+        except PlatformReadError as error:
+            if error.code == 12022:
+                raise NativeCommentWithdrawn(root_id, await self.self_uid()) from None
+            raise
         replies, root = data.get("replies") or [], data.get("root")
         info = data.get("page") or {}
         if not isinstance(replies, list) or not isinstance(info, dict):
@@ -470,7 +481,15 @@ class PublicThreads:
             "pagination_str": '{"offset":""}', "seek_rpid": rpid, "web_location": "1315875",
         }
         sign = self._anonymous_wbi_params if anonymous else self.wbi_params
-        data = await self._get("/x/v2/reply/wbi/main", await sign(base), anonymous=anonymous)
+        params = await sign(base)
+        try:
+            data = await self._get("/x/v2/reply/wbi/main", params, anonymous=anonymous)
+        except PlatformReadError as error:
+            # seek_rpid addresses the exact publication. A missing result, hidden
+            # row, generic 404 or anonymous error does not identify withdrawal.
+            if not anonymous and error.code == 12022:
+                raise NativeCommentWithdrawn(rpid, await self.self_uid()) from None
+            raise
         roots = data.get("replies") or []
         rows = list(roots) + (data.get("top_replies") or [])
         for row in rows:
@@ -589,6 +608,11 @@ class PublicThreads:
         try:
             auth_view = await self._read_publication_view(normalized, rpid, anonymous=False)
             anon_view = await self._read_publication_view(normalized, rpid, anonymous=True)
+        except NativeCommentWithdrawn as error:
+            # A successful historical write and current withdrawal coexist.
+            return {"status": "not_found", "checked_at": time.time(),
+                    "native_withdrawal": {"comment_id": error.comment_id, "account_id": error.account_id,
+                                          "code": error.code}, "reason": str(error)}
         except PlatformReadError as error:
             return {
                 "status": "check_failed",

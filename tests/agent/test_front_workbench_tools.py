@@ -276,3 +276,48 @@ async def test_owner_settings_cannot_be_dispatched_by_responses(runtime, store, 
         assert not tasks.current(identity)["steps"]
     finally:
         await tasks.close()
+
+
+async def test_capability_discovery_distinguishes_unavailable_resource_plugins(studio, monkeypatch):
+    runtime, client = studio
+    await runtime.heartbeat.close()
+    char = runtime.character["id"]
+    def business_state():
+        room = runtime.home.view()
+        return room.revision, room.items, runtime.pets.state(char), runtime.browsing.policy()
+
+    before = business_state()
+
+    async def generate(messages, schema, **options):
+        assert schema["title"] == "TurnRoute"
+        return {"route": "instant_read", "action": "workbench_capabilities"}
+
+    monkeypatch.setattr(runtime.llm, "generate_assistant_json", generate, raising=False)
+
+    async def reported():
+        return (await client.post("/api/v1/agent/chat", json=turn("先告诉我你能调什么"))).raise_for_status().json()["reply_text"]
+
+    registry = runtime.plugins.get_registry("resource")
+    home = registry.get_meta("home_layout").name
+    character = next(cap.title for cap in runtime.resources.catalog() if cap.id != "home_layout")
+
+    def available(text):
+        return next((line for line in text.splitlines() if "可在 Chat 中设计" in line), "")
+
+    def unavailable(text):
+        return next((line for line in text.splitlines() if "当前 Chat 编辑不可用" in line), "")
+
+    first = await reported()
+    assert home in available(first) and character in available(first)
+    runtime.plugins.set_enabled("resource", "home_layout", False)
+    assert all(cap.id != "home_layout" for cap in runtime.resources.chat_catalog())
+    disabled = await reported()
+    assert home not in available(disabled) and character in available(disabled)
+    assert home in unavailable(disabled)
+    runtime.plugins.set_enabled("resource", "home_layout", True)
+    assert home in available(await reported())
+    runtime.plugins.set_enabled("skill", runtime.resources.command_id, False)
+    disabled_command = await reported()
+    assert not runtime.resources.chat_catalog() and not available(disabled_command)
+    assert home in unavailable(disabled_command) and character in unavailable(disabled_command)
+    assert before == business_state()

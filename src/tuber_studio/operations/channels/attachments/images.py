@@ -15,12 +15,19 @@ from ....core.channel_plugins import (
     ChannelPluginRegistry,
     VisualChannelProfile,
 )
-from ....core.image_plugins import AdapterRef, ImageBackendPlugin, ImageGenerationRequest
+from ....core.image_plugins import (
+    AdapterRef,
+    ImageBackendPlugin,
+    ImageGenerationRequest,
+    VisualPlan,
+    VisualSlot,
+)
 from ....core.models import StrictModel, content_hash
 from ....core.store import dump
 from ....infra.inference.http_api import InferenceBudgetExceeded
 from ....infra.inference.responses_provider import ResponsesClient
 from ....infra.platforms.bilibili.account import account_comment_capabilities
+from ....persona.assets.gallery_search import draft_semantic_cue
 from ....persona.assets.meme_selection import (
     CurationChoice,
     choice_fields,
@@ -47,7 +54,9 @@ from ....persona.characters.embodiment import EmbodimentService
 from ....persona.characters.references import resolve_reference
 from ...kernel.overrides import effective_illustration_policy
 from .capabilities import comment_attachment_allowed, is_animated_image, message_scope, video_top_level_images
+from .creation import PictureCreation
 from .image_context import _compact_context_value
+from .owner_artifacts import DraftArtifacts
 from .trials import ImageTrials
 
 _DEFAULT_RESOLVE_REFERENCE = resolve_reference
@@ -60,7 +69,7 @@ MAX_IMAGE_MATERIAL_BYTES = 256 * 1024
 class ImageScope(StrictModel):
     account_id: str = Field(min_length=1, max_length=200)
     character_id: str = Field(min_length=1, max_length=100)
-    channel: Literal["comment", "direct_message", "dynamic", "daily_digest", "video_asset", "article"]
+    channel: Literal["comment", "direct_message", "dynamic", "daily_digest", "video_asset", "article", "social"]
     source_id: str = Field(min_length=1, max_length=512)
 
     def gallery_scope(self, channel=None):
@@ -140,7 +149,7 @@ async def choose(settings, material):
     generated = {variant: ("scene", variant) for variant in variants}
     generated.update({f"reaction:{variant}": ("reaction", variant) for variant in variants})
     combo_choices = (
-        {f"comment_card+{aid}": aid for aid in gallery}
+        {f"comment_card+{aid}": aid for aid in options.get("combo_gallery_ids", ()) if aid in gallery}
         if card and gallery and options.get("supports_evidence_plus_reaction")
         else {}
     )
@@ -156,14 +165,15 @@ async def choose(settings, material):
         with_curation(tool["parameters"])
     async with ResponsesClient.from_settings(settings) as client:
         turn = await client.create([{"role": "user", "content": dump(options)}], tools=[tool], tool_choice="required", store=False,
-                                   instructions="你为当前渠道的这条草稿决定配图。先看 context 和 draft："
-                                   "按这次交流的内容和你的表达意图决定，图片可以展示事物、动作、情绪或你的想象。"
-                                   "当草稿围绕评论区原话、他人发言或回复互动展开且提供 comment_card 时，优先选 comment_card 让读者看到原评论上下文；"
-                                   + ("若已有非常贴合情绪的图库表情可同时附带，可选 comment_card+<asset_id>（证据图加一张反应图）；" if combo_choices else "")
+                                   instructions="先根据已完成的 draft 和获准的 context 判断这次表达是否需要图片。"
+                                   "图片可以提供可查证的原证据、表现一个有意义的生活瞬间，或表达正文没能传递的情绪和玩笑；"
+                                   "没有这样的作用就选 text_only。不要为了有图而重复正文或配通用表情。"
+                                   "只有读者确实需要核对所选原楼、且提供 comment_card 时，才选择评论图；背景参考不是证据。"
+                                   + ("证据图已经足够时无需加表情；反应图确能补充这次表达时才可选 comment_card+<asset_id>。" if combo_choices else "")
                                    + "只发正文选 text_only，使用这条动态关联的原评论图选 comment_card。"
-                                   "本次已有合适的表情时选图库 asset_id。"
-                                   "想让读者看见事情发生的场景时，选 q 或 mature。先按草稿的生活情境选一个瞬间，"
-                                   "用动作、姿势和环境表现当时的感受，画面可以补充文字没写的细节。"
+                                   "已有图库图确能表达这次内容时选其 asset_id；普通图库插画不能冒充本次事件或作品的原图。"
+                                   "想让读者看见这次生活或创作的情境时，选 q 或 mature，从草稿已有的生活情境选一个瞬间。"
+                                   "用动作、姿势和环境表现感受；想象插画不是真实事件的证明，不能把外部作品当成自己的经历。"
                                    "想接住对方的情绪、表现角色的意外反应或抛出一个表情梗，且图库没有贴合的图时，"
                                    "选 reaction:q 或 reaction:mature，只描述一个可读的表情和动作。"
                                    "q 与 mature 指参考图的角色版本。生成图不写私聊原文、收件人身份或联系方式。"
@@ -230,11 +240,14 @@ class OperationImages:
             if name not in job_cols:
                 store.db.execute(f"ALTER TABLE operation_image_jobs ADD COLUMN {name} {spec}")
         self.trials = ImageTrials(store)
+        self.creation = PictureCreation(self, ImageScope)
+        self.originals = DraftArtifacts(self, ImageScope)
         art_cols = {row["name"] for row in store.all("PRAGMA table_info(operation_image_artifacts)")}
         for col_name, col_def in (
             ("width", "INTEGER NOT NULL DEFAULT 1024"),
             ("height", "INTEGER NOT NULL DEFAULT 1024"),
             ("adapters_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("mime_type", "TEXT NOT NULL DEFAULT 'image/png'"),
         ):
             if col_name not in art_cols:
                 store.db.execute(f"ALTER TABLE operation_image_artifacts ADD COLUMN {col_name} {col_def}")
@@ -298,6 +311,8 @@ class OperationImages:
 
     def decide(self, scope, *, request_key, context, draft, character_version=None, comment_card=None, autonomous=False):
         scope = ImageScope.model_validate(scope)
+        if scope.channel == "social":
+            raise ValueError("社交会话须从显式原稿入口创建")
         if not scope.permits_decision():
             raise ValueError("仅视频一级评论提供配图能力")
         if not isinstance(request_key, str) or not 0 < len(request_key) <= 512 or not isinstance(draft, str):
@@ -406,7 +421,7 @@ class OperationImages:
                 channel_id=scope.channel,
                 character_id=scope.character_id,
                 draft=draft,
-                context=context,
+                context="" if scope.channel == "dynamic" else context,
                 account_id=scope.account_id,
                 use_memes=use_memes_flag,
                 generate_images=gen_flag,
@@ -442,7 +457,8 @@ class OperationImages:
         ).rowcount:
             self.wake.set()
             return self.status(scope, job_id)
-        changed = self.store.execute("UPDATE operation_image_jobs SET status='queued',error=NULL,brief=NULL,trial_input=NULL "
+        changed = self.store.execute("UPDATE operation_image_jobs SET status='queued',error=NULL,brief=NULL,trial_input=NULL, "
+                                     "material=json_set(material,'$.selection_attempted',1) "
                                      "WHERE job_id=? AND remote_id IS NULL", (job_id,))
         if not changed.rowcount:
             raise ValueError("已生成的图片保留原回执，可以手动换图或使用纯文字")
@@ -483,9 +499,13 @@ class OperationImages:
             items = filter_gallery_candidates(raw_items, profile, excluded_asset_ids=excluded_assets)
             if scope.channel == "comment" and not caps["comment_gif_allowed"]:
                 items = [item for item in items if not is_animated_image(item)]
+            character = self.store.character(scope.character_id, material["character"].get("version"))
+            # Public dynamic context here is selected external evidence. A
+            # reaction must express the draft, not be attracted by its citations.
+            gallery_context = "" if scope.channel == "dynamic" else material["context"]
             for item in ranked_candidates(
-                items, material["draft"], material["context"],
-                store=self.store, audience=audience,
+                items, material["draft"], gallery_context,
+                store=self.store, audience=audience, character=character,
             ):
                 if item["asset_id"] in excluded_assets:
                     continue
@@ -502,7 +522,15 @@ class OperationImages:
             and material.get("comment_card")
             and material["gallery"]
         ):
-            material["supports_evidence_plus_reaction"] = True
+            character = self.store.character(scope.character_id, material["character"].get("version"))
+            companion_ids = [
+                item["asset_id"] for item in material["gallery"]
+                if item.get("meme_style") != "scene_art"
+                and draft_semantic_cue(item, material["draft"], character)
+            ]
+            if companion_ids:
+                material["supports_evidence_plus_reaction"] = True
+                material["combo_gallery_ids"] = companion_ids
         return material
 
     def status(self, scope, job_id):
@@ -525,7 +553,7 @@ class OperationImages:
     def read(self, scope, artifact_id):
         row = self.store.one("SELECT a.*,COALESCE(json_extract(j.brief,'$.kind'),'scene') AS kind,"
                              "r.source AS reference_source,r.revision AS reference_revision,"
-                             "r.character_version FROM operation_image_artifacts a LEFT JOIN operation_image_references r "
+                             "r.character_version,j.endpoint AS artifact_endpoint FROM operation_image_artifacts a LEFT JOIN operation_image_references r "
                              "ON r.job_id=a.job_id AND r.variant=a.variant LEFT JOIN operation_image_jobs j ON j.job_id=a.job_id "
                              "WHERE a.scope=? AND a.artifact_id=?",
                              (scope_key(scope), artifact_id))
@@ -535,7 +563,7 @@ class OperationImages:
         adapters = json.loads(row.pop("adapters_json", None) or "[]")
         width = int(row.get("width") or 1024)
         height = int(row.get("height") or 1024)
-        return row | {"mime_type": "image/png", "width": width, "height": height, "adapters": adapters}
+        return row | {"mime_type": row.get("mime_type") or "image/png", "width": width, "height": height, "adapters": adapters}
 
     def start(self):
         if self.worker and not self.worker.done():
@@ -543,6 +571,8 @@ class OperationImages:
         self.store.execute("UPDATE operation_image_jobs SET status='queued' WHERE status='deciding'")
         self.store.execute("UPDATE operation_image_jobs SET status='failed',finished_at=?,error='远端提交结果未确认，未重投' "
                            "WHERE status='submitting'", (time.time(),))
+        self.store.execute("UPDATE operation_image_jobs SET status='failed',error='本地画稿中断；未交付' "
+                           "WHERE status='creating' AND json_extract(scope,'$.channel')='social'")
         self.worker = asyncio.create_task(self._run())
 
     async def close(self):
@@ -693,6 +723,8 @@ class OperationImages:
     async def _process(self, job):
         identity = job["job_id"]
         scope = ImageScope.model_validate_json(job["scope"])
+        if scope.channel == "social":
+            return await self.creation.recover(job)
         backend = self._image_backend()
         use_plugin = backend is not None and gateway is _DEFAULT_GATEWAY and gateway_base is _DEFAULT_GATEWAY_BASE
         caps = None
@@ -708,8 +740,24 @@ class OperationImages:
                     return
                 material = self._choice_material(scope, job, excluded_assets)
                 if not (material["variants"] or material["gallery"] or material.get("comment_card")):
-                    self._wait_for_choice(identity, "当前没有可用配图，可以重新选图或使用纯文字。")
+                    if (scope.channel == "dynamic" and material.get("autonomous")
+                            and not material.get("selection_attempted") and attempt == 0):
+                        # A first optional life-post illustration has only the text
+                        # choice. No failed/reselected image is silently replaced.
+                        plan = VisualPlan(
+                            channel_id=profile.channel_id,
+                            slots=[VisualSlot(role="text_only", source_kind="text_only", caption_text=material["draft"][:240])],
+                            gallery_fit="none", reason="no_qualified_visual_candidate",
+                        )
+                        self.store.execute(
+                            "UPDATE operation_image_jobs SET status='text_only',error=NULL,plan_json=? WHERE job_id=?",
+                            (plan.model_dump_json(), identity),
+                        )
+                    else:
+                        self._wait_for_choice(identity, "当前没有可用配图，可以重新选图或使用纯文字。")
                     return
+                self.store.execute("UPDATE operation_image_jobs SET material=json_set(material,'$.selection_attempted',1) "
+                                   "WHERE job_id=?", (identity,))
                 brief = None
                 try:
                     brief = await choose(self.settings, dump(material))

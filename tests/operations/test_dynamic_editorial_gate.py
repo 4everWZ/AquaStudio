@@ -324,7 +324,8 @@ async def test_native_editorial_gate_wire_separates_intent_from_drafting_and_cap
     audit = analyze_database(dynamics.store)
     assert audit["decisions"][-1]["intent_category"] == "subjective_wait"
 
-    # Case 2: Stage 1 chooses draft on single video with concrete angle -> Stage 2 drafts & enqueues!
+    # Case 2: Stage 1 chooses draft on a consented role-life memory -> Stage 2 drafts & enqueues!
+    own_sid = f"memory:{public_memory(dynamics, excerpt)}"
     dynamics.store.set("dynamic_schedule", {"next_evaluation_at": 0, "backoff_until": None, "last_error": None})
     requests_draft = []
 
@@ -338,7 +339,7 @@ async def test_native_editorial_gate_wire_separates_intent_from_drafting_and_cap
                         "decide_dynamic_editorial",
                         decision="draft",
                         reason="水银槽承重几乎无摩擦的巧思值得单聊",
-                        source_ids=[f"video:{BV1}"],
+                        source_ids=[own_sid],
                         angle="单聊旋转棱镜靠水银槽承重消掉摩擦的设计巧思",
                         opening_approach="direct_detail",
                         next_evaluation_seconds=1800,
@@ -354,7 +355,7 @@ async def test_native_editorial_gate_wire_separates_intent_from_drafting_and_cap
                     content="靠水银槽托住整组旋转棱镜来消掉摩擦声，这种老机械的克制巧思越琢磨越着迷。",
                     sources=[
                         {
-                            "source_id": f"video:{BV1}",
+                            "source_id": own_sid,
                             "source_excerpt": excerpt,
                             "caption_excerpt": "靠水银槽托住整组旋转棱镜来消掉摩擦声",
                         }
@@ -633,6 +634,9 @@ async def test_editorial_gate_consistent_across_reconsideration_and_closeout(bro
     )
     run = dynamics.store.one("SELECT * FROM operation_schedule_closeouts WHERE id=?", (run_id,))
     brief = public_period_brief(dynamics.store, run)
+    return_fact = {"id":"autonomy-return:fixture", "type":"autonomy_return", "fictional":False,
+                   "text":"有实际回执：隔了三天才重新开展自主活动。", "observed_at":now-30}
+    monkeypatch.setattr(dynamics, "_life_event_sources", lambda *a, **k: [return_fact])
     closeout_calls = []
 
     if native:
@@ -645,9 +649,9 @@ async def test_editorial_gate_consistent_across_reconsideration_and_closeout(bro
                         _choose_action(
                             "decide_dynamic_editorial",
                             decision="draft",
-                            reason="鸡蛋悬浮在杯中的瞬间挺有意思",
-                            source_ids=[f"watch:{BV1}"],
-                            angle="聊聊盐度刚过临界点时鸡蛋慢慢立起来的那一秒",
+                            reason="这次隔了三天终于又能活动",
+                            source_ids=[return_fact["id"]],
+                            angle="说说久别后重新活动的感想",
                             opening_approach="direct_detail",
                             next_evaluation_seconds=1800,
                         )
@@ -658,12 +662,12 @@ async def test_editorial_gate_consistent_across_reconsideration_and_closeout(bro
                     _choose_action(
                         "submit_dynamic_draft",
                         disposition="post",
-                        content="《盐水浮力实验》里鸡蛋刚过临界点立在杯子正中的那一秒，比直接浮到水面更有意思。",
+                        content="隔了三天才又能活动，回来有点说不出的轻松。",
                         sources=[
                             {
-                                "source_id": f"watch:{BV1}",
-                                "source_excerpt": "盐水浮力实验",
-                                "caption_excerpt": "盐水浮力实验",
+                                "source_id": return_fact["id"],
+                                "source_excerpt": "隔了三天才重新开展自主活动",
+                                "caption_excerpt": "隔了三天才又能活动",
                             }
                         ],
                     )
@@ -679,18 +683,18 @@ async def test_editorial_gate_consistent_across_reconsideration_and_closeout(bro
             if len(closeout_calls) == 1:
                 return {
                     "decision": "draft",
-                    "reason": "鸡蛋悬浮在杯中的瞬间挺有意思",
-                    "source_ids": [f"watch:{BV1}"],
-                    "angle": "聊聊盐度刚过临界点时鸡蛋慢慢立起来的那一秒",
+                    "reason": "这次隔了三天终于又能活动",
+                    "source_ids": [return_fact["id"]],
+                    "angle": "说说久别后重新活动的感想",
                     "opening_approach": "direct_detail",
                     "next_evaluation_seconds": 1800,
                 }
             return {
                 "action": "post",
                 "reason": "分享近期经历与互动",
-                "content": "《盐水浮力实验》里鸡蛋刚过临界点立在杯子正中的那一秒，比直接浮到水面更有意思。",
-                "source_ids": [f"watch:{BV1}"],
-                "points": [{"text": "盐水浮力实验", "source_ids": [f"watch:{BV1}"]}],
+                "content": "隔了三天才又能活动，回来有点说不出的轻松。",
+                "source_ids": [return_fact["id"]],
+                "points": [{"text": "隔了三天才又能活动", "source_ids": [return_fact["id"]]}],
                 "next_evaluation_seconds": 1800,
             }
 
@@ -704,7 +708,7 @@ async def test_editorial_gate_consistent_across_reconsideration_and_closeout(bro
 
     assert len(closeout_calls) == 2
     assert closeout_draft is not None and not closeout_draft["error"]
-    assert closeout_draft["reason"] == "鸡蛋悬浮在杯中的瞬间挺有意思"
+    assert closeout_draft["reason"] == "这次隔了三天终于又能活动"
     assert closeout_draft["presentation"]["editorial_intent"]["opening_approach"] == "direct_detail"
 
     # Publish closeout succeeds cleanly (presentation matches _closeout_presentation).
@@ -774,6 +778,7 @@ async def test_manual_operator_topic_stage2_recovery_and_rule_wait_diagnostics(b
     dynamics.store.execute("DELETE FROM dynamic_posts")
     dynamics.store.set("dynamic_schedule", {"next_evaluation_at": 0, "backoff_until": None, "last_error": None})
     recovery_calls = []
+    own_sid = f"memory:{public_memory(dynamics, excerpt)}"
 
     def handle_recovery(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
@@ -785,7 +790,7 @@ async def test_manual_operator_topic_stage2_recovery_and_rule_wait_diagnostics(b
                         "decide_dynamic_editorial",
                         decision="draft",
                         reason="叶片反向旋转的物理反差很有趣",
-                        source_ids=[f"video:{BV1}"],
+                        source_ids=[own_sid],
                         angle="单写退潮反向旋转的设计反差",
                         opening_approach="direct_detail",
                         next_evaluation_seconds=1800,
@@ -800,7 +805,7 @@ async def test_manual_operator_topic_stage2_recovery_and_rule_wait_diagnostics(b
                     "submit_dynamic_draft",
                     disposition="post",
                     content="退潮时叶片反向旋转照样发电，这种双向借力的设计真干脆。",
-                    sources=[{"source_id": f"video:{BV1}", "source_excerpt": excerpt, "caption_excerpt": "退潮时叶片反向旋转"}],
+                    sources=[{"source_id": own_sid, "source_excerpt": excerpt, "caption_excerpt": "退潮时叶片反向旋转"}],
                 )
             ]
         )
@@ -949,6 +954,7 @@ async def test_stage2_can_still_abort_after_stage1_draft_and_closeout_can_silenc
 
     # 1. Stage 1 picks draft, Stage 2 changes mind via skip_reply -> editorial wait, 0 drafts.
     calls = []
+    own_sid = f"memory:{public_memory(dynamics, excerpt)}"
 
     def handle_abort(request: httpx.Request) -> httpx.Response:
         calls.append(json.loads(request.content))
@@ -959,7 +965,7 @@ async def test_stage2_can_still_abort_after_stage1_draft_and_closeout_can_silenc
                         "decide_dynamic_editorial",
                         decision="draft",
                         reason="先试试围绕水银槽切入",
-                        source_ids=[f"video:{BV1}"],
+                        source_ids=[own_sid],
                         angle="聊聊水银槽承重",
                         opening_approach="direct_detail",
                         next_evaluation_seconds=1800,

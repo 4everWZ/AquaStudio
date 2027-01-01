@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Literal, get_args
 
 from ....core.meme_plugins import MemeCandidate, MemeImageReader, MemePrivateScope, MemePullResult
@@ -16,6 +17,8 @@ class SourceEvidence(StrictModel):
     private: MemePrivateScope | None = None
     license_name: str = ""
     auth_revision: int = 0
+    source_item: str = ""
+    source_revision: str = ""
     passive: bool = False
 
 
@@ -54,6 +57,11 @@ def check_integrity(candidate: MemeCandidate, content: bytes) -> None:
     declared = str(candidate.extra.get("declared_sha256") or "").strip().lower()
     if declared and declared != hashlib.sha256(content).hexdigest():
         raise ValueError("图片与清单中声明的 SHA256 不一致")
+    git_blob = str(candidate.extra.get("declared_git_blob_sha") or "").lower()
+    if re.fullmatch(r"[a-f0-9]{40}",git_blob):
+        actual = hashlib.sha1(f"blob {len(content)}\0".encode()+content).hexdigest()
+        if git_blob != actual:
+            raise ValueError("图片与 GitHub 声明的 blob SHA 不一致")
 
 
 def source_plugin(registry, capability):
@@ -120,4 +128,5 @@ def counts(results):
     return {
         "processed": len(results), "accepted": registered + inbox, "skipped": len(results) - registered - inbox - retry,
         "auto_approved": registered, "added_inbox": inbox, "pending_vision": retry,
+        "permission_unverified": sum(r["outcome"]=="permission_unverified" for r in results),
     }
