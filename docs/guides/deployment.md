@@ -9,6 +9,8 @@
     pnpm --dir frontend run build
     uv run python -m tuber_studio --port 8020
 
+工作台和 Vitest 直接编译 `remotion-studio/src` 的共享镜头组件，但使用 `frontend` 锁定的 React 和 Remotion，与预览播放器共用同一上下文。前端构建与测试无需安装 `remotion-studio/node_modules`；独立渲染器仍使用自己的 npm 锁文件。
+
 `pnpm --dir frontend run build` 将前端多入口产物构建到 `src/tuber_studio/web_dist/`（`.gitignore` 排除，不入库）。工作台默认在 `http://127.0.0.1:8020`（或经 `TUBER_WEB_PREFIX=/dafeiyu` 配置子路径挂载 `<base href="/dafeiyu/">`）。配置读取业务目录的 `studio.json`，新装以 `config/studio.example.json` 为模板。运行中的正式实例通过 `/api/v1/system/settings/*` 保存更改。
 
 远程或代理访问从 `runtime/admin-token` 读取管理令牌，登录后浏览器保留会话。保留 `runtime/studio.sqlite3` 和 `admin-token` 可跨服务重启及代码更新继续使用。远程管理设置可重置令牌和退出登录。若部署显式设置 `TUBER_ADMIN_TOKEN`，本机访问也使用该令牌，轮换在环境中完成。
