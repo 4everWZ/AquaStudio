@@ -47,6 +47,8 @@ async def test_gallery_shows_one_bundled_error_and_rejects_a_broken_upload(setti
                 browser = await pw.chromium.launch(executable_path=os.getenv("CHROMIUM_EXECUTABLE"))
                 page = await browser.new_page(service_workers="block")
                 await page.route("**/*", lambda r: r.continue_() if r.request.url.startswith(origin + "/") else r.abort())
+                response = await page.request.post(origin + "/api/v1/system/auth/login", data={"token": settings.admin_token})
+                assert response.ok
                 await page.goto(origin + "/#chat")
                 await page.locator("#chat-pet").click()
                 detail = "内置表情「摇摆一下」（motion-dance.gif）：GIF 缺少文件结束标记，未登记"
@@ -61,7 +63,7 @@ async def test_gallery_shows_one_bundled_error_and_rejects_a_broken_upload(setti
 
                 motion.write_bytes(original)
                 await row.get_by_role("link").click()
-                await expect(page.locator("[data-meme-grid] .meme-card")).to_have_count(23)
+                await expect(page.locator("[data-meme-grid] .meme-card")).to_have_count(33)
                 card = page.locator(".meme-card").filter(has=page.get_by_role("heading", name="摇摆一下"))
                 await expect(card).to_contain_text("16 帧动图")
                 assert await card.locator("img").evaluate("async img => { await img.decode(); return img.naturalWidth; }") == 256
@@ -82,9 +84,15 @@ async def test_gallery_shows_one_bundled_error_and_rejects_a_broken_upload(setti
                 await row.get_by_role("link").click()
                 if not await form.is_visible():
                     await page.get_by_text("导入图片", exact=True).click()
+                png, gif = io.BytesIO(), io.BytesIO()
+                Image.new("RGB", (128, 128), "teal").save(png, format="PNG")
+                Image.new("RGB", (128, 128), "blue").save(
+                    gif, format="GIF", save_all=True, duration=100,
+                    append_images=[Image.new("RGB", (128, 128), "green")], loop=0,
+                )
                 await form.locator("[name=file]").set_input_files([
-                    {"name": "静态立绘.png", "mimeType": "image/png", "buffer": (source / "memes/twirl.png").read_bytes()},
-                    {"name": "跳舞动图.gif", "mimeType": "image/gif", "buffer": original},
+                    {"name": "静态立绘.png", "mimeType": "image/png", "buffer": png.getvalue()},
+                    {"name": "跳舞动图.gif", "mimeType": "image/gif", "buffer": gif.getvalue()},
                     {"name": "无效文件.gif", "mimeType": "image/gif", "buffer": b"GIF89a"},
                 ])
                 await form.locator("[name=author]").fill("测试")
@@ -186,11 +194,13 @@ async def test_gallery_interaction_labels_retag_and_pack_review(settings):
                     with zipfile.ZipFile(pack, "w") as archive:
                         archive.writestr("entry.png", png.getvalue())
                         archive.writestr("manifest.json", json.dumps(manifest))
-                    await page.get_by_text("导入 ZIP 图包到待审").click()
-                    pack_form = page.locator("details").filter(has=page.get_by_text("导入 ZIP 图包到待审"))
+                    await page.get_by_text("导入 ZIP 图包").click()
+                    pack_form = page.locator("details").filter(has=page.get_by_text("导入 ZIP 图包"))
                     await pack_form.locator("[type=file]").set_input_files({"name": "sample.zip", "mimeType": "application/zip", "buffer": pack.getvalue()})
                     await pack_form.locator("[name=tag_mode]").select_option("trust_manifest")
+                    await pack_form.locator("[name=auto_approve]").uncheck()
                     await pack_form.get_by_role("button", name="导入图包").click()
+                    await page.get_by_role("tab", name="待审与处理").click()
                     await expect(page.locator("[data-inbox-item]")).to_have_count(1)
                     assert not catalog.store.one("SELECT 1 FROM meme_assets WHERE title='待审新图'")
                     assert app.state.runtime.meme_harvester.list_inbox()["items"][0]["source"]["url"] == "https://example.com/entry.png"
