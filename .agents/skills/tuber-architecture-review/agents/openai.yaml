@@ -1,0 +1,4 @@
+interface:
+  display_name: "分层与扩展复核"
+  short_description: "复核领域归属、公共契约、插件移除、架构与 CI 守卫时使用。"
+  default_prompt: "使用 $tuber-architecture-review 复核本次变更及其恢复路径。"

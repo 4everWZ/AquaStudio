@@ -7,14 +7,13 @@ import math
 import re
 import time
 import traceback
-from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
-from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid4, uuid5
 
-from pydantic import BaseModel
-
+from ...core.agent_protocol import Tool as Tool
+from ...core.agent_protocol import ToolRequest as ToolRequest
+from ...core.agent_protocol import ToolWait as ToolWait
 from ...core.meter import GenerationBudgetExceeded
 from ...core.store import dump
 from ...infra.inference.http_api import InferenceBudgetExceeded, InferenceQueueBusy
@@ -36,51 +35,9 @@ _TOOL_NAME = re.compile(r"\b[a-z][a-z0-9]*_[a-z0-9_]+\b", re.ASCII)
 ACTIVE_TASK_EXECUTION: ContextVar[str | None] = ContextVar("active_task_execution", default=None)
 
 
-@dataclass(frozen=True)
-class ToolRequest:
-    id: str
-    goal: str
-    scope: list
-    checkpoint: dict | None
-    approval: dict | None
-    receipts: tuple[dict, ...] = ()
-    video_grant: dict | None = None
-    research_day: dict | None = None
-
-
-@dataclass(frozen=True)
-class ToolWait:
-    checkpoint: dict
-    delay: float
-
-
 class ReviewBlocked(ValueError):
     def __init__(self, result: dict):
         self.result = result
-
-
-@dataclass(frozen=True)
-class Tool:
-    description: str
-    arguments: type[BaseModel]
-    run: Callable[[ToolRequest, BaseModel], Awaitable[dict | ToolWait]]
-    # Stops can be replayed after interruption. Look up the same domain operation by its step ID.
-    stop: Callable[[str, dict], Awaitable[dict | None]] | None = None
-    review: Callable[[BaseModel], dict] | None = None
-    parallel_read: bool = False
-    reusable: bool = False
-    own_deadline: bool = False
-    responses_only: bool = False
-    accepts_goal: Callable[[str, BaseModel], bool] | None = None
-    checkpoint_submission: bool = False
-    foreground_read: bool = False
-    select_approval: Callable[[dict, list[int] | None], tuple[dict, bool]] | None = None
-    fixed_only: bool = False
-    public_subagent_read: bool = False
-
-    async def invoke(self, request, arguments):
-        async with asyncio.timeout(None if self.own_deadline else 20):
-            return await self.run(request, arguments)
 
 
 class TaskRuntime:

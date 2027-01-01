@@ -25,6 +25,12 @@
 
 需要找回过去的素材时，Omni 把当前问题和必要指代交给后台 `recall_memory`。后台返回选中的摘录和稳定引用，Omni 用角色口吻交付。超过前台预算时，原会话内登记只读任务，并沿用已经取得的回执。公开动态用同一查询目录与公开作用域。旧稿与发布结果继续经动态模块读取。
 
+## Agent Protocol v1
+
+[核心契约](../../../src/tuber_studio/core/agent_protocol.py)采用原生 Python，协议主版本独立于应用版本。参考 [Pi 的会话格式](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/session-format.md)区分树形关联和执行历史。工具使用 Pydantic 入参，交给宿主签发的 ToolRequest，返回领域回执字典或带检查点的 ToolWait。只读授权、目标绑定、批准和提交检查点在调用前验证。工具错误按原任务记录，已提交且未确认只沿同一操作核对。
+
+任务详情的 `protocol` 在领域投影完成后生成，包含执行 ID、类型、状态、修订、父任务及修订、当前可见步骤的处置和有效成果版本。returned 只说明工具已返回，平台送达由领域回执决定。子代理由原协调器预留预算并结算，不能扩大父授权。Chat 流沿用原事件名与载荷，终态附带 `protocol`，sequence 是本次连接中从 1 开始的业务事件序号，不计保活；中断时按持久执行恢复。投影不复制请求、授权、工具正文或历史私有资料。主版本变化须验证原记录读回、旧接口、取消及待核对恢复。
+
 ## 主聊天与独立消息执行
 
 **设计目标**：号主默认进入一条普通、永久的聊天时间线，不需要创建或选择任务。每条被受理的新用户消息（包括普通问候与对旧气泡的 Reply）都拥有独立、可恢复的 execution session；是否交办长期任务、调用 subagent，另由该消息的真实意图决定。借鉴 [How we designed Muse](https://muse.ai/blog/how-we-designed-muse)、[Meta 的 Muse 帮助](https://www.meta.com/help/superintelligence/1331373868832401/) 和 [Introducing dots](https://openai.com/index/introducing-dots/) 的主聊天与并行工作体验；这些公开资料不是两者内部线程实现的证明，本节约定的是 Aqua Studio 自身的设计。

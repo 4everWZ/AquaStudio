@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agent 执行协议"
+  short_description: "修改工具、委派、执行事件、成果或子代理恢复时使用。"
+  default_prompt: "使用 $tuber-agent-protocol 复核本次变更及其恢复路径。"

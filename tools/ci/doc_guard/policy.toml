@@ -121,3 +121,18 @@ owners = ["docs/handoff.md", "docs/guides/deployment.md"]
 paths = [".agents/skills/tuber-operations-audit/*", "evaluations/results/*workstation*", "evaluations/results/*operations*"]
 skills = ["tuber-operations-audit"]
 owners = ["docs/handoff.md", "docs/guides/operations.md"]
+
+[[rule]]
+paths = ["*/core/agent_protocol.py", "*/agent/tasks/*", "*/app/routes/agent_tasks.py"]
+skills = ["tuber-agent-protocol"]
+owners = ["docs/specs/foundation/agent-runtime.md"]
+
+[[rule]]
+paths = ["*/agent/chat/*", "*/features/chat/*", "*/persona/context/*"]
+skills = ["tuber-chat-context"]
+owners = ["docs/specs/foundation/context-and-compaction.md"]
+
+[[rule]]
+paths = ["*/core/*plugin*.py", "*/app/plugin_wiring.py", "src/tuber_studio/plugins/*", "tests/architecture/*", "frontend/eslint.config.js"]
+skills = ["tuber-architecture-review"]
+owners = ["docs/specs/foundation/architecture.md"]

@@ -10,6 +10,7 @@ import httpx
 from anyio import CancelScope
 from fastapi import HTTPException
 
+from ...core.agent_protocol import ExecutionStream
 from ...core.identity import operating_account_facts, owner_address_label
 from ...core.sse import encode_event
 from ...core.store import dump
@@ -934,6 +935,8 @@ class ChatTransport:
 
         task = asyncio.create_task(produce())
         try:
+            stream = ExecutionStream(request_id)
+            stream.next("stage")
             yield encode_event("stage", "queued")
             while True:
                 try:
@@ -946,8 +949,12 @@ class ChatTransport:
                         value = self.ctx.visible_turn(self.ctx.current_turn(request_id, read_only=True))
                     except HTTPException:
                         name, value = "error", {"status": 409, "message": "当前对话或引用已变化。"}
+                event = stream.next(name)
+                if stream.terminal and isinstance(value, dict):
+                    event.execution.status = (value.get("execution") or {}).get("status", event.execution.status)
+                    value = value | {"protocol": event.model_dump(mode="json")}
                 yield encode_event(name, value)
-                if name in {"done", "error"}:
+                if stream.terminal:
                     break
         finally:
             connected = False

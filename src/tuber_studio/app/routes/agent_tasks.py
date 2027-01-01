@@ -23,6 +23,7 @@ from ...agent.goals.comment_events import CommentWatch
 from ...agent.goals.events import EventGrant
 from ...agent.goals.followups import FollowupGrant
 from ...agent.tasks.public_video import clip_path
+from ...core.agent_protocol import task_protocol
 from ...core.store import dump
 from .system import ERROR_RESPONSES
 
@@ -62,7 +63,9 @@ def register_task_routes(app, tasks, require_admin) -> None:
         artifact = tasks.workspace.edition_view(task, tasks.workspace.latest(task["id"]))
         if artifact and not tasks.recall_edition_available(task["id"], artifact["task_revision"]):
             artifact = None
-        return tasks.view(task) | {
+        view = tasks.view(task)
+        return view | {
+            "protocol": task_protocol(view, artifact),
             "creative_goal": project,
             "artifact": artifact,
             "can_control": tasks.can_control(task) and not bool(project and project["closed"]),
