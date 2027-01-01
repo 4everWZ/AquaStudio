@@ -143,10 +143,16 @@ class TaskArchive:
         steps = row["steps"].encode()
         raw = steps + (row["plan"] or "").encode()
         packed = pack(raw)
-        index, marker = _index(*task_fields(db, row))
+        decoded_steps, plan = task_fields(db, row)
+        index, marker = _index(decoded_steps, plan)
         if len(packed) + len(index.encode()) + len(marker.encode()) >= len(raw):
             db.execute("INSERT INTO agent_task_archive_skips VALUES(?)", (row["id"],))
             return 0
+        # A verified negative avoids hydrating large archived steps during edition searches.
+        # Missing keys on old archives still take the exact-version fallback.
+        if row["status"] == "completed" and (not isinstance(plan, dict) or not plan.get("event_grant")):
+            db.execute("INSERT OR IGNORE INTO kv VALUES(?,?)",
+                       (f"edition_comment_origin:{row['id']}:{row['revision']}", "false"))
         db.execute("UPDATE agent_tasks SET steps=?,plan=? WHERE id=?", (index, marker, row["id"]))
         db.execute(
             "INSERT INTO agent_task_archives(task_id,scope,revision,updated,status,step_bytes,original_bytes,payload) "

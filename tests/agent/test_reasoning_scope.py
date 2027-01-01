@@ -26,7 +26,8 @@ async def test_overlapping_turn_and_delegation_snapshot_then_restore(store):
         await resume.wait()
         observed.append(requested_effort())
 
-    worker = SimpleNamespace(store=store, _validate_reads=lambda *_: None, _step=step, _finish_control=step)
+    worker = SimpleNamespace(store=store, event_granted=lambda _: True,
+                             _validate_reads=lambda *_: None, _step=step, _finish_control=step)
     worker.subagents = SubagentCoordinator(worker)
 
     async def chat(*args, **kwargs):
@@ -42,7 +43,8 @@ async def test_overlapping_turn_and_delegation_snapshot_then_restore(store):
 
     ctx = SimpleNamespace(store=store, runtime=SimpleNamespace(character={}), pending={},
                           binding=lambda _: (), conversation=lambda _: "test")
-    transport = SimpleNamespace(ctx=ctx, _send=chat)
+    # Exercise reasoning scopes after admission. Durable turn admission has separate integration tests.
+    transport = SimpleNamespace(ctx=ctx, _send=chat, executions=SimpleNamespace(admit=lambda *_: (None, False)))
     turn = ChatTurn(request_id=uuid4(), message="看看今天的任务")
     await ChatTransport.send(transport, turn)
     assert observed == ["xhigh", "xhigh", "low", "low"]

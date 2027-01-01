@@ -272,6 +272,8 @@ async def test_bidirectional_meme_routing_instant_read_vs_delegate_profile(setti
             {
                 "plan_video_script",
                 "generate_remotion_project",
+                "prepare_video_metadata",
+                "save_video_metadata",
                 "render_remotion_video",
                 "stage_or_publish_bilibili_video",
                 "video_workspace",

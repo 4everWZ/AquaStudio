@@ -318,6 +318,8 @@ async def test_real_agenda_selects_local_board_without_granting_platform_explora
     board.configure_policy({"mode": "compose"})
     seed(board, "片尾的节奏？", "scheduler-seed")
     stamp = datetime(2026, 12, 21, 12, 0, tzinfo=ZoneInfo(agenda.timezone_provider())).timestamp()
+    # The scheduler's own wake-up must observe the same business time as apply and tick.
+    monkeypatch.setattr("tuber_studio.agent.agenda.service.time", SimpleNamespace(time=lambda: stamp))
     modes = {m.id: "off" for m in agenda.registry.list_meta() if m.id != "teahouse"}
     revision = agenda.status(now=stamp).revision
     await agenda.apply(

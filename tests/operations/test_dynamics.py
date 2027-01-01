@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.support.dynamic_creator import patch_creator
 from tuber_studio.infra.web_client import fetch as web_fetch
 from tuber_studio.operations.channels.dynamics import MAX_SAFE_INTEGER, Dynamics
 from tuber_studio.operations.channels.dynamics import attachments as attachments_module
@@ -143,7 +144,7 @@ def service(settings, store, monkeypatch):
         service.sent.append((adapter, text))
         return {"platform": "bilibili", "code": 0, "dynamic_id": "12345"}
 
-    monkeypatch.setattr(module, "publish_text", send)
+    patch_creator(monkeypatch, module, publish_text=send)
     return service
 
 
@@ -261,7 +262,7 @@ async def test_dynamic_from_public_reply_publishes_the_reviewed_text_and_comment
         observed.append((text, image))
         return {"platform": "bilibili", "dynamic_id": "12345"}
 
-    monkeypatch.setattr(module, "publish_image", send)
+    patch_creator(monkeypatch, module, publish_image=send)
     text = "前些天有人问起海底厨房，我回他说那里总有一碗热饭。今天揭锅时又想起他这句。"
     service.review(post_id, "approve", text)
     service.store.execute("UPDATE comments SET display_name='改名后的观众' WHERE comment_id='42'")
@@ -489,7 +490,7 @@ async def test_automatic_dynamic_identity_refresh_preserves_automatic_authorizat
 
 def test_incident_internal_source_id_cannot_become_public_body():
     with pytest.raises(ValueError, match="内部来源编号"):
-        module.validate_text("今天想聊聊 incident:123 里的事。")
+        module.creator().validate_text("今天想聊聊 incident:123 里的事。")
 
 
 async def test_dynamic_can_read_one_page_without_changing_public_source(service, monkeypatch):
@@ -676,7 +677,7 @@ async def test_automatic_send_rechecks_private_context_before_reserving_write(se
         before_send()
         pytest.fail("不应发起平台写入")
 
-    monkeypatch.setattr(module, "publish_text", send)
+    patch_creator(monkeypatch, module, publish_text=send)
     await service.set_policy({"enabled": True})
     await service.evaluate()
     post, = service.list_posts()
@@ -710,7 +711,7 @@ async def test_automatic_dynamic_publishes_caption_and_bound_thread_image(servic
         sent.append(text)
         return {"platform": "bilibili", "code": 0, "dynamic_id": "12345"}
 
-    monkeypatch.setattr(module, "publish_image", publish_image)
+    patch_creator(monkeypatch, module, publish_image=publish_image)
     await service.set_policy({"enabled": True})
     decision = await service.evaluate()
     assert decision["action"] == "collect" and not decision["post_id"] and not sent
@@ -938,7 +939,7 @@ async def test_failed_attempts_are_durable_safe_and_not_retried(service, monkeyp
         calls.append(args)
         raise failure
 
-    monkeypatch.setattr(module, "publish_text", fail)
+    patch_creator(monkeypatch, module, publish_text=fail)
     await service.set_policy({"enabled": True})
     with pytest.raises(ValueError):
         await service.publish(decision["post_id"])
@@ -968,7 +969,7 @@ async def test_inflight_cancel_pauses_and_restart_never_retries(service, monkeyp
         started.set()
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(module, "publish_text", hang)
+    patch_creator(monkeypatch, module, publish_text=hang)
     task = asyncio.create_task(service.publish(decision["post_id"]))
     await started.wait()
     task.cancel()
@@ -1104,7 +1105,7 @@ async def test_final_guard_after_signing_await_cancels_without_write(service, mo
         writes.append(text)
         return {"dynamic_id": "123"}
 
-    monkeypatch.setattr(module, "publish_text", preparing)
+    patch_creator(monkeypatch, module, publish_text=preparing)
     decision = await service.evaluate()
     post = service.list_posts()[0]
     assert decision["status"] in {"pending_review", "invalidated"}

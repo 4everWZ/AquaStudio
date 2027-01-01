@@ -105,14 +105,21 @@ def topic_catalog(sources):
             title = str(
                 source.get("title") or (source.get("video") or {}).get("title") or "外部评论或公开参考"
             )
-            projected.append(
-                {
-                    "id": source["id"],
-                    "type": "reference_shelf",
-                    "text": f"仅供积累或搁置的外部参考：{title[:84]}",
-                    "fictional": False,
-                }
-            )
+            item = {
+                "id": source["id"],
+                "type": "reference_shelf",
+                "text": f"仅供积累或搁置的外部参考：{title[:84]}",
+                "fictional": False,
+            }
+            # Keep the source age without exposing a body, author or full reference in Stage 1.
+            observed = source.get("observed_at")
+            if observed is None:
+                observed = (source.get("reference") or {}).get("created_at")
+            if type(observed) in (int, float) and observed > 0:
+                item["observed_at"] = observed
+            if source.get("type") in {"watched_video", "video_watch"}:
+                item["reference_kind"] = "watched_video"
+            projected.append(item)
     return projected
 
 

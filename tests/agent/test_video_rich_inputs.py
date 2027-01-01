@@ -333,7 +333,7 @@ def test_image_uploads_limit_mime_mediacache_and_project_preservation(settings, 
         scenes[1]["visual_props"]["uploaded_image_file"] = first_upload["rel_path"]
         patched = client.patch(
             f"/api/v1/operations/videos/{job_id}/plan",
-            json={"scenes": scenes},
+            json={"expected_revision": detail["revision"], "scenes": scenes},
         )
         assert patched.status_code == 200
 

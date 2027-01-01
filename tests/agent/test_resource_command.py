@@ -220,12 +220,12 @@ def test_reenabled_skill_does_not_reactivate_previous_chat_preview(settings):
 
 async def test_social_owner_command_matching_excludes_studio_only_skill():
     skills = PluginRegistry("skill")
-    resources = SimpleNamespace(catalog=lambda: pytest.fail("social input requested the resource catalog"))
+    resources = SimpleNamespace(chat_catalog=lambda: pytest.fail("social input requested the resource catalog"))
     skill = ResourceCommand(SimpleNamespace(resources=resources))
     skills.register(skill)
     order = "把示例稿的题目改为「短句」"
     assert not await matching_commands(skills, order)
-    resources.catalog = lambda: [CAP]
+    resources.chat_catalog = lambda: [CAP]
     assert len(await matching_commands(skills, order, direct_chat=True)) == 1
     skills.set_enabled(skill.meta.id, False)
     assert not await matching_commands(skills, order, direct_chat=True)

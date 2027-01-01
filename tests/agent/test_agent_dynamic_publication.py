@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from PIL import ImageFont
 
+from tests.support.dynamic_creator import patch_creator
 from tests.support.operations_helpers import published_reply
 from tests.support.operations_helpers import service as service
 from tuber_studio.agent.chat.lookup.dynamic_publication import (
@@ -57,7 +58,7 @@ async def handoff(service, monkeypatch):
         return {"status": "visible", "receipt": {"dynamic_id": "991"}} if outcome["visible"] else {"status": "ambiguous"}
 
     adapter.reconcile_dynamic_publication = reconcile
-    monkeypatch.setattr(dynamics, "publish_image", send)
+    patch_creator(monkeypatch, dynamics, publish_image=send)
     task_id = str(uuid4())
     task = tasks.create(task_id, f"请发布动态草稿 ID {draft}")
     step = {"tool": "publish_dynamic_draft", "id": str(uuid4()), "call_id": "publish", "response_id": "turn",
@@ -154,7 +155,7 @@ async def test_revoke_at_transport_boundary_does_not_reserve_or_send(handoff, mo
         before_send()
         pytest.fail("publication continued after revocation")
 
-    monkeypatch.setattr(dynamics, "publish_image", revoke)
+    patch_creator(monkeypatch, dynamics, publish_image=revoke)
     await data.tasks._advance(data.tasks.current(data.task_id))
     assert data.service.store.one("SELECT COUNT(*) AS n FROM account_writes")["n"] == 0
     assert data.service._post(data.draft)["status"] == "pending_review"

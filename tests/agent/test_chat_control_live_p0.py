@@ -158,6 +158,12 @@ async def test_p0_chat_live_session_confirm_override_stop_and_schedule(settings,
         assert facade.state() == "stopped"
         assert facade.oc_variant() == "mature"
 
+        # Read the accepted turn before confirmation can replace its visible card.
+        delivered = await asyncio.wait_for(anext(event_stream), 2)
+        assert "event: delivery" in delivered
+        proposal = json.loads(delivered.split("data: ", 1)[1].strip())
+        assert proposal["request_id"] == req1 and proposal["card"] == card1
+
         selected_ids = [d["op_id"] for d in data1["diffs"]]
         confirmed = await operator_chat.confirm_control_batch(req1, selected_ids)
         assert confirmed["card"]["type"] == "control_receipt"
@@ -175,6 +181,7 @@ async def test_p0_chat_live_session_confirm_override_stop_and_schedule(settings,
         sse_data = json.loads(sse_chunk.split("data: ", 1)[1].strip())
         assert sse_data["action"] == "applied"
         assert "live" in sse_data["domains"]
+        assert sse_data["batch_id"] == confirmed["card"]["data"]["batch_id"]
 
         # Stopping the live session auto-clears session overrides and restores Base!
         await facade.control("stop")

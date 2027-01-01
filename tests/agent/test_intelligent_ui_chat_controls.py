@@ -166,7 +166,11 @@ def test_live_proposal_runs_existing_control_once_and_demo_shortcut_remains_avai
         path = "/api/v1/agent/chat"
         request = {"request_id": str(uuid4()), "message": "开始直播"}
         assert client.post(path, json=request).status_code == 503
-        proposed = client.post(path, json=request | {"intent": {"action": "start_live"}}).json()
+        # An explicit action is a different submission, even after a model outage.
+        request["intent"] = {"action": "start_live"}
+        assert client.post(path, json=request).status_code == 409 and actions == []
+        request["request_id"] = str(uuid4())
+        proposed = client.post(path, json=request).raise_for_status().json()
         assert proposed["card"]["data"]["state"] == "stopped" and actions == []
         url = f"{path}/turns/{request['request_id']}/confirm/live"
         assert client.post(url, json={}).json()["card"]["data"]["state"] == "live"
@@ -577,9 +581,12 @@ async def test_opened_edition_routes_once_with_current_instruction(settings, mon
         with runtime.store.db as db:
             runtime.tasks.workspace.record_delivery(db, runtime.tasks.current(identity), "这是首版。")
 
+        routed = []
+
         async def route(messages, schema, **options):
             assert schema["title"] == "TurnRoute" and options["on_content"] is None
             packet = json.loads(messages[-1]["content"])
+            routed.append(packet["message"])
             assert packet["message"] == message
             assert packet["opened_artifact"] == {"id": identity, **coord}
             assert [card["id"] for card in packet["recent_task_cards"]] == [identity]
@@ -596,9 +603,14 @@ async def test_opened_edition_routes_once_with_current_instruction(settings, mon
         payload = {"request_id": str(uuid4()), "message": message, "opened_artifact": {"task_id": identity, **coord}}
         invalid = await client.post(path, json=payload | {"opened_artifact": {**payload["opened_artifact"], "edition": 2}})
         assert invalid.status_code == 409
+        # A rejected edition stays bound to its own ID. Correcting the source is a new turn.
+        assert (await client.post(path, json=payload)).status_code == 409
+        assert not routed and runtime.tasks.current(identity)["revision"] == 1
+        payload["request_id"] = str(uuid4())
         for _ in range(2):
             response = await client.post(path, json=payload)
             assert response.status_code == 200, response.text
+        assert routed == [message]
         task = runtime.tasks.current(identity)
         assert (task["status"], task["revision"]) == (expected, revision)
         if revision == 2 and operation == "revise":

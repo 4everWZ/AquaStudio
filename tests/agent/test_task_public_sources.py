@@ -1,6 +1,7 @@
 import httpx
 import pytest
 
+from tests.support.dynamic_creator import patch_creator
 from tuber_studio.agent.tasks import public_sources
 from tuber_studio.agent.tasks.delivery import evidence_index
 from tuber_studio.infra.web_client.fetch import programme_credit_text, read_excerpt
@@ -15,7 +16,7 @@ async def test_source_is_bound_to_requested_part(monkeypatch):
         async def close(self):
             pass
 
-    monkeypatch.setattr(public_sources, "BrowsingAdapter", Submission)
+    patch_creator(monkeypatch, public_sources, reader=Submission)
     url = "https://www.bilibili.com/video/BV1Hy4y1J7xH/"
     page = await public_sources.fetch_task_source(url + "?p=2", None)
     assert "P2《投稿第二段》，CID 200" in page["excerpt"]

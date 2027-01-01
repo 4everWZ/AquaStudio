@@ -115,6 +115,7 @@ async def meme_messages(runtime, settings, store, image_http):
         state["content"],
         title="角色开心表情",
         emotions=["cheerful"],
+        usage_triggers=["你好呀"],
         source={"kind": "user_upload", "author": "test operator"},
         license={"name": "fixture only"},
     )
@@ -433,30 +434,37 @@ async def test_invalid_selector_preserves_pending_text_and_blocks_auto_send(
     messages.store.set("illustration_policy", {"use_memes": True, "generate_images": False})
     await messages.configure({"enabled": True, "auto_send": True})
 
+    calls = []
+
     async def select(*args, **kwargs):
-        assert kwargs["max_tokens"] == 2048
+        calls.append(kwargs["max_tokens"])
         return selection
 
     monkeypatch.setattr(messages.runtime.operation_llm, "generate_json", select)
     identity = await prepared(meme_messages, image=False, automatic=True, account_id="900")
     row = messages.store.one("SELECT * FROM dm_drafts WHERE id=?", (identity,))
+    assert calls == [2048]
     assert row["status"] == "pending_review" and row["text"] and row["message_kind"] == "text"
     assert json.loads(row["answer_check"])["meme_selection"]["state"] == "failed"
     assert not uploads(state) and not writes(state)
 
 
 async def test_explicit_null_selector_can_keep_the_existing_automatic_text_path(meme_messages, monkeypatch):
-    messages, _, _, state = meme_messages
+    messages, _, asset, state = meme_messages
     messages.operations.configure({"enabled": True}, account_id="900", character=messages.runtime.character)
     messages.store.set("illustration_policy", {"use_memes": True, "generate_images": False})
     await messages.configure({"enabled": True, "auto_send": True})
 
-    async def select(*args, **kwargs):
+    offers = []
+
+    async def select(packet, schema, **kwargs):
+        offers.append(schema["properties"]["asset_id"]["anyOf"][1]["enum"])
         return {"asset_id": None}
 
     monkeypatch.setattr(messages.runtime.operation_llm, "generate_json", select)
     identity = await prepared(meme_messages, image=False, automatic=True, account_id="900")
     row = messages.store.one("SELECT * FROM dm_drafts WHERE id=?", (identity,))
+    assert offers == [[asset["asset_id"]]]
     assert row["status"] == "published" and not uploads(state) and len(writes(state)) == 1
 
 

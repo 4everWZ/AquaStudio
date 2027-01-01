@@ -125,7 +125,10 @@ def _format_dynamic_sources(
             tz_name=tz_name,
         )
         age_suffix = f" · {age}" if age else ""
-        if stype == "published_reply":
+        if stype == "reference_shelf":
+            label = f"观看素材 {resource}" if src.get("reference_kind") == "watched_video" else "外部参考"
+            lines.append(f"- [{label}{age_suffix}] {src['text']}")
+        elif stype == "published_reply":
             orig = src.get("original_comment") or {}
             _, author = _source_author(src)
             actor = author or "来评作者"

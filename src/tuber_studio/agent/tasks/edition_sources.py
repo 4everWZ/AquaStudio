@@ -65,7 +65,7 @@ def _comment_origin(task):
 
 def withdrawn_comment_edition(tasks, task_id, revision):
     origin = tasks.store.get(f"edition_comment_origin:{task_id}:{revision}")
-    if not origin:
+    if origin is None:
         # Older results: use only a retained exact same-version grant, never infer
         # the comment from body text, a URL, another revision or a different account.
         possible = tasks.store.one(

@@ -5,6 +5,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from tests.support.dynamic_creator import patch_creator
 from tuber_studio.agent.tasks import public_video
 from tuber_studio.agent.tasks.runtime import ToolRequest
 from tuber_studio.agent.tasks.tools import Video
@@ -51,7 +52,7 @@ async def test_private_anonymous_video_uses_only_requested_part(settings, monkey
         assert time.time() < deadline <= time.time() + 90
         return {"evidence_ids": [frames[0]["id"]], "observations": "看见了道具。"}
 
-    monkeypatch.setattr(public_video, "BrowsingAdapter", PublicReads)
+    patch_creator(monkeypatch, public_video, reader=PublicReads)
     app = create_app(settings)
     try:
         tasks = app.state.runtime.tasks

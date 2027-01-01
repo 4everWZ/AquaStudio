@@ -80,7 +80,17 @@ async def test_autonomous_video_comment_and_video_dynamic_use_scoped_material(
         "action": "post", "reason": "有具体视频细节", "content": "加盐后鸡蛋浮起来了。",
         "source_ids": [video["id"]], "link_source_ids": [], "illustration": "none", "next_evaluation_seconds": 1800,
     })
-    monkeypatch.setattr(browsing.runtime.operation_llm, "generate_json", model.generate_json)
+
+    async def decide(messages, schema, *, max_tokens):
+        if "decision" in schema.get("properties", {}):
+            return {
+                "decision": "draft", "reason": "分享一个厨房小实验", "source_ids": [],
+                "angle": "同一颗蛋在清水和盐水里的位置为什么不同", "opening_approach": "",
+                "reference_ids": [video["id"]], "next_evaluation_seconds": 1800,
+            }
+        return await model.generate_json(messages, schema, max_tokens=max_tokens)
+
+    monkeypatch.setattr(browsing.runtime.operation_llm, "generate_json", decide)
     monkeypatch.setattr(browsing.runtime.operation_llm, "count_tokens", model.count_tokens)
     browsing.operations.configure({"enabled": True}, account_id="100", character=browsing.runtime.character)
     browsing.store.set("dynamic_policy", {"enabled": True, "auto_publish": False})
@@ -88,6 +98,8 @@ async def test_autonomous_video_comment_and_video_dynamic_use_scoped_material(
     result = await browsing.dynamics.evaluate(manual=False)
     assert result.get("post_id"), result
     post = browsing.dynamics._post(result["post_id"])
+    assert post["presentation"]["life_publication_basis"] == "independent_reference"
+    assert post["source_ids"] == [video["id"]]
     dynamic = await settled(browsing.runtime, "dynamics", post)
     assert dynamic["context"][0]["type"] == "watched_video"
     assert dynamic["context"][0]["source_url"].endswith("/" + BV)

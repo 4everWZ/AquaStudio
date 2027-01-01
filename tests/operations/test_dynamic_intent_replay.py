@@ -289,8 +289,8 @@ async def test_native_dispositions_match_structured_validation_and_reject_forged
         async def _create(_inputs, **options):
             if any(tool["name"] == "decide_dynamic_editorial" for tool in options.get("tools") or ()):
                 return ResponseTurn("ed", (FunctionCall("c-ed", "decide_dynamic_editorial", {
-                    "decision": "draft", "reason": "聊聊铜铃冷水退火",
-                    "source_ids": [sid], "angle": "三次冷水退火的工艺细节",
+                    "decision": "draft", "reason": "想做个自己的小铜铃",
+                    "source_ids": [], "reference_ids": [sid], "angle": "怎么安排三次冷水退火",
                     "opening_approach": "", "next_evaluation_seconds": 1800,
                 }),), "", {})
             return draft_turn

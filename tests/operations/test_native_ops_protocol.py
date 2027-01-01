@@ -619,9 +619,9 @@ async def test_dynamics_dual_track_grounded_and_standalone_native_posts(browsing
                     "type": "function_call", "call_id": "call-ed", "name": "choose_action",
                     "arguments": json.dumps({"action": {"name": "decide_dynamic_editorial", "arguments": {
                         "decision": "draft",
-                        "reason": "聊聊刚才的随想" if mode["standalone"] else "聊聊盐水实验细节",
-                        "source_ids": [] if mode["standalone"] else ["src-1"],
-                        "angle": "安静看着水波发呆" if mode["standalone"] else "盐水实验细节",
+                        "reason": "聊聊刚才的随想" if mode["standalone"] else "打算自己做盐水实验",
+                        "source_ids": [], "reference_ids": [] if mode["standalone"] else ["src-1"],
+                        "angle": "安静看着水波发呆" if mode["standalone"] else "自己的实验如何控制变量",
                         "opening_approach": "", "next_evaluation_seconds": 1800,
                     }}}, ensure_ascii=False),
                 }],

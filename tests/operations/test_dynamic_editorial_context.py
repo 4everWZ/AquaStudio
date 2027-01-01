@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.support.dynamic_creator import patch_creator
 from tests.support.operations_helpers import browsing as browsing
 from tests.support.operations_helpers import service as service
 from tuber_studio.core.errors import SendLimitReached
@@ -410,7 +411,7 @@ async def test_closeout_keeps_liked_comment_material_but_omits_empty_like_receip
         return {"dynamic_id": "100001"}
 
     monkeypatch.setattr(browsing.runtime, "operation_responses", SimpleNamespace(create=respond), raising=False)
-    monkeypatch.setattr(publisher, "publish_text", publish)
+    patch_creator(monkeypatch, publisher, publish_text=publish)
     await browsing.schedules.tick(now=start + 1800)
     if worker := browsing.schedules.closeouts._worker:
         await worker

@@ -38,11 +38,7 @@ async def test_isolated_chat_and_responses_wire(tmp_path, monkeypatch, behavior)
             assert path == "/llm/v1/chat/completions", "Text chat/ack/editor must not hit Omni /v1/chat/completions"
             content = body["messages"][-1]["content"]
             if "structured_outputs" not in body and "response_format" not in body:
-                assert body["model"] == "llm-default"
-                assert body["chat_template_kwargs"]["enable_thinking"] is True
-                chat_stages.append("front_ack")
-                result = {"choices": [{"finish_reason": "stop", "message": {"content": "好的，已经交给后台处理，结果会回到这里。"}}],
-                          "usage": {"prompt_tokens": 128}}
+                pytest.fail("A durable task receipt must not invoke another model for acknowledgement")
             else:
                 packet = json.loads(content)
                 if "candidate" in packet:
@@ -137,15 +133,15 @@ async def test_isolated_chat_and_responses_wire(tmp_path, monkeypatch, behavior)
             assert chat_stages == ["turn_router"]
         else:
             assert calls.count("/llm/v1/responses") == (5 if behavior == "invented_source" else 4)
-            expected = ["turn_router", "front_ack", "card_steering"]
+            expected = ["turn_router", "card_steering"]
             assert chat_stages == (expected + ["evidence_editor"] if behavior == "invented_editor_source" else expected)
         return
     async with asyncio.timeout(5):
         result = await replay.run(config)
     assert result == {"status": "passed", "task_revision": 2, "local_reads": ["operation_status"], "platform_writes": 0}
-    assert chat_stages == ["turn_router", "front_ack", "card_steering", "evidence_editor"]
+    assert chat_stages == ["turn_router", "card_steering", "evidence_editor"]
     assert "/v1/chat/completions" not in calls
     assert [path for path in calls if path.endswith(("chat/completions", "responses"))] == [
-        "/llm/v1/responses", "/llm/v1/chat/completions", "/llm/v1/responses",
+        "/llm/v1/responses", "/llm/v1/responses",
         "/llm/v1/responses", "/llm/v1/responses", "/llm/v1/chat/completions",
     ]

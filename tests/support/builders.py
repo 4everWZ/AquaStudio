@@ -16,6 +16,7 @@ from tuber_studio.operations.service import BrowsingService
 from tuber_studio.persona.memory.core_memory import GroundedMemory
 from tuber_studio.plugins.bilibili.backend.account import BilibiliAccount
 
+from .dynamic_creator import patch_creator
 from .fake_bilibili import BV, CommentPlatform, ControlledPlatform, DMDelivery
 from .fake_providers import ControlledModel, DynamicModel
 
@@ -190,7 +191,7 @@ def service(settings, store, monkeypatch):
         service.sent.append((adapter, text))
         return {"platform": "bilibili", "code": 0, "dynamic_id": "12345"}
 
-    monkeypatch.setattr(dynamics_module, "publish_text", send)
+    patch_creator(monkeypatch, dynamics_module, publish_text=send)
     return service
 
 

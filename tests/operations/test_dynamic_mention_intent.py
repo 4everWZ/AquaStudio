@@ -78,7 +78,7 @@ async def test_native_event_invitation_survives_only_with_a_verified_binding(bro
         if any(t["name"] == "decide_dynamic_editorial" for t in options["tools"]):
             return ResponseTurn("editorial", (FunctionCall("ed-1", "decide_dynamic_editorial", {
                 "decision": "draft", "reason": "聊聊修补后的小扇子尾巴",
-                "source_ids": [SOURCE_ID], "angle": "修补后的尾巴又能扇风了",
+                "source_ids": [], "reference_ids": [SOURCE_ID], "angle": "修补后的尾巴又能扇风了",
                 "opening_approach": "", "next_evaluation_seconds": 1800,
             }),), "", {})
         prompts.append(json.dumps(inputs, ensure_ascii=False))
@@ -174,7 +174,7 @@ async def test_receipted_direct_exchange_can_enter_auto_queue_but_opt_out_stops_
         if any(t["name"] == "decide_dynamic_editorial" for t in options["tools"]):
             return ResponseTurn("editorial", (FunctionCall("ed-1", "decide_dynamic_editorial", {
                 "decision": "draft", "reason": "接续修补尾巴的互动",
-                "source_ids": [source_id], "angle": "修补后的尾巴又能扇风了",
+                "source_ids": [], "reference_ids": [source_id], "angle": "修补后的尾巴又能扇风了",
                 "opening_approach": "", "next_evaluation_seconds": 1800,
             }),), "", {})
         return ResponseTurn("draft", (FunctionCall("draft-1", "submit_dynamic_draft", submission),), "", {})
@@ -201,12 +201,12 @@ async def test_recall_unlocks_only_verified_invitations_and_survives_capacity_re
     _setup(dynamics, monkeypatch, "FAMILIAR")
     original = dynamics._sources
     # Only a history lookup can see this older discussion.
-    monkeypatch.setattr(
-        dynamics, "_sources",
-        lambda *, bound_ids=(), query=None: (
-            original(bound_ids=bound_ids, query=query) if bound_ids or (query and query.terms) else []
-        ),
-    )
+    def history_only(*, bound_ids=(), query=None, purpose="general"):
+        if not bound_ids and not (query and query.terms):
+            return []
+        return original(bound_ids=bound_ids, query=query, purpose=purpose)
+
+    monkeypatch.setattr(dynamics, "_sources", history_only)
 
     requests = []
 
@@ -265,3 +265,25 @@ async def test_compatibility_provider_and_rechecks_use_the_same_invitation_polic
     legacy = decision | {"invitations": [], "mentions": [{"account": "20", "label": "@小林"}]}
     selection = await service._presentation(service._parse(legacy, [SOURCE]), [SOURCE])
     assert not selection["mentions"] and selection["pending_mentions"][0]["account"] == "20"
+
+
+async def test_verified_participant_alone_does_not_authorize_an_external_topic(browsing, monkeypatch):
+    dynamics = browsing.dynamics
+    _setup(dynamics, monkeypatch, "FAMILIAR")
+    await dynamics.set_policy({"enabled": True})
+    prompts, sends = [], []
+    monkeypatch.setattr(browsing.sends, "enqueue", lambda *args: sends.append(args))
+
+    async def respond(inputs, **options):
+        prompts.append(json.dumps(inputs, ensure_ascii=False))
+        assert [t["name"] for t in options["tools"]] == ["decide_dynamic_editorial"]
+        return ResponseTurn("editorial", (FunctionCall("ed", "decide_dynamic_editorial", {
+            "decision": "draft", "reason": "想直接转述这条评论", "source_ids": [SOURCE_ID],
+            "angle": "复述评论", "opening_approach": "", "next_evaluation_seconds": 1800,
+        }),), "", {})
+
+    dynamics.runtime.operation_responses = SimpleNamespace(create=respond)
+    decision = await dynamics.evaluate(manual=False)
+    assert decision["action"] == "collect" and decision["post_id"] is None
+    assert len(prompts) == 1 and SOURCE_ID in prompts[0] and SOURCE["text"] not in prompts[0]
+    assert not dynamics.list_posts() and not sends

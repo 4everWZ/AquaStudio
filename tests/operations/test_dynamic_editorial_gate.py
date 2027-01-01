@@ -12,6 +12,7 @@ import pytest
 
 from evaluations.operations.dynamic_intent_audit import analyze_database
 from tests.support.builders import public_memory
+from tests.support.dynamic_creator import patch_creator
 from tests.support.fake_providers import responses_wire_actions, responses_wire_call
 from tests.support.operations_helpers import browsing as browsing
 from tests.support.operations_helpers import service as service
@@ -719,7 +720,7 @@ async def test_editorial_gate_consistent_across_reconsideration_and_closeout(bro
         sent.append(text)
         return {"dynamic_id": "556677"}
 
-    monkeypatch.setattr(publisher, "publish_text", fake_publish)
+    patch_creator(monkeypatch, publisher, publish_text=fake_publish)
     published = await dynamics.publish_schedule_closeout(closeout_draft, lambda: char)
     assert published["status"] == "published" and len(sent) == 1
 

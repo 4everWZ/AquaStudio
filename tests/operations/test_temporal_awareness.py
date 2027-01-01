@@ -246,7 +246,7 @@ async def test_evaluate_native_dynamic_renders_source_ages_and_clock_without_pre
         body = captured[-1][1]
         if "decide_dynamic_editorial" in responses_wire_actions(body):
             output = [responses_wire_call(body, "decide_dynamic_editorial", decision="draft",
-                reason="想聊刚才的灯塔日落", source_ids=["video:BV1fresh1234"], angle="灯塔日落的光线",
+                reason="半个月没冒泡了", source_ids=[], reference_ids=["video:BV1fresh1234"], angle="和大家聊聊最近的心情",
                 opening_approach="direct_detail", next_evaluation_seconds=1800)]
         else:
             output = [responses_wire_call(body, "submit_dynamic_draft", content="半个月没冒泡了，刚才刷到《海边灯塔延时摄影》的日落瞬间，心情一下敞亮了。",
@@ -290,6 +290,8 @@ async def test_evaluate_native_dynamic_renders_source_ages_and_clock_without_pre
         assert [path for path, _ in captured] == ["/v1/responses/prompt_tokens", "/v1/responses"] * 2
         assert captured[0][1]["input"] == captured[1][1]["input"]
         assert captured[2][1]["input"] == captured[3][1]["input"]
+        assert "日落很美" not in json.dumps(captured[1][1], ensure_ascii=False)
+        assert "日落很美" in json.dumps(captured[3][1], ensure_ascii=False)
         for request in (captured[1][1], captured[3][1]):
             rendered_input = json.dumps(request, ensure_ascii=False)
             assert "15天前" in rendered_input
@@ -299,3 +301,20 @@ async def test_evaluate_native_dynamic_renders_source_ages_and_clock_without_pre
             assert "上回发过的动态" not in rendered_input
     finally:
         await client.client.aclose()
+
+
+def test_reference_catalog_retains_age_without_copying_private_fields_or_watch_body():
+    from tuber_studio.operations.channels.dynamics.life_sources import topic_catalog
+
+    now = time.time()
+    source = {
+        "id": "video:BV1fresh1234", "type": "video_watch", "text": "未选择的字幕原文",
+        "video": {"title": "灯塔", "owner": "创作者", "owner_uid": "123"},
+        "reference": {"created_at": now - 10, "author_name": "原作者"},
+    }
+    catalog = topic_catalog([source])
+    assert set(catalog[0]) == {"id", "type", "text", "fictional", "observed_at", "reference_kind"}
+    assert catalog[0]["type"] == "reference_shelf"
+    assert "未选择的字幕原文" not in catalog[0]["text"]
+    assert "观看素材 BV1fresh1234 · 刚刚" in _format_dynamic_sources(catalog)
+    assert "observed_at" not in topic_catalog([source | {"observed_at": "未知时间"}])[0]

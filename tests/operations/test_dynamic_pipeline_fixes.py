@@ -11,6 +11,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.dynamic_creator import patch_creator
 from tests.support.operations_helpers import ControlledPlatform, public_memory
 from tests.support.operations_helpers import service as service
 from tuber_studio.app import create_app
@@ -810,7 +811,7 @@ async def test_publish_failed_post_can_be_edited_approved_and_republished(settin
         sent.append(text)
         return {"platform": "bilibili", "code": 0, "dynamic_id": "999888"}
 
-    monkeypatch.setattr(publisher_module, "publish_text", fake_publish_text)
+    patch_creator(monkeypatch, publisher_module, publish_text=fake_publish_text)
     published = await dynamics.publish(post_id)
     assert published["status"] == "published"
     assert sent == ["改好之后的清晰动态正文。"]
@@ -874,10 +875,11 @@ def test_published_dynamic_direct_edit_with_restored_links_and_redraft_endpoints
             for p in pictures
         ]
 
-    monkeypatch.setattr(drafter_module, "read_dynamic_caption", fake_read)
-    monkeypatch.setattr(publisher_module, "read_dynamic_caption", fake_read)
-    monkeypatch.setattr(publisher_module, "upload_image", fake_upload)
-    monkeypatch.setattr(publisher_module, "edit_dynamic_caption", fake_write)
+    patch_creator(monkeypatch, drafter_module, read_dynamic_caption=fake_read)
+    patch_creator(
+        monkeypatch, publisher_module,
+        read_dynamic_caption=fake_read, upload_image=fake_upload, edit_dynamic_caption=fake_write,
+    )
 
     with TestClient(app, base_url="http://127.0.0.1:8020", client=("127.0.0.1", 52000)) as client:
         app.state.browsing.discovery.remember_account("100")
@@ -983,7 +985,8 @@ async def test_dynamics_evaluate_conversational_topic_falls_back_to_recent_publi
         "bvid": "BV1recent01",
     }
 
-    def fake_search_public(svc, query: RecallQuery):
+    def fake_search_public(svc, query: RecallQuery, *, purpose):
+        assert purpose == "dynamic"
         if query.topic:
             return {"items": []}
         return {"items": [recent_source]}

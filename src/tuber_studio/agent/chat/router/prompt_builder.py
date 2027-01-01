@@ -28,7 +28,7 @@ def _build_router_messages(char, data, packet, *, allow_identity_read=True):
         "4. 轻量单点动态、情绪分享、短预告或把已有评论回复/私信草稿送审 -> 必须选 prepare_publication（操作待发队列，不受前文视频/观看记录影响；多幕可视化专题成片再走 delegate_task(profile=video_production)）。\n"
         "5. 仅当场口头只读查询、不留便笺/报告 -> instant_read："
         "查今天/昨天/具体日期或已知BV的视频/原链接/已发动态用 workshop_lookup（必填 collection，day仅限today/yesterday/YYYY-MM-DD）；查数量用 watch_totals；"
-        "按话题回查上周/过往原评、旧事或经历必须用 recall_memory（填 topic；追问 recalled_source 填 object_ref）； 明确回查号主当时旧约定或原话时在 recall 填 historical_owner_statements=true、主题及已知日期，不用旧原话回答现在。"
+        "按话题回查上周/过往原评、旧事或经历必须用 recall_memory（填 topic；追问 recalled_source 填 object_ref）；明确回查对方当时的旧约定或原话时在 recall 填 historical_owner_statements=true、主题及已知日期，不用旧原话回答现在。"
         "只问现在有哪些工具或能否做自由动效、剪辑工程等能力（不要求实际制作）用 workbench_capabilities；"
         "问「待审箱有几张图」「订阅源上次同步状态」等只读图库状态（不触发同步抓取）必须用 meme_gallery_status"
         + (

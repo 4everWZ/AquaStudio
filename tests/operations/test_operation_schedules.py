@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from fastapi.testclient import TestClient
 
+from tests.support.dynamic_creator import patch_creator
 from tests.support.operations_helpers import ControlledPlatform
 from tests.support.operations_helpers import browsing as browsing
 from tuber_studio.app import create_app
@@ -318,13 +319,13 @@ async def test_natural_closeout_publishes_one_dynamic_and_video_in_its_own_windo
         tools = options.get("tools") or ()
         if any(tool.get("name") == "decide_dynamic_editorial" for tool in tools):
             return ResponseTurn("closeout-editorial", (FunctionCall("ed", "decide_dynamic_editorial", {
-                "decision": "draft", "reason": "把盐水实验和周初沉浮实验串在一起聊聊",
-                "source_ids": [f"watch:{video_id}", f"watch:{earlier_id}"],
+                "decision": "draft", "reason": "想聊我为什么会被液面上的那点光吸引",
+                "source_ids": [], "reference_ids": [f"watch:{video_id}", f"watch:{earlier_id}"],
                 "angle": "两次实验液面光影的呼应", "opening_approach": "direct_detail",
                 "next_evaluation_seconds": 1800,
             }),), "", {})
         dynamic_inputs.append(input)
-        draft = "刷到《盐水实验》时，我一下想起了《本周较早的沉浮实验》。液面上那点轻轻晃动的光让我看得舍不得走。"
+        draft = "我发现自己总会盯着液面上那一点晃动的光，连鸡蛋到底浮没浮起来都忘了看。《盐水实验》和《本周较早的沉浮实验》里都有这么一瞬间。"
         sources = [
             {"source_id": f"watch:{video_id}", "source_excerpt": "盐水实验", "caption_excerpt": "盐水实验"},
             {"source_id": f"watch:{earlier_id}", "source_excerpt": "本周较早的沉浮实验", "caption_excerpt": "本周较早的沉浮实验"},
@@ -366,7 +367,7 @@ async def test_natural_closeout_publishes_one_dynamic_and_video_in_its_own_windo
     async def refresh(_):
         return {"status": "published", "platform_state": "public_visible"}
 
-    monkeypatch.setattr(publisher, "publish_text", dynamic_text)
+    patch_creator(monkeypatch, publisher, publish_text=dynamic_text)
     monkeypatch.setattr(browsing.dynamics, "_quota", check_quota)
     monkeypatch.setattr(closeout_editorial, "budgeted_json", editorial_reply)
     monkeypatch.setattr(browsing.runtime, "operation_responses", SimpleNamespace(create=draft_closeout), raising=False)
@@ -512,7 +513,7 @@ async def test_empty_closeout_skips_dynamic_and_rejects_pending_or_receipt_copy(
         raise AssertionError("empty closeout should not compose or publish")
 
     monkeypatch.setattr(closeout_editorial, "budgeted_json", fail_if_called)
-    monkeypatch.setattr(publisher, "publish_text", fail_if_called)
+    patch_creator(monkeypatch, publisher, publish_text=fail_if_called)
     monkeypatch.setattr(browsing.runtime, "operation_responses", SimpleNamespace(create=fail_if_called), raising=False)
 
     schedule = await browsing.schedules.create({

@@ -222,8 +222,9 @@ class ChatTransport:
         if admitted:
             self.executions.mark(request_id, "running")
         try:
-            result = await self._send(data, request_id, pending, emit, call_origin, call_task,
-                                      action_runner=action_runner, admitted=admitted)
+            with effort_scope(current_efforts(ctx.store)["chat_effort"]):
+                result = await self._send(data, request_id, pending, emit, call_origin, call_task,
+                                          action_runner=action_runner, admitted=admitted)
             return ctx.visible_turn(ctx.current_turn(request_id, read_only=True), historical=False) if admitted else result
         except asyncio.CancelledError:
             if admitted:
@@ -345,488 +346,487 @@ class ChatTransport:
     async def _send(self, data, request_id, pending, emit, call_origin, call_task, *, action_runner=None, admitted=False):
         ctx = self.ctx
         runtime = ctx.runtime
-        with effort_scope(current_efforts(ctx.store)["chat_effort"]):
-            char = runtime.character
-            display_name = ctx.store.display_name(char["id"])
-            account = ctx.account()
-            if pending.scope != tuple(ctx.binding(char)):
-                raise HTTPException(409, "账号或角色已切换，请重新发送")
-            if not data.temporary and (
-                pending.conversation != ctx.conversation(char)
-                or ctx.store.one("SELECT 1 FROM operator_chat_cleared_requests WHERE request_id=?", (request_id,))
-            ):
-                raise HTTPException(409, "这段对话已清空，请重新发送消息。")
-            if data.call_scope and data.call_scope != object_scope(runtime):
-                raise HTTPException(409, "通话授权已变化，请重新开始通话")
+        char = runtime.character
+        display_name = ctx.store.display_name(char["id"])
+        account = ctx.account()
+        if pending.scope != tuple(ctx.binding(char)):
+            raise HTTPException(409, "账号或角色已切换，请重新发送")
+        if not data.temporary and (
+            pending.conversation != ctx.conversation(char)
+            or ctx.store.one("SELECT 1 FROM operator_chat_cleared_requests WHERE request_id=?", (request_id,))
+        ):
+            raise HTTPException(409, "这段对话已清空，请重新发送消息。")
+        if data.call_scope and data.call_scope != object_scope(runtime):
+            raise HTTPException(409, "通话授权已变化，请重新开始通话")
 
-            def report(value):
-                if emit:
-                    emit("stage", value)
+        def report(value):
+            if emit:
+                emit("stage", value)
 
-            has_assistant_model = any(
-                callable(getattr(chat_model_provider(runtime), attr, None))
-                for attr in ("generate_assistant_json", "generate_text_stream", "generate_text")
-            )
+        has_assistant_model = any(
+            callable(getattr(chat_model_provider(runtime), attr, None))
+            for attr in ("generate_assistant_json", "generate_text_stream", "generate_text")
+        )
 
-            if data.temporary:
-                reply_format = "markdown"
-                if has_assistant_model:
-                    intent = await turn_router.route_chat_turn(
-                        ctx, char, account, request_id, data,
-                        {}, history=[], report=report, generation_slot=self._generation_slot, model_caller=self._model,
-                    )
-                    if intent.action != "chat":
-                        raise HTTPException(503, "临时对话未生成回复")
-                    if intent._identity_reply:
-                        reply, reply_format = intent._reply_markdown, "plain"
-                    else:
-                        history = [item.model_dump() for item in data.window]
-                        decision, _ = await front_dialogue.generate_chat_reply(
-                            ctx, char, account, request_id, data,
-                            notes=(), audit=None, history=history, emit=emit,
-                            clock_fields=intent._clock_fields, report=report,
-                            generation_slot=self._generation_slot,
-                        )
-                        reply = decision._reply_markdown.strip()
-                else:
-                    event = {"event_id": request_id, "text": data.message, "is_operator": True, "sender_name": owner_address_label(char)}
-                    history = [item.model_dump() for item in data.window]
-                    messages = build_owner_chat_context(
-                        char,
-                        event,
-                        account_facts=operating_account_facts(runtime.account.status()),
-                        history=history,
-                    )
-                    async with self._generation_slot():
-                        generated = await chat_model_provider(runtime).generate(messages, char, request_id, source_text=data.message)
-                    reply = generated.spoken_text
-                ctx.check_scope(char, account)
-                return {"temporary": True, "reply_text": reply, "reply_format": reply_format, "card": None}
-
-            submission = submission_of(data)
-            if not admitted and (row := ctx.turn(request_id)):
-                result = json.loads(row["result"])
-                if (
-                    (row["character_id"], row["character_version"]) != (char["id"], char["version"])
-                    or row["message"] != data.message
-                    or result.get("owner_source", ctx.private_owner) != ctx.private_owner
-                    or result.get("conversation_id", char["id"]) != pending.conversation
-                    or result.get("account_id", account) != account
-                    or result.get("call_origin") != call_origin
-                    or result.get(
-                        "submission",
-                        {"intent": None, "video_selection": ((result.get("card") or {}).get("data") or {}).get("selection")},
-                    ) != submission
-                ):
-                    raise HTTPException(409, "该请求已绑定其他对话")
-                return ctx.visible(result)
-
-            if not call_origin and not call_task and not data.reply_to_message_id:
-                if admitted:
-                    self.executions.mark(request_id, "dispatching")
-                command = await owner_command(ctx, data, request_id, char, account, pending, self._model)
-                if command is not None:
-                    with ctx.store.db as database:
-                        self._record_turn(
-                            database, command, request_id, data.message, ChatIntent(action="chat"),
-                            char, display_name, submission, call_origin,
-                        )
-                    self._notify_owner_contact_utterance(
-                        request_id=request_id, account=account, char=char,
-                        conversation=pending.conversation, text=data.message,
-                    )
-                    return ctx.visible(command)
-                if admitted:
-                    self.executions.mark(request_id, "running")
-
-            uses_model_card = getattr(chat_model_provider(runtime), "uses_model_card", False)
-            routing_active = turn_router.routing_client(runtime) is not None or has_assistant_model
-            task_context = {}
-            if call_task:
-                task_context["recent_task_cards"] = [call_task]
-            elif (data.intent is None or data.intent.action in {"steer_task", "cancel_task", "task_status", *_TASK_CONTROLS}
-                  or (data.intent.action == "chat" and routing_active)):
-                task_context = ctx.task_context(char, account, data)
-            if data.video_selection and data.intent is None:
-                task_context["video_selection"] = data.video_selection.model_dump()
-
-            notes, audit, recalled_sources, history = [], None, set(), []
-            history_use, object_use, card_policy = None, None, None
-            owner_scope = None
-            if data.intent is None or data.intent.action == "chat":
-                memory = runtime.daily_memory
-                scope = runtime.memory_organizer.scope()
-                preference = memory.preference(scope)
-                if preference["enabled"]:
-                    owner_scope = runtime.relationships.owner_scope(char, account, memory)
-                query = data.message
-                from .models import memory_query
-                cleaned_q = memory_query(query, char)
-                notes = private_rows(runtime, cleaned_q) if preference["enabled"] and cleaned_q else []
-                audit = {
-                    "memory_scope": scope,
-                    "memory_channel": "operator",
-                    "memory_preference_revision": preference["revision"],
-                    "organized_memory": [
-                        memory.organized_reference(note)
-                        | ({"source_key": note["exact_source"]["source_key"]} if note.get("exact_source") else {})
-                        for note in notes
-                    ],
-                } if notes else None
-                recalled_sources = {
-                    ref["source_key"]
-                    for ref in (audit or {}).get("organized_memory", [])
-                    if "source_key" in ref
-                }
-                if routing_active and not data.reply_to_message_id:
-                    pinned_ids = self.executions.history_sources(request_id) if admitted else None
-                    captured_history = ctx.assistant_history(
-                        char, account, full_turns=uses_model_card, recalled_sources=recalled_sources,
-                        include_source_ids=True, source_ids=set(pinned_ids) if pinned_ids is not None else None,
-                    )
-                    actual_ids = [item["_source_id"] for item in captured_history if "_source_id" in item]
-                    if pinned_ids is not None and actual_ids != pinned_ids:
-                        raise HTTPException(409, "原执行引用的私聊历史已变化，请重新提出消息")
-                    if admitted:
-                        self.executions.history_sources(request_id, actual_ids)
-                    history = captured_history if uses_model_card else [
-                        {k: v for k, v in item.items() if not k.startswith("_")} for item in captured_history
-                    ]
-                    history_use = history_preference(runtime) if history else None
-                    object_use = (object_scope(runtime), history_preference(runtime)) if task_context.get("objects") else None
-                    card_policy = history_preference(runtime) if (task_context.get("recent_task_cards") or task_context.get("history_task_cards")) else None
-
-            anchor = self.executions.current_anchor(request_id, pending.conversation) if admitted else None
-            if anchor:
-                history = anchor["history"]
-                task_context = {"reply_anchor": {"message_id": anchor["message_id"], "role": anchor["role"]}}
-                if objects := ctx.conversation_objects(char, account, turn_id=anchor["request_id"]):
-                    task_context["objects"] = objects
-                history_use = history_preference(runtime)
-                object_use = (object_scope(runtime), history_use) if task_context.get("objects") else None
-                card_policy = None
-
-            def validate_history():
-                if pending.conversation != ctx.conversation(char):
-                    raise HTTPException(409, "会话已切换，请重新发送")
-                if object_use and object_use != (object_scope(runtime), history_preference(runtime)):
-                    raise HTTPException(409, "已引用的对象权限变化，请重新查询")
-                if card_policy and card_policy != history_preference(runtime):
-                    raise HTTPException(409, "历史引用设置已变化，请重新发送")
-                if anchor:
-                    if (history_use != history_preference(runtime)
-                            or anchor != self.executions.current_anchor(request_id, pending.conversation)):
-                        raise HTTPException(409, "引用内容或授权已经变化，请重新选择引用。")
-                elif history_use and (
-                    history_use != history_preference(runtime)
-                    or captured_history != ctx.assistant_history(
-                        char, account, full_turns=uses_model_card, recalled_sources=recalled_sources,
-                        include_source_ids=True,
-                        source_ids={item["_source_id"] for item in captured_history if "_source_id" in item},
-                    )
-                ):
-                    raise HTTPException(409, "引用的私聊历史已变化，请重新生成")
-
-            # Phase 1: Route via background llm-default (releases chat_routing_generation before front_dialogue!)
-            intent = await turn_router.route_chat_turn(
-                ctx,
-                char,
-                account,
-                request_id,
-                data,
-                task_context,
-                history=history,
-                validate_history=validate_history,
-                report=report,
-                generation_slot=self._generation_slot,
-                model_caller=self._model,
-            )
-            if data.intent is not None and data.intent.action == "chat" and intent.action != "chat":
-                raise HTTPException(503, "这轮未生成可用的对话回复，可以重试。")
-
-            ctx.check_scope(char, account)
-            if data.call_scope and data.call_scope != object_scope(runtime):
-                raise HTTPException(409, "通话授权已变化，请重新开始通话")
-
-            if (not anchor and admitted and routing_active and intent.action == "chat" and not intent.reference
-                    and intent._history_quote is not None and history):
-                validate_history()
-                anchor = self.executions.select_topic(request_id, pending.conversation, captured_history, intent._history_quote)
-                # A new topic or ambiguous quote has no implicit transcript. Only
-                # an authorized, unique match can narrow this read-only reply.
-                history = anchor["history"] if anchor else []
-
-            recorded = False
-
-            def persist_turn(database, result):
-                nonlocal recorded
-                ctx.check_scope(char, account, account_may_resolve=True)
-                if pending.conversation != ctx.conversation(char):
-                    raise HTTPException(409, "会话已切换，请重新发送")
-                if anchor:
-                    validate_history()
-                self._record_turn(database, result, request_id, data.message, intent, char, display_name, submission, call_origin)
-                recorded = True
-
-            def persist_task_origin(database, result):
-                result["task_origin"] = request_id
-                persist_turn(database, result)
-
-            used_front_dialogue = False
-            if intent.action == "chat":
-                if intent._identity_reply:
-                    validate_history()
-                    result = {
-                        "reply_text": intent._reply_markdown,
-                        "reply_format": "plain",
-                        "card": None,
-                        "private": True,
-                        "assistant_context": False,
-                    }
-                elif not routing_active:
-                    scope = ctx.scope(char)
-                    event = {"event_id": "operator:" + request_id, "text": data.message, "sender_name": owner_address_label(char), "is_operator": True}
-                    async with self._generation_slot():
-                        try:
-                            history_policy = history_preference(runtime)
-                            world = runtime.world_state.owner_context(char, account, cues=data.message, contact_request_id=request_id)
-                            relationship = world.relationship
-                            if history_policy["history_enabled"] and not anchor:
-                                relation = {"tier": relationship.tier}
-                                if relationship.affect_projection and relationship.affect_projection.tone_hint:
-                                    relation["tone_hint"] = relationship.affect_projection.tone_hint
-                                reply_obj, offline_audit = await runtime.generate_reply(
-                                    scope, char, event, relationship=relation, mode="operator_chat", owner_world=world,
-                                )
-                            else:
-                                offline_notes = private_rows(runtime, data.message)
-                                offline_audit = {}
-                                memory_notes = ()
-                                if offline_notes:
-                                    mem = runtime.daily_memory
-                                    binding = runtime.memory_organizer.scope()
-                                    offline_audit = {
-                                        "memory_scope": binding,
-                                        "memory_channel": "operator",
-                                        "memory_preference_revision": mem.preference(binding)["revision"],
-                                        "organized_memory": [mem.organized_reference(note) for note in offline_notes],
-                                    }
-                                    memory_notes = (dump([note["anecdote"] for note in offline_notes]),)
-                                if world_text := world.text_context():
-                                    memory_notes += (world_text,)
-                                messages = build_owner_chat_context(
-                                    char,
-                                    event,
-                                    account_facts=operating_account_facts(runtime.account.status()),
-                                    memories=world.saved,
-                                    history=history if anchor else (),
-                                    memory_notes=memory_notes,
-                                    tier=relationship.tier,
-                                    affect_projection=relationship.affect_projection,
-                                )
-                                if anchor:
-                                    validate_history()
-                                reply_obj = await chat_model_provider(runtime).generate(messages, char, event["event_id"], source_text=data.message)
-                            if history_policy != history_preference(runtime):
-                                raise HTTPException(409, "私聊历史设置已变化，请重新生成")
-                            if relationship.scope and relationship.scope != runtime.relationships.owner_scope(
-                                char, account, runtime.daily_memory,
-                            ):
-                                raise HTTPException(409, "关系或记忆授权已变化，请重新发送")
-                            offline_audit.update(world.audit or {})
-                            runtime.validate_memory_delivery(offline_audit)
-                        except (ValueError, TimeoutError, httpx.HTTPError) as error:
-                            raise HTTPException(503, "暂时无法生成回复，请重试。") from error
-                        ctx.check_scope(char, account)
-                        if not anchor:
-                            runtime.context.record(
-                                scope, char, event,
-                                None if "memory_preference_revision" in offline_audit else reply_obj.spoken_text,
-                                "operator_chat", memory_kind="operator_private",
-                            )
-                    result = {"reply_text": reply_obj.spoken_text, "emotion": reply_obj.emotion, "card": None, "private": True}
-                    if "memory_preference_revision" in offline_audit:
-                        result["organized_memory"] = {
-                            key: offline_audit[key]
-                            for key in ("organized_memory", "memory_scope", "memory_channel", "memory_preference_revision")
-                        }
-                else:
-                    # Handle task_history discussion / recall_reason if a task card was referenced
-                    discussed = None
-                    discussed_facts = None
-                    chat_audit = audit
-                    if intent.reference:
-                        discussed_facts, discussed, chat_audit = await self._handle_task_history_discussion(
-                            char, account, data, intent, task_context, audit
-                        )
-                        if isinstance(discussed_facts, dict) and "clarify_reply" in discussed_facts:
-                            validate_history()
-                            result = {"reply_text": discussed_facts["clarify_reply"], "card": None}
-                            ctx.check_scope(char, account, account_may_resolve=True)
-                            with ctx.store.db as database:
-                                persist_turn(database, result)
-                            return ctx.visible(result)
-                    ref_history = (chat_audit or {}).get("task_history") or {}
-                    if isinstance(discussed_facts, dict) and discussed_facts.get("reason_reply"):
-                        validate_history()
-                        facts = ctx.task_history.read(ref_history["task_id"], ref_history["artifact"])
-                        if not facts:
-                            raise HTTPException(409, "引用的成果已变化，请重新查看")
-                        reply_text = reason_reply(facts.get("delivery"), ref_history["reason_excerpts"])
-                        decision = ChatIntent(action="chat", reference=intent.reference)
-                        decision._reply_markdown = reply_text
-                        formatting = "plain"
-                        used_front_dialogue = True
-                    else:
-                        decision, chat_audit = await front_dialogue.generate_chat_reply(
-                            ctx,
-                            char,
-                            account,
-                            request_id,
-                            data,
-                            notes=notes,
-                            audit=chat_audit,
-                            history=history,
-                            topic=anchor and anchor["topic"],
-                            emit=emit,
-                            clock_fields=intent._clock_fields,
-                            discussed=discussed,
-                            discussed_facts=discussed_facts,
-                            validate_history=validate_history,
-                            report=report,
-                            generation_slot=self._generation_slot,
-                        )
-                        formatting = "markdown"
-                        used_front_dialogue = True
-                    result = {
-                        "reply_text": decision._reply_markdown.strip(),
-                        "reply_format": formatting,
-                        "card": None,
-                        "private": True,
-                        "assistant_context": True,
-                    }
-                    if fields := getattr(decision, "_clock_fields", ()):
-                        result["clock_fields"] = list(fields)
-                    if decision.reference:
-                        result["task_reference"] = decision.reference
-                        if ref_history:
-                            result["task_artifact"] = ref_history["artifact"]
-                    if chat_audit:
-                        if fictional := chat_audit.get("fictional_life"):
-                            result["fictional_life"] = fictional
-                        if memory_audit := {k: v for k, v in chat_audit.items() if k not in {"task_history", "fictional_life"}}:
-                            result["organized_memory"] = memory_audit
-                    audit = chat_audit
-            else:
-                if emit:
-                    emit("stage", "working")
-                validate_history()
-                if intent.action in _NONCANCELLABLE_ACTIONS:
-                    pending.cancellable = False
-                if admitted and intent.action not in (_PRESENTED_READS | _CURRENT_SCOPE_READS | {"clarify", "task_status"}):
-                    self.executions.mark(request_id, "dispatching")
-                if intent.action in _EVENT_ACTIONS | _TASK_REFERENCE_ACTIONS:
-                    events, tasks, focus = ctx.references(char)
-                else:
-                    events, tasks, focus = {}, {}, None
-                source = {"call_origin": call_origin} if call_origin else {}
-                present = routing_active and intent.action in _PRESENTED_READS
-                permission = (object_scope(runtime), history_preference(runtime)) if present else None
-                runner = action_runner or self.dispatcher.execute
-                activity_id = f"act:{request_id}:{intent.action}"
-                track_tool = intent.action != "clarify"
-                if track_tool:
-                    emit_tool_activity(emit, activity_id, intent.action, status="running")
-                try:
-                    result = await runner(
-                        intent, char, request_id, data, events, tasks, focus, task_context,
-                        persist_turn=persist_task_origin, **source,
-                    )
-                except PermissionError:
-                    if track_tool:
-                        emit_tool_activity(emit, activity_id, intent.action, status="constrained",
-                                           summary="读取权限已变化，请重新查询。")
-                    raise HTTPException(409, "读取权限已变化，请重新查询") from None
-                except DelegationError as error:
-                    calm = calm_constraint_message(error)
-                    if track_tool:
-                        emit_tool_activity(emit, activity_id, intent.action, status="constrained", summary=calm)
-                    if emit:
-                        emit("stage", "constrained")
-                    result = {"reply_text": calm, "card": None}
-                else:
-                    for mem_evt in result.pop("memory_events", ()) or ():
-                        if callable(emit):
-                            emit("memory_updated", mem_evt)
-                    if track_tool:
-                        card_data = (result.get("card") or {}).get("data") or {}
-                        tool_data = {"automation_state": card_data["state"]} if "state" in card_data else None
-                        emit_tool_activity(
-                            emit,
-                            activity_id,
-                            intent.action,
-                            status="completed",
-                            summary=str(result.get("reply_text") or "")[:120],
-                            data=tool_data,
-                        )
-
-                packet = build_delivery_packet(intent, result)
-                if result.get("task_origin") == request_id:
-                    # TaskRuntime.create commits the task and originating turn together.
-                    # Finish the foreground request on that receipt, never on a second model call.
-                    if not recorded or ctx.runtime.tasks.current(request_id) is None:
-                        raise RuntimeError("Task admission requires a persisted task and origin")
-                elif present and (result.get("card") or {}).get("type") != "agent_task":
-                    if permission != (object_scope(runtime), history_preference(runtime)):
-                        raise HTTPException(409, "读取权限已变化，请重新查询")
-                    if intent.action not in (
-                        _CURRENT_SCOPE_READS | {"web_lookup", "owner_binding", "owner_profile"}
-                    ):
-                        result = await front_dialogue.paraphrase_delivery(
-                            ctx, char, account, request_id, data, result, packet, audit,
-                            generation_slot=self._generation_slot,
-                        )
-                    if permission != (object_scope(runtime), history_preference(runtime)):
-                        raise HTTPException(409, "读取权限已变化，请重新查询")
-                    if (result.get("tool_receipt") and (result.get("card") or {}).get("type") != "memory_summary"
-                            and intent.action not in {"web_lookup", "memory_search"}):
-                        result["assistant_read_scope"] = permission[0]
-
-            ctx.check_scope(char, account, account_may_resolve=True)
-            if used_front_dialogue and not anchor:
-                event = {"event_id": "operator:" + request_id, "text": data.message, "sender_name": owner_address_label(char), "is_operator": True}
-                runtime.context.record(
-                    ctx.scope(char), char, event, None if audit else result["reply_text"],
-                    "operator_chat", memory_kind="operator_private",
+        if data.temporary:
+            reply_format = "markdown"
+            if has_assistant_model:
+                intent = await turn_router.route_chat_turn(
+                    ctx, char, account, request_id, data,
+                    {}, history=[], report=report, generation_slot=self._generation_slot, model_caller=self._model,
                 )
-            if not recorded:
+                if intent.action != "chat":
+                    raise HTTPException(503, "临时对话未生成回复")
+                if intent._identity_reply:
+                    reply, reply_format = intent._reply_markdown, "plain"
+                else:
+                    history = [item.model_dump() for item in data.window]
+                    decision, _ = await front_dialogue.generate_chat_reply(
+                        ctx, char, account, request_id, data,
+                        notes=(), audit=None, history=history, emit=emit,
+                        clock_fields=intent._clock_fields, report=report,
+                        generation_slot=self._generation_slot,
+                    )
+                    reply = decision._reply_markdown.strip()
+            else:
+                event = {"event_id": request_id, "text": data.message, "is_operator": True, "sender_name": owner_address_label(char)}
+                history = [item.model_dump() for item in data.window]
+                messages = build_owner_chat_context(
+                    char,
+                    event,
+                    account_facts=operating_account_facts(runtime.account.status()),
+                    history=history,
+                )
+                async with self._generation_slot():
+                    generated = await chat_model_provider(runtime).generate(messages, char, request_id, source_text=data.message)
+                reply = generated.spoken_text
+            ctx.check_scope(char, account)
+            return {"temporary": True, "reply_text": reply, "reply_format": reply_format, "card": None}
+
+        submission = submission_of(data)
+        if not admitted and (row := ctx.turn(request_id)):
+            result = json.loads(row["result"])
+            if (
+                (row["character_id"], row["character_version"]) != (char["id"], char["version"])
+                or row["message"] != data.message
+                or result.get("owner_source", ctx.private_owner) != ctx.private_owner
+                or result.get("conversation_id", char["id"]) != pending.conversation
+                or result.get("account_id", account) != account
+                or result.get("call_origin") != call_origin
+                or result.get(
+                    "submission",
+                    {"intent": None, "video_selection": ((result.get("card") or {}).get("data") or {}).get("selection")},
+                ) != submission
+            ):
+                raise HTTPException(409, "该请求已绑定其他对话")
+            return ctx.visible(result)
+
+        if not call_origin and not call_task and not data.reply_to_message_id:
+            if admitted:
+                self.executions.mark(request_id, "dispatching")
+            command = await owner_command(ctx, data, request_id, char, account, pending, self._model)
+            if command is not None:
                 with ctx.store.db as database:
-                    persist_turn(database, result)
-            if not call_origin and str(data.message or "").strip():
+                    self._record_turn(
+                        database, command, request_id, data.message, ChatIntent(action="chat"),
+                        char, display_name, submission, call_origin,
+                    )
                 self._notify_owner_contact_utterance(
                     request_id=request_id, account=account, char=char,
                     conversation=pending.conversation, text=data.message,
                 )
-            if owner_scope and intent.action == "chat" and not intent._identity_reply:
-                reply_text = str(result.get("reply_text") or "").strip()
+                return ctx.visible(command)
+            if admitted:
+                self.executions.mark(request_id, "running")
 
-                def observer_authorized():
-                    return owner_scope == runtime.relationships.owner_scope(
-                        runtime.character, ctx.account(), runtime.daily_memory,
+        uses_model_card = getattr(chat_model_provider(runtime), "uses_model_card", False)
+        routing_active = turn_router.routing_client(runtime) is not None or has_assistant_model
+        task_context = {}
+        if call_task:
+            task_context["recent_task_cards"] = [call_task]
+        elif (data.intent is None or data.intent.action in {"steer_task", "cancel_task", "task_status", *_TASK_CONTROLS}
+              or (data.intent.action == "chat" and routing_active)):
+            task_context = ctx.task_context(char, account, data)
+        if data.video_selection and data.intent is None:
+            task_context["video_selection"] = data.video_selection.model_dump()
+
+        notes, audit, recalled_sources, history = [], None, set(), []
+        history_use, object_use, card_policy = None, None, None
+        owner_scope = None
+        if data.intent is None or data.intent.action == "chat":
+            memory = runtime.daily_memory
+            scope = runtime.memory_organizer.scope()
+            preference = memory.preference(scope)
+            if preference["enabled"]:
+                owner_scope = runtime.relationships.owner_scope(char, account, memory)
+            query = data.message
+            from .models import memory_query
+            cleaned_q = memory_query(query, char)
+            notes = private_rows(runtime, cleaned_q) if preference["enabled"] and cleaned_q else []
+            audit = {
+                "memory_scope": scope,
+                "memory_channel": "operator",
+                "memory_preference_revision": preference["revision"],
+                "organized_memory": [
+                    memory.organized_reference(note)
+                    | ({"source_key": note["exact_source"]["source_key"]} if note.get("exact_source") else {})
+                    for note in notes
+                ],
+            } if notes else None
+            recalled_sources = {
+                ref["source_key"]
+                for ref in (audit or {}).get("organized_memory", [])
+                if "source_key" in ref
+            }
+            if routing_active and not data.reply_to_message_id:
+                pinned_ids = self.executions.history_sources(request_id) if admitted else None
+                captured_history = ctx.assistant_history(
+                    char, account, full_turns=uses_model_card, recalled_sources=recalled_sources,
+                    include_source_ids=True, source_ids=set(pinned_ids) if pinned_ids is not None else None,
+                )
+                actual_ids = [item["_source_id"] for item in captured_history if "_source_id" in item]
+                if pinned_ids is not None and actual_ids != pinned_ids:
+                    raise HTTPException(409, "原执行引用的私聊历史已变化，请重新提出消息")
+                if admitted:
+                    self.executions.history_sources(request_id, actual_ids)
+                history = captured_history if uses_model_card else [
+                    {k: v for k, v in item.items() if not k.startswith("_")} for item in captured_history
+                ]
+                history_use = history_preference(runtime) if history else None
+                object_use = (object_scope(runtime), history_preference(runtime)) if task_context.get("objects") else None
+                card_policy = history_preference(runtime) if (task_context.get("recent_task_cards") or task_context.get("history_task_cards")) else None
+
+        anchor = self.executions.current_anchor(request_id, pending.conversation) if admitted else None
+        if anchor:
+            history = anchor["history"]
+            task_context = {"reply_anchor": {"message_id": anchor["message_id"], "role": anchor["role"]}}
+            if objects := ctx.conversation_objects(char, account, turn_id=anchor["request_id"]):
+                task_context["objects"] = objects
+            history_use = history_preference(runtime)
+            object_use = (object_scope(runtime), history_use) if task_context.get("objects") else None
+            card_policy = None
+
+        def validate_history():
+            if pending.conversation != ctx.conversation(char):
+                raise HTTPException(409, "会话已切换，请重新发送")
+            if object_use and object_use != (object_scope(runtime), history_preference(runtime)):
+                raise HTTPException(409, "已引用的对象权限变化，请重新查询")
+            if card_policy and card_policy != history_preference(runtime):
+                raise HTTPException(409, "历史引用设置已变化，请重新发送")
+            if anchor:
+                if (history_use != history_preference(runtime)
+                        or anchor != self.executions.current_anchor(request_id, pending.conversation)):
+                    raise HTTPException(409, "引用内容或授权已经变化，请重新选择引用。")
+            elif history_use and (
+                history_use != history_preference(runtime)
+                or captured_history != ctx.assistant_history(
+                    char, account, full_turns=uses_model_card, recalled_sources=recalled_sources,
+                    include_source_ids=True,
+                    source_ids={item["_source_id"] for item in captured_history if "_source_id" in item},
+                )
+            ):
+                raise HTTPException(409, "引用的私聊历史已变化，请重新生成")
+
+        # Phase 1: Route via background llm-default (releases chat_routing_generation before front_dialogue!)
+        intent = await turn_router.route_chat_turn(
+            ctx,
+            char,
+            account,
+            request_id,
+            data,
+            task_context,
+            history=history,
+            validate_history=validate_history,
+            report=report,
+            generation_slot=self._generation_slot,
+            model_caller=self._model,
+        )
+        if data.intent is not None and data.intent.action == "chat" and intent.action != "chat":
+            raise HTTPException(503, "这轮未生成可用的对话回复，可以重试。")
+
+        ctx.check_scope(char, account)
+        if data.call_scope and data.call_scope != object_scope(runtime):
+            raise HTTPException(409, "通话授权已变化，请重新开始通话")
+
+        if (not anchor and admitted and routing_active and intent.action == "chat" and not intent.reference
+                and intent._history_quote is not None and history):
+            validate_history()
+            anchor = self.executions.select_topic(request_id, pending.conversation, captured_history, intent._history_quote)
+            # A new topic or ambiguous quote has no implicit transcript. Only
+            # an authorized, unique match can narrow this read-only reply.
+            history = anchor["history"] if anchor else []
+
+        recorded = False
+
+        def persist_turn(database, result):
+            nonlocal recorded
+            ctx.check_scope(char, account, account_may_resolve=True)
+            if pending.conversation != ctx.conversation(char):
+                raise HTTPException(409, "会话已切换，请重新发送")
+            if anchor:
+                validate_history()
+            self._record_turn(database, result, request_id, data.message, intent, char, display_name, submission, call_origin)
+            recorded = True
+
+        def persist_task_origin(database, result):
+            result["task_origin"] = request_id
+            persist_turn(database, result)
+
+        used_front_dialogue = False
+        if intent.action == "chat":
+            if intent._identity_reply:
+                validate_history()
+                result = {
+                    "reply_text": intent._reply_markdown,
+                    "reply_format": "plain",
+                    "card": None,
+                    "private": True,
+                    "assistant_context": False,
+                }
+            elif not routing_active:
+                scope = ctx.scope(char)
+                event = {"event_id": "operator:" + request_id, "text": data.message, "sender_name": owner_address_label(char), "is_operator": True}
+                async with self._generation_slot():
+                    try:
+                        history_policy = history_preference(runtime)
+                        world = runtime.world_state.owner_context(char, account, cues=data.message, contact_request_id=request_id)
+                        relationship = world.relationship
+                        if history_policy["history_enabled"] and not anchor:
+                            relation = {"tier": relationship.tier}
+                            if relationship.affect_projection and relationship.affect_projection.tone_hint:
+                                relation["tone_hint"] = relationship.affect_projection.tone_hint
+                            reply_obj, offline_audit = await runtime.generate_reply(
+                                scope, char, event, relationship=relation, mode="operator_chat", owner_world=world,
+                            )
+                        else:
+                            offline_notes = private_rows(runtime, data.message)
+                            offline_audit = {}
+                            memory_notes = ()
+                            if offline_notes:
+                                mem = runtime.daily_memory
+                                binding = runtime.memory_organizer.scope()
+                                offline_audit = {
+                                    "memory_scope": binding,
+                                    "memory_channel": "operator",
+                                    "memory_preference_revision": mem.preference(binding)["revision"],
+                                    "organized_memory": [mem.organized_reference(note) for note in offline_notes],
+                                }
+                                memory_notes = (dump([note["anecdote"] for note in offline_notes]),)
+                            if world_text := world.text_context():
+                                memory_notes += (world_text,)
+                            messages = build_owner_chat_context(
+                                char,
+                                event,
+                                account_facts=operating_account_facts(runtime.account.status()),
+                                memories=world.saved,
+                                history=history if anchor else (),
+                                memory_notes=memory_notes,
+                                tier=relationship.tier,
+                                affect_projection=relationship.affect_projection,
+                            )
+                            if anchor:
+                                validate_history()
+                            reply_obj = await chat_model_provider(runtime).generate(messages, char, event["event_id"], source_text=data.message)
+                        if history_policy != history_preference(runtime):
+                            raise HTTPException(409, "私聊历史设置已变化，请重新生成")
+                        if relationship.scope and relationship.scope != runtime.relationships.owner_scope(
+                            char, account, runtime.daily_memory,
+                        ):
+                            raise HTTPException(409, "关系或记忆授权已变化，请重新发送")
+                        offline_audit.update(world.audit or {})
+                        runtime.validate_memory_delivery(offline_audit)
+                    except (ValueError, TimeoutError, httpx.HTTPError) as error:
+                        raise HTTPException(503, "暂时无法生成回复，请重试。") from error
+                    ctx.check_scope(char, account)
+                    if not anchor:
+                        runtime.context.record(
+                            scope, char, event,
+                            None if "memory_preference_revision" in offline_audit else reply_obj.spoken_text,
+                            "operator_chat", memory_kind="operator_private",
+                        )
+                result = {"reply_text": reply_obj.spoken_text, "emotion": reply_obj.emotion, "card": None, "private": True}
+                if "memory_preference_revision" in offline_audit:
+                    result["organized_memory"] = {
+                        key: offline_audit[key]
+                        for key in ("organized_memory", "memory_scope", "memory_channel", "memory_preference_revision")
+                    }
+            else:
+                # Handle task_history discussion / recall_reason if a task card was referenced
+                discussed = None
+                discussed_facts = None
+                chat_audit = audit
+                if intent.reference:
+                    discussed_facts, discussed, chat_audit = await self._handle_task_history_discussion(
+                        char, account, data, intent, task_context, audit
+                    )
+                    if isinstance(discussed_facts, dict) and "clarify_reply" in discussed_facts:
+                        validate_history()
+                        result = {"reply_text": discussed_facts["clarify_reply"], "card": None}
+                        ctx.check_scope(char, account, account_may_resolve=True)
+                        with ctx.store.db as database:
+                            persist_turn(database, result)
+                        return ctx.visible(result)
+                ref_history = (chat_audit or {}).get("task_history") or {}
+                if isinstance(discussed_facts, dict) and discussed_facts.get("reason_reply"):
+                    validate_history()
+                    facts = ctx.task_history.read(ref_history["task_id"], ref_history["artifact"])
+                    if not facts:
+                        raise HTTPException(409, "引用的成果已变化，请重新查看")
+                    reply_text = reason_reply(facts.get("delivery"), ref_history["reason_excerpts"])
+                    decision = ChatIntent(action="chat", reference=intent.reference)
+                    decision._reply_markdown = reply_text
+                    formatting = "plain"
+                    used_front_dialogue = True
+                else:
+                    decision, chat_audit = await front_dialogue.generate_chat_reply(
+                        ctx,
+                        char,
+                        account,
+                        request_id,
+                        data,
+                        notes=notes,
+                        audit=chat_audit,
+                        history=history,
+                        topic=anchor and anchor["topic"],
+                        emit=emit,
+                        clock_fields=intent._clock_fields,
+                        discussed=discussed,
+                        discussed_facts=discussed_facts,
+                        validate_history=validate_history,
+                        report=report,
+                        generation_slot=self._generation_slot,
+                    )
+                    formatting = "markdown"
+                    used_front_dialogue = True
+                result = {
+                    "reply_text": decision._reply_markdown.strip(),
+                    "reply_format": formatting,
+                    "card": None,
+                    "private": True,
+                    "assistant_context": True,
+                }
+                if fields := getattr(decision, "_clock_fields", ()):
+                    result["clock_fields"] = list(fields)
+                if decision.reference:
+                    result["task_reference"] = decision.reference
+                    if ref_history:
+                        result["task_artifact"] = ref_history["artifact"]
+                if chat_audit:
+                    if fictional := chat_audit.get("fictional_life"):
+                        result["fictional_life"] = fictional
+                    if memory_audit := {k: v for k, v in chat_audit.items() if k not in {"task_history", "fictional_life"}}:
+                        result["organized_memory"] = memory_audit
+                audit = chat_audit
+        else:
+            if emit:
+                emit("stage", "working")
+            validate_history()
+            if intent.action in _NONCANCELLABLE_ACTIONS:
+                pending.cancellable = False
+            if admitted and intent.action not in (_PRESENTED_READS | _CURRENT_SCOPE_READS | {"clarify", "task_status"}):
+                self.executions.mark(request_id, "dispatching")
+            if intent.action in _EVENT_ACTIONS | _TASK_REFERENCE_ACTIONS:
+                events, tasks, focus = ctx.references(char)
+            else:
+                events, tasks, focus = {}, {}, None
+            source = {"call_origin": call_origin} if call_origin else {}
+            present = routing_active and intent.action in _PRESENTED_READS
+            permission = (object_scope(runtime), history_preference(runtime)) if present else None
+            runner = action_runner or self.dispatcher.execute
+            activity_id = f"act:{request_id}:{intent.action}"
+            track_tool = intent.action != "clarify"
+            if track_tool:
+                emit_tool_activity(emit, activity_id, intent.action, status="running")
+            try:
+                result = await runner(
+                    intent, char, request_id, data, events, tasks, focus, task_context,
+                    persist_turn=persist_task_origin, **source,
+                )
+            except PermissionError:
+                if track_tool:
+                    emit_tool_activity(emit, activity_id, intent.action, status="constrained",
+                                       summary="读取权限已变化，请重新查询。")
+                raise HTTPException(409, "读取权限已变化，请重新查询") from None
+            except DelegationError as error:
+                calm = calm_constraint_message(error)
+                if track_tool:
+                    emit_tool_activity(emit, activity_id, intent.action, status="constrained", summary=calm)
+                if emit:
+                    emit("stage", "constrained")
+                result = {"reply_text": calm, "card": None}
+            else:
+                for mem_evt in result.pop("memory_events", ()) or ():
+                    if callable(emit):
+                        emit("memory_updated", mem_evt)
+                if track_tool:
+                    card_data = (result.get("card") or {}).get("data") or {}
+                    tool_data = {"automation_state": card_data["state"]} if "state" in card_data else None
+                    emit_tool_activity(
+                        emit,
+                        activity_id,
+                        intent.action,
+                        status="completed",
+                        summary=str(result.get("reply_text") or "")[:120],
+                        data=tool_data,
                     )
 
-                if reply_text and observer_authorized():
-                    owner_name = owner_address_label(char)
-                    source_id = f"owner_chat:{request_id}"
-                    # The detached observer is independent of the foreground turn.
-                    with effort_scope(DEFAULT_EFFORT):
-                        schedule_runtime_post_turn(
-                            runtime, channel="owner_chat", character_id=owner_scope.character_id,
-                            platform=owner_scope.platform, uid=owner_scope.uid, display_name=owner_name,
-                            account_id=owner_scope.account_id, user_text=data.message, assistant_text=reply_text,
-                            source_id=source_id, authorized=observer_authorized, affect_key=owner_scope.affect_key,
-                        )
-            return ctx.visible(result)
+            packet = build_delivery_packet(intent, result)
+            if result.get("task_origin") == request_id:
+                # TaskRuntime.create commits the task and originating turn together.
+                # Finish the foreground request on that receipt, never on a second model call.
+                if not recorded or ctx.runtime.tasks.current(request_id) is None:
+                    raise RuntimeError("Task admission requires a persisted task and origin")
+            elif present and (result.get("card") or {}).get("type") != "agent_task":
+                if permission != (object_scope(runtime), history_preference(runtime)):
+                    raise HTTPException(409, "读取权限已变化，请重新查询")
+                if intent.action not in (
+                    _CURRENT_SCOPE_READS | {"web_lookup", "owner_binding", "owner_profile"}
+                ):
+                    result = await front_dialogue.paraphrase_delivery(
+                        ctx, char, account, request_id, data, result, packet, audit,
+                        generation_slot=self._generation_slot,
+                    )
+                if permission != (object_scope(runtime), history_preference(runtime)):
+                    raise HTTPException(409, "读取权限已变化，请重新查询")
+                if (result.get("tool_receipt") and (result.get("card") or {}).get("type") != "memory_summary"
+                        and intent.action not in {"web_lookup", "memory_search"}):
+                    result["assistant_read_scope"] = permission[0]
+
+        ctx.check_scope(char, account, account_may_resolve=True)
+        if used_front_dialogue and not anchor:
+            event = {"event_id": "operator:" + request_id, "text": data.message, "sender_name": owner_address_label(char), "is_operator": True}
+            runtime.context.record(
+                ctx.scope(char), char, event, None if audit else result["reply_text"],
+                "operator_chat", memory_kind="operator_private",
+            )
+        if not recorded:
+            with ctx.store.db as database:
+                persist_turn(database, result)
+        if not call_origin and str(data.message or "").strip():
+            self._notify_owner_contact_utterance(
+                request_id=request_id, account=account, char=char,
+                conversation=pending.conversation, text=data.message,
+            )
+        if owner_scope and intent.action == "chat" and not intent._identity_reply:
+            reply_text = str(result.get("reply_text") or "").strip()
+
+            def observer_authorized():
+                return owner_scope == runtime.relationships.owner_scope(
+                    runtime.character, ctx.account(), runtime.daily_memory,
+                )
+
+            if reply_text and observer_authorized():
+                owner_name = owner_address_label(char)
+                source_id = f"owner_chat:{request_id}"
+                # The detached observer is independent of the foreground turn.
+                with effort_scope(DEFAULT_EFFORT):
+                    schedule_runtime_post_turn(
+                        runtime, channel="owner_chat", character_id=owner_scope.character_id,
+                        platform=owner_scope.platform, uid=owner_scope.uid, display_name=owner_name,
+                        account_id=owner_scope.account_id, user_text=data.message, assistant_text=reply_text,
+                        source_id=source_id, authorized=observer_authorized, affect_key=owner_scope.affect_key,
+                    )
+        return ctx.visible(result)
 
     async def clear(self):
         ctx = self.ctx

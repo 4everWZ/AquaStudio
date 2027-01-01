@@ -838,8 +838,11 @@ def test_chat_history_cursor_and_activity_are_bound_to_current_scope(settings):
 
 @pytest.mark.parametrize("unknown", [False, True])
 def test_chat_corrects_original_dynamic_without_reposting(settings, monkeypatch, unknown):
-    from tuber_studio.operations.channels.dynamics import drafter as drafter_module
-    from tuber_studio.operations.channels.dynamics import publisher as module
+    from dataclasses import replace
+
+    from tuber_studio.core.errors import PublishUncertain
+    from tuber_studio.infra.platforms import creator
+    from tuber_studio.operations.channels.dynamics import drafter, publisher
 
     app = create_app(settings, adapter=ControlledPlatform())
     studio = app.state.dynamics
@@ -860,7 +863,7 @@ def test_chat_corrects_original_dynamic_without_reposting(settings, monkeypatch,
         before_send()
         writes.append((target, text, pictures))
         if unknown:
-            raise module.PublishUncertain("编辑回执不明")
+            raise PublishUncertain("编辑回执不明")
         remote["text"] = text
 
     async def generate(messages, schema, *, max_tokens):
@@ -871,9 +874,9 @@ def test_chat_corrects_original_dynamic_without_reposting(settings, monkeypatch,
         assert packet["public_sources"] == [source]
         return {"caption": new}
 
-    monkeypatch.setattr(drafter_module, "read_dynamic_caption", read)
-    monkeypatch.setattr(module, "read_dynamic_caption", read)
-    monkeypatch.setattr(module, "edit_dynamic_caption", write)
+    service = replace(creator(), read_dynamic_caption=read, edit_dynamic_caption=write)
+    monkeypatch.setattr(drafter, "creator", lambda: service)
+    monkeypatch.setattr(publisher, "creator", lambda: service)
     monkeypatch.setattr(app.state.runtime.llm, "generate_json", generate)
     monkeypatch.setattr(app.state.runtime.operation_llm, "generate_json", generate)
     with TestClient(app, base_url="http://127.0.0.1:8020", client=("127.0.0.1", 52000)) as client:

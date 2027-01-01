@@ -145,6 +145,7 @@ async def test_operation_images_excludes_gifs_for_non_vip_comments_only(settings
     monkeypatch.setattr(catalog.inspector, "inspect", fake_inspect)
     common = {
         "emotions": ["cheerful"],
+        "usage_triggers": ["你好"],
         "source": {"kind": "user_upload", "author": "test"},
         "license": {"name": "fixture"},
     }
@@ -179,8 +180,21 @@ async def test_operation_images_excludes_gifs_for_non_vip_comments_only(settings
     assert gif_asset["asset_id"] not in offered_comment_ids
     assert webp_asset["asset_id"] not in offered_comment_ids
 
+    # Rebuild this same job against current evidence. A different account's VIP status cannot carry over.
+    profile = store.get(PROFILE_CACHE_KEY)
+    vip = profile["profile"] | {"vip_active": True}
+    store.set(PROFILE_CACHE_KEY, profile | {"profile": vip})
+    refreshed = service._choice_material(comment_scope, raw_job)
+    assert {item["asset_id"] for item in refreshed["gallery"]} == {
+        gif_asset["asset_id"], png_asset["asset_id"], webp_asset["asset_id"],
+    }
+    store.set(PROFILE_CACHE_KEY, profile | {"profile": vip | {"uid": "200"}})
+    switched = service._choice_material(comment_scope, raw_job)
+    assert {item["asset_id"] for item in switched["gallery"]} == offered_comment_ids
+    store.set(PROFILE_CACHE_KEY, profile)
+
     dm_scope = ops.ImageScope(account_id="100", character_id="whale", channel="direct_message", source_id="dm-1")
-    dm_job = service.decide(dm_scope, request_key="k2", context={"incoming": "hi"}, draft="嗨")
+    dm_job = service.decide(dm_scope, request_key="k2", context={"incoming": "hi"}, draft="嗨，你好")
     raw_dm = store.one("SELECT * FROM operation_image_jobs WHERE job_id=?", (dm_job["job_id"],))
     dm_material = service._choice_material(dm_scope, raw_dm)
     offered_dm_ids = {item["asset_id"] for item in dm_material["gallery"]}

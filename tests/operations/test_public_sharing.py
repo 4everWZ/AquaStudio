@@ -5,6 +5,7 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
+from tests.support.dynamic_creator import patch_creator
 from tests.support.operations_helpers import service as service
 from tuber_studio.operations.channels.comments.timeline import observe_thread
 from tuber_studio.operations.channels.dynamics import publisher as dynamics_module
@@ -217,7 +218,7 @@ async def test_mention_timeout_reconciles_original_once_after_service_restart(se
         }
 
     service.account.adapter = SimpleNamespace(reconcile_dynamic_publication=read)
-    monkeypatch.setattr(dynamics_module, "publish_text", submit)
+    patch_creator(monkeypatch, dynamics_module, publish_text=submit)
     post = service._save_decision(service._character(), True, {
         "action": "post", "reason": "约大家一起看日出", "source_ids": [], "content": TEXT,
         "next_evaluation_seconds": 1800, "presentation": {"mentions": mentions, "link_source_ids": []},

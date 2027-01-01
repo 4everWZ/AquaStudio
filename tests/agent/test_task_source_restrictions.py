@@ -7,6 +7,7 @@ import pytest
 
 from evaluations.memory.creative_memory_receipt import WRITE_TABLES, counts
 from tests.support.agent_helpers import frame, page, reading, selection
+from tests.support.dynamic_creator import patch_creator
 from tuber_studio.agent.tasks import public_sources, public_video
 from tuber_studio.agent.tasks.delivery import AdditionalVideoRead, DelegationError, evidence_index
 from tuber_studio.agent.tasks.tools import Video, create_task_runtime
@@ -33,8 +34,8 @@ async def test_412_survives_tool_runtime_and_owner_task_detail(settings, monkeyp
                 base_url="https://example.org", transport=httpx.MockTransport(limited)
             )
 
-    monkeypatch.setattr(public_sources, "BrowsingAdapter", Read)
-    monkeypatch.setattr(public_video, "BrowsingAdapter", Read)
+    patch_creator(monkeypatch, public_sources, reader=Read)
+    patch_creator(monkeypatch, public_video, reader=Read)
     app = create_app(settings)
     try:
         tasks = app.state.runtime.tasks
@@ -103,7 +104,7 @@ async def test_restricted_frame_preserves_subtitle_and_prior_frame(monkeypatch, 
     async def observe(*args, **kwargs):
         return {"evidence_ids": ["first"], "observations": "已见的画面"}
 
-    monkeypatch.setattr(public_video, "BrowsingAdapter", Partial)
+    patch_creator(monkeypatch, public_video, reader=Partial)
     receipt = await public_video.read_public_part(
         SimpleNamespace(id=str(uuid4())),
         Video(bvid=BV, part=2, start=4, end=10),

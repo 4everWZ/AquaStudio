@@ -10,6 +10,7 @@ import httpx
 import pytest
 import uvicorn
 
+from tests.support.dynamic_creator import patch_creator
 from tuber_studio.agent.voice import private_call
 from tuber_studio.app import create_app
 from tuber_studio.infra.inference.responses_provider import FunctionCall, ResponseTurn
@@ -306,7 +307,7 @@ async def test_private_video_editor_reads_preferences_only_after_research(owner,
         assert note not in str([task,meta,frames,question,options])
         return {"evidence_ids":[frames[0]["id"]], "observations":"左侧有一把椅子。"}
 
-    monkeypatch.setattr(public_video, "BrowsingAdapter", Platform)
+    patch_creator(monkeypatch, public_video, reader=Platform)
     state.browsing.evidence.visual = SimpleNamespace(analyze_video_evidence=observe)
     task_id = None
     frames = []

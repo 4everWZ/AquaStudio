@@ -1557,6 +1557,19 @@ async def test_revisited_video_replies_to_new_comments_without_another_main_repl
     await finished(browsing, automatic=True, video_only=True)
     await finished(browsing, automatic=True, interaction_only=True)
     await wait_for_sends(browsing)
+    # The third same-video comment is still a new reply, but its burst diagnostic requires approval.
+    assert [target["parent"] for target, _ in browsing.adapter.sent] == ["0", "501"]
+    pending, = [item for item in browsing.intents() if item["target"]["parent"] == "502"]
+    assert pending["status"] == "pending_review" and pending["receipt"] is None
+    assert pending["target"]["avalon_risk"]["reasons"] == ["same_bv_burst"]
+    assert pending["target"]["avalon_risk"]["same_bv_recent_count"] == 2
+    with pytest.raises(ValueError):
+        await browsing.publish(pending["id"])
+    assert [target["parent"] for target, _ in browsing.adapter.sent] == ["0", "501"]
+    browsing.review(pending["id"], "approve")
+    sent = await browsing.publish(pending["id"])
+    assert sent["status"] == "published" and sent["receipt"]["rpid"]
+    assert browsing.adapter.sent[-1][1] == pending["text"]
     assert [target["parent"] for target, _ in browsing.adapter.sent] == ["0", "501", "502"], (
         [(item["kind"], item["status"], item["error"]) for item in browsing.intents()],
         browsing.operations.last_send_error,

@@ -214,6 +214,12 @@ async def test_p1_chat_operations_schedule_stop_t2_split_and_system_health(setti
             "schedules.create",
         } <= targets1
 
+        # Read the accepted turn before confirmation can replace its visible card.
+        delivered = await asyncio.wait_for(anext(event_stream), 2)
+        assert "event: delivery" in delivered
+        proposal = json.loads(delivered.split("data: ", 1)[1].strip())
+        assert proposal["request_id"] == req1 and proposal["card"] == card1
+
         confirm1 = (
             await client.post(
                 f"{CHAT}/turns/{req1}/control-confirm",
@@ -226,6 +232,9 @@ async def test_p1_chat_operations_schedule_stop_t2_split_and_system_health(setti
 
         sse_chunk = await asyncio.wait_for(anext(event_stream), 2)
         assert "event: control_updated" in sse_chunk
+        sse_data = json.loads(sse_chunk.split("data: ", 1)[1].strip())
+        assert sse_data["action"] == "applied" and "operations" in sse_data["domains"]
+        assert sse_data["batch_id"] == confirm1["card"]["data"]["batch_id"]
 
         schedules = facade.list_schedules()
         assert len(schedules) >= 1

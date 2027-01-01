@@ -255,6 +255,7 @@ def _editorial(
     reason: str,
     *,
     source_ids: list[str] | tuple[str, ...] = (),
+    reference_ids: list[str] | tuple[str, ...] = (),
     angle: str = "",
     opening_approach: str = "",
     call_id: str = "c-editorial",
@@ -269,6 +270,7 @@ def _editorial(
                     "decision": decision,
                     "reason": reason,
                     "source_ids": list(source_ids),
+                    "reference_ids": list(reference_ids),
                     "angle": angle,
                     "opening_approach": opening_approach,
                     "next_evaluation_seconds": 1800,
@@ -333,7 +335,7 @@ async def _sc_single_video_vs_overlap(tmp_dir: Path, win: dict[str, Any], *, nea
             assert f"video:{bvid}" in pool_ids and obs_id not in pool_ids and cid in pool_ids
 
             env.runtime.operation_responses = _ScriptedResponses([
-                _editorial("draft", "分享近期经历与互动", source_ids=[f"video:{bvid}"], angle="旋转棱镜靠水银槽承重"),
+                _editorial("draft", "分享近期经历与互动", reference_ids=[f"video:{bvid}"], angle="想做一盏静音旋转灯"),
                 _draft("看到灯塔旋转棱镜靠水银槽承重几乎没有摩擦声，老机械巧思真迷人。",
                        [{"source_id": f"video:{bvid}", "source_excerpt": v1_text, "caption_excerpt": "靠水银槽承重几乎没有摩擦声"}]),
             ])
@@ -369,7 +371,7 @@ async def _sc_multi_material(tmp_dir: Path, win: dict[str, Any], *, near_s: floa
             _seed_video(env, "BV00DEMO2001", "盐水浮力小实验", [{"start": 24, "text": v_txt}], anchor - 400)
             cid = _seed_comment(env, "BV00DEMO2002", "88001", "50011", "实验搭子", c_txt, anchor - 200)
             env.runtime.operation_responses = _ScriptedResponses([
-                _editorial("draft", "分享近期经历与互动", source_ids=["video:BV00DEMO2001", cid], angle="盐水浮力与温水溶盐"),
+                _editorial("draft", "分享近期经历与互动", reference_ids=["video:BV00DEMO2001", cid], angle="给自己的盐水实验选水温"),
                 _draft("盐水里鸡蛋慢慢立在杯子中间，再加上温水溶盐更不容易沉底的提醒，晚上想复现一下。", [
                     {"source_id": "video:BV00DEMO2001", "source_excerpt": v_txt, "caption_excerpt": "鸡蛋慢慢立在杯子中间"},
                     {"source_id": cid, "source_excerpt": c_txt, "caption_excerpt": "温水溶盐更不容易沉底"},
@@ -436,7 +438,7 @@ async def _sc_near_eligibility(tmp_dir: Path, win: dict[str, Any], *, near_s: fl
             assert (await ea.dynamics.evaluate(manual=False))["action"] == "wait" and len(ea.runtime.operation_responses.packets) == 1
         with _virtual_clock(anchor + 15.0):
             eb.runtime.operation_responses = _ScriptedResponses([
-                _editorial("draft", "分享近期经历与互动", source_ids=[f"video:{bvid}"], angle="退潮时叶片反向旋转发电"),
+                _editorial("draft", "分享近期经历与互动", reference_ids=[f"video:{bvid}"], angle="我想做的双向水车"),
                 _draft("潮汐叶片在退潮时反向旋转发电，好想听听水流声。", [{"source_id": f"video:{bvid}", "source_excerpt": txt, "caption_excerpt": "退潮时反向旋转发电"}]),
             ])
             assert (await eb.dynamics.evaluate(manual=False))["post_id"] is not None
@@ -546,7 +548,7 @@ async def _sc_same_structure(tmp_dir: Path, win: dict[str, Any], *, near_s: floa
             clock.advance(60.0)
             _due(en.dynamics)
             en.runtime.operation_responses = _ScriptedResponses([
-                _editorial("draft", "分享近期经历与互动", source_ids=[f"video:{bvid}"], angle="下潜前排气检查两遍"),
+                _editorial("draft", "分享近期经历与互动", reference_ids=[f"video:{bvid}"], angle="下次潜水前我的检查清单"),
                 _draft(cap, [{"source_id": f"video:{bvid}", "source_excerpt": txt, "caption_excerpt": "阀门排气检查两遍"}]),
             ])
             await en.dynamics.evaluate(manual=False)
@@ -554,7 +556,7 @@ async def _sc_same_structure(tmp_dir: Path, win: dict[str, Any], *, near_s: floa
             el.runtime.operation_responses = None
             el.legacy_llm.outputs = [
                 {"decision": "wait", "reason": "素材较薄", "source_ids": [], "angle": "", "opening_approach": "", "next_evaluation_seconds": 1800},
-                {"decision": "draft", "reason": "分享近期经历与互动", "source_ids": [f"video:{bvid}"], "angle": "下潜前排气检查两遍", "opening_approach": "", "next_evaluation_seconds": 1800},
+                {"decision": "draft", "reason": "分享近期经历与互动", "source_ids": [], "reference_ids": [f"video:{bvid}"], "angle": "下次潜水前我的检查清单", "opening_approach": "", "next_evaluation_seconds": 1800},
                 {"action": "post", "reason": "分享近期经历与互动", "content": cap, "source_ids": [f"video:{bvid}"],
                  "points": [{"text": "阀门排气检查两遍", "source_ids": [f"video:{bvid}"]}], "next_evaluation_seconds": 1800},
             ]
@@ -588,7 +590,7 @@ async def _sc_wait_48s_other_entry(tmp_dir: Path, win: dict[str, Any], *, near_s
                    "character_version": ec.char["version"], "period_timezone": DEFAULT_WINDOW_TIMEZONE,
                    "period_start_at": anchor - 1800, "period_end_at": clock.get(), "dynamic_retry_at": 0}
             ec.runtime.operation_responses = _ScriptedResponses([
-                _editorial("draft", "分享近期经历与互动", source_ids=[f"watch:{bvid}"], angle="海带烘干前先冲掉盐霜"),
+                _editorial("draft", "分享近期经历与互动", reference_ids=[f"watch:{bvid}"], angle="自己的海带晾晒计划"),
                 _draft("《海带晒制全过程》先用淡水冲掉盐霜这一步挺讲究。", [{"source_id": f"watch:{bvid}", "source_excerpt": "海带晒制全过程", "caption_excerpt": "海带晒制全过程"}]),
             ])
             assert await ec.dynamics.prepare_schedule_closeout(run, public_period_brief(ec.store, run), ec.char, guard=lambda: None)
@@ -636,7 +638,7 @@ async def _sc_unknown_entry(tmp_dir: Path, win: dict[str, Any], *, near_s: float
             )
             clock.advance(48.0)
             env.runtime.operation_responses = _ScriptedResponses([
-                _editorial("draft", "分享近期经历与互动", source_ids=[f"video:{bvid}"], angle="防波堤石缝里的小螃蟹"),
+                _editorial("draft", "分享近期经历与互动", reference_ids=[f"video:{bvid}"], angle="下次去海边找螃蟹"),
                 _draft("退潮后防波堤石缝里藏着小螃蟹，好治愈。", [{"source_id": f"video:{bvid}", "source_excerpt": txt, "caption_excerpt": "防波堤石缝里"}]),
             ])
             await env.dynamics.evaluate(manual=False)
@@ -682,7 +684,7 @@ async def _sc_reopen_new_evidence(tmp_dir: Path, win: dict[str, Any], *, near_s:
             _due(ec.dynamics)
             cid = _seed_comment(ec, bvid, "99001", "60001", "海图迷", c_txt, clock.get() - 30)
             ec.runtime.operation_responses = _ScriptedResponses([
-                _editorial("draft", "分享近期经历与互动", source_ids=[f"video:{bvid}", cid], angle="浮标节拍对应海图编号"),
+                _editorial("draft", "分享近期经历与互动", reference_ids=[f"video:{bvid}", cid], angle="给自己设计一张浮标海图"),
                 _draft("看到浮标节拍还能对应海图编号，一下子串起来了。", [
                     {"source_id": f"video:{bvid}", "source_excerpt": v1, "caption_excerpt": "浮标节拍"},
                     {"source_id": cid, "source_excerpt": c_txt, "caption_excerpt": "对应海图编号"},
@@ -699,7 +701,7 @@ async def _sc_reopen_new_evidence(tmp_dir: Path, win: dict[str, Any], *, near_s:
             _due(ev.dynamics)
             _seed_video(ev, bvid, "夜间港口浮标信号", [{"start": 15, "text": v1}, {"start": 92, "text": v2}], clock.get() - 20)
             ev.runtime.operation_responses = _ScriptedResponses([
-                _editorial("draft", "分享近期经历与互动", source_ids=[f"video:{bvid}"], angle="闪光周期对应摩斯编号"),
+                _editorial("draft", "分享近期经历与互动", reference_ids=[f"video:{bvid}"], angle="为自己的灯塔编一套灯语"),
                 _draft("补读完发现不同航道的闪光周期对应摩斯编号。", [{"source_id": f"video:{bvid}", "source_excerpt": v2, "caption_excerpt": "不同航道的闪光周期对应摩斯编号"}]),
             ])
             await ev.dynamics.evaluate(manual=False)
