@@ -8,11 +8,14 @@ from fastapi import Depends, HTTPException, Query
 from pydantic import Field
 
 from ...agent.control.engine import _validate_against_schema
-from ...agent.control.system_specs import (
+from ...agent.control.plugin_control import (
     PluginConflictError,
     PluginNotFoundError,
-    apply_runtime_plugin_update,
+    PluginState,
+    patch_plugin,
+    plugin_states,
 )
+from ...agent.control.service import ControlService
 from ...core.channel_plugins import ChannelPluginRegistry, VisualChannelProfile
 from ...core.models import StrictModel
 from ...core.plugins import PluginDomain, PluginHealth, PluginHub, PluginMeta
@@ -25,12 +28,15 @@ class PluginListResponse(StrictModel):
     plugins: list[PluginMeta]
     health: list[PluginHealth]
     domains: list[PluginDomain]
+    revision: str
+    states: list[PluginState]
 
 
 class PluginPatchRequest(StrictModel):
     """Partial update payload for enabling/disabling or configuring a plugin."""
 
     enabled: bool | None = None
+    expected_revision: str | None = None
     config: dict[str, Any] | None = None
 
 
@@ -74,7 +80,9 @@ def register_plugin_routes(app, runtime, auth) -> None:
             if hub.get_registry(domain) is None:  # type: ignore[arg-type]
                 raise HTTPException(404, f"未知插件域: {domain}")
             target_domain = domain
+        states, revision = plugin_states(hub, target_domain)
         return PluginListResponse(
+            states=states, revision=revision,
             plugins=hub.list_all_meta(target_domain),
             health=hub.list_all_health(target_domain),
             domains=hub.domains(),
@@ -90,11 +98,12 @@ def register_plugin_routes(app, runtime, auth) -> None:
     async def update_system_plugin(domain: str, plugin_id: str, body: PluginPatchRequest):
         _require_hub(runtime)
         try:
-            updated = apply_runtime_plugin_update(
-                runtime,
+            updated = await patch_plugin(
+                ControlService.for_runtime(runtime),
                 domain,
                 plugin_id,
                 enabled=body.enabled,
+                expected_revision=body.expected_revision,
                 config=body.config,
                 validate_schema=_validate_against_schema,
             )

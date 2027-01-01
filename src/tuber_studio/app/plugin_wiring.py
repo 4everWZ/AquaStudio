@@ -41,7 +41,7 @@ from ..agent.tasks.task_archive import TaskArchive
 from ..core.activity import ActivityPlugin
 from ..core.articles import ArticlePublisher
 from ..core.backup_rotation import BackupStore
-from ..core.channel_plugins import ChannelPluginRegistry
+from ..core.channel_plugins import ChannelPluginRegistry, PlatformSwitch
 from ..core.history_storage import HistoryStoragePlugin
 from ..core.plugins import PluginDomain, PluginHub, PluginRegistry
 from ..core.replay import HighlightSelector, ReplayMediaPlugin
@@ -188,9 +188,41 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
     hub = PluginHub()
     hub.register_registry("history_storage", history_registry(store))
     hub.register_registry("backup_store", backup_registry(os.environ.get("TUBER_BACKUP_ROOT"), store))
+    channel_registry = ChannelPluginRegistry(store=store)
+    for platform, name in (("bilibili", "哔哩哔哩"), ("qq", "QQ"), ("telegram", "Telegram"), ("weixin", "微信")):
+        channel_registry.register(PlatformSwitch(platform, name))
+    register_builtin_channel_plugins(
+        channel_registry, parent="channel.platform_bilibili",
+        adapter_provider=lambda: getattr(getattr(runtime, "browsing", None), "adapter", None),
+        notice_provider=lambda account: runtime.browsing.inbox_runner.activity_feed.campaign_notices(account),
+        read_provider=lambda: getattr(getattr(runtime, "browsing", None), "_read", None),
+    )
+    register_builtin_qq_channels(channel_registry, parent="channel.platform_qq")
+    register_builtin_telegram_channels(channel_registry, parent="channel.platform_telegram")
+    register_builtin_weixin_channels(channel_registry, parent="channel.platform_weixin")
+    hub.register_registry("channel", channel_registry)
+    operations = getattr(runtime, "operations", None)
+    if callable(getattr(operations, "bind_channel_plugins", None)):
+        channels = {
+            **dict.fromkeys(("comments", "comment_likes", "comment_dislikes"), "bilibili_comment"),
+            **dict.fromkeys(("dynamics", "dynamic_likes"), "bilibili_dynamic"),
+            **dict.fromkeys(("browsing", "video_publish", "video_likes", "video_dislikes",
+                             "video_favorites", "video_coins"), "platform_bilibili"),
+            "messages": "bilibili_dm",
+        }
+        operations.bind_channel_plugins(channel_registry, channels)
+
+        def withdraw_pending(db, disabled):
+            sends = getattr(getattr(runtime, "browsing", None), "sends", None)
+            if sends:
+                sends.withdraw_channels(db, {channel for channel, key in channels.items() if key in disabled})
+
+        channel_registry.on_disabled = withdraw_pending
+
     activities: PluginRegistry[ActivityPlugin] = PluginRegistry("activity", store=store)
-    for activity in (DiscoveryActivityPlugin, InteractionActivityPlugin, LiveActivityPlugin):
-        activities.register(activity(runtime))
+    for activity in (DiscoveryActivityPlugin, InteractionActivityPlugin):
+        activities.register(activity(runtime), parent="channel.platform_bilibili")
+    activities.register(LiveActivityPlugin(runtime))
     if getattr(store, "db", None) is not None:
         activities.register(VideoActivityPlugin(runtime))
         activities.register(HighlightActivity(runtime))
@@ -209,10 +241,11 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
             topics.register(source(runtime))
     hub.register_registry("video_topic", topics)
     publishers: PluginRegistry[ArticlePublisher] = PluginRegistry("article_publisher", store=store)
-    publishers.register(OfficialArticles(lambda: getattr(getattr(runtime, "account", None), "article_client", None)))
+    publishers.register(OfficialArticles(lambda: getattr(getattr(runtime, "account", None), "article_client", None)),
+                        parent="channel.platform_bilibili")
     hub.register_registry("article_publisher", publishers)
     feedback: PluginRegistry[VideoFeedbackPlugin] = PluginRegistry("video_feedback", store=store)
-    feedback.register(PublicVideoFeedback(store))
+    feedback.register(PublicVideoFeedback(store), parent="channel.platform_bilibili")
     hub.register_registry("video_feedback", feedback)
     comparisons: PluginRegistry[VideoExperimentPlugin] = PluginRegistry("video_experiment", store=store)
     for experiment in (Timing(), OpeningTrim()):
@@ -225,18 +258,6 @@ def build_runtime_plugin_hub(runtime: Any) -> PluginHub:
     highlights.register(RepeatedTopic())
     hub.register_registry("highlight_selector", highlights)
     hub.register_registry("activity", activities)
-
-    channel_registry = ChannelPluginRegistry(store=store)
-    register_builtin_channel_plugins(
-        channel_registry,
-        adapter_provider=lambda: getattr(getattr(runtime, "browsing", None), "adapter", None),
-        notice_provider=lambda account: runtime.browsing.inbox_runner.activity_feed.campaign_notices(account),
-        read_provider=lambda: getattr(getattr(runtime, "browsing", None), "_read", None),
-    )
-    register_builtin_qq_channels(channel_registry)
-    register_builtin_telegram_channels(channel_registry)
-    register_builtin_weixin_channels(channel_registry)
-    hub.register_registry("channel", channel_registry)
 
     ledger = (
         ObservationLedger(store) if store is not None and getattr(store, "db", None) is not None else None

@@ -74,6 +74,15 @@ class OperationsPolicy(StrictModel):
     max_recoveries: int = Field(default=8, ge=0, le=64)
 
 
+ENGAGEMENT_CHANNELS = {
+    "video_like": "video_likes",
+    "video_fav": "video_favorites",
+    "video_coin": "video_coins",
+    "comment_like": "comment_likes",
+    "comment_dislike": "comment_dislikes",
+    "dynamic_like": "dynamic_likes",
+}
+
 REACTION_CHANNELS = frozenset({"comment_likes", "video_likes", "video_favorites", "video_coins", "dynamic_likes",
                                "comment_dislikes", "video_dislikes"})
 COMMENT_WRITE_FILTER = "COALESCE(CASE WHEN json_valid(intent) THEN json_extract(intent,'$[2]') END,'') NOT IN ('like','favorite','coin')"
@@ -183,6 +192,8 @@ class OperationsControl:
         self.draining = False
         self.last_send_error = None
         self.on_reserved = None
+        self._plugins = None
+        self._channel_ids = {}
         self._admitted = set()
         store.db.executescript("""
             CREATE TABLE IF NOT EXISTS account_writes(
@@ -382,10 +393,35 @@ class OperationsControl:
             return False
         return not self.agenda or self.agenda.permits(capability)
 
+    def bind_channel_plugins(self, registry, channels):
+        self._plugins = registry
+        self._channel_ids = dict(channels)
+
+    def channel_enabled(self, channel):
+        key = self._channel_ids.get(channel)
+        return not key or self._plugins.is_enabled(key)
+
+    def check_channel(self, channel):
+        if not self.channel_enabled(channel):
+            raise ValueError("平台或渠道插件已停用，保留草稿")
+
+    def channel_guard(self, channel):
+        """Snapshot the grant before awaiting preflight. A disable/enable cannot restore it."""
+        key = self._channel_ids.get(channel)
+        self.check_channel(channel)
+        generation = self._plugins.generation(key) if key else None
+
+        def check():
+            self.check_channel(channel)
+            if key and self._plugins.generation(key) != generation:
+                raise ValueError("渠道授权已变化，请重新审核草稿")
+
+        return check
+
     def effective(self, channel, base):
         result = dict(base)
         policy = self.policy()
-        if not policy["enabled"] or policy["emergency"]:
+        if not policy["enabled"] or policy["emergency"] or not self.channel_enabled(channel):
             for key in AUTOMATIC_SWITCHES.get(channel, ()):
                 if key in result:
                     result[key] = False
@@ -408,6 +444,7 @@ class OperationsControl:
 
     def assert_scheduled_video_allowed(self, *, account_id, character):
         """Read-only admission shared by video readiness and the scheduled write transaction."""
+        self.check_channel("video_publish")
         self.assert_review_writable(account_id)
         policy = self.policy()
         if policy["emergency"] or self.draining:
@@ -440,6 +477,7 @@ class OperationsControl:
 
     def assert_allowed(self, *, automatic, channel, account_id, character, epoch=None, recipient=None,
                        verified_owner_contact=False):
+        self.check_channel(channel)
         self.assert_review_writable(account_id)
         if automatic and not self.autonomous_window_open() and not (
             channel == "messages" and (verified_owner_contact or str(recipient or "") in owner_uids(character))
@@ -465,6 +503,7 @@ class OperationsControl:
 
     def assert_authorized(self, *, automatic, channel, account_id, character, epoch=None):
         """Validate processing ownership; unlike write admission this permits review."""
+        self.check_channel(channel)
         policy = self.policy()
         if automatic and policy["emergency"]:
             raise ValueError("紧急停止：禁止所有自动收发")

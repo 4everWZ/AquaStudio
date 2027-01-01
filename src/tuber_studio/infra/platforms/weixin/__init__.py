@@ -283,6 +283,6 @@ class WeixinILinkChannel(SocialAdapter):
             await self._post(session, "msg/notifystop", {})
 
 
-def register_builtin_weixin_channels(registry):
-    registry.register(WeixinChannel(socket=os.getenv("TUBER_WECHATY_SOCKET")))
-    registry.register(WeixinILinkChannel())
+def register_builtin_weixin_channels(registry, *, parent=None):
+    registry.register(WeixinChannel(socket=os.getenv("TUBER_WECHATY_SOCKET")), parent=parent)
+    registry.register(WeixinILinkChannel(), parent=parent)

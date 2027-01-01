@@ -8,19 +8,28 @@ import tseslint from "typescript-eslint";
 const frontendDir = path.dirname(fileURLToPath(import.meta.url));
 const srcRoot = path.resolve(frontendDir, "src");
 
-function resolveSrcRelative(fromFile, specifier) {
+const pluginRoot = path.resolve(frontendDir, "../src/tuber_studio/plugins");
+const sourcePatterns = ["src/**/*.{ts,tsx}", "src/tuber_studio/plugins/*/frontend/**/*.{ts,tsx,js,jsx,mjs}"];
+
+function inside(root, filename) {
+  const relative = path.relative(root, filename);
+  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null;
+  return relative.split(path.sep).join("/");
+}
+
+function resolveLocal(fromFile, specifier) {
   if (typeof specifier !== "string") return null;
-  let targetPath = null;
-  if (specifier.startsWith("@/")) {
-    targetPath = path.resolve(srcRoot, specifier.slice(2));
-  } else if (specifier.startsWith(".")) {
-    targetPath = path.resolve(path.dirname(fromFile), specifier);
-  } else {
-    return null;
-  }
-  const rel = path.relative(srcRoot, targetPath);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
-  return rel.split(path.sep).join("/");
+  const name = specifier.split(/[?#]/)[0];
+  if (name.startsWith("@/")) return path.resolve(srcRoot, name.slice(2));
+  if (name.startsWith(".")) return path.resolve(path.dirname(fromFile), name);
+  if (name.startsWith("/")) return path.resolve(frontendDir, name.slice(1));
+  return null;
+}
+
+function literal(node) {
+  if (node.type === "Literal") return node.value;
+  if (node.type === "TemplateLiteral") return node.quasis[0].value.cooked;
+  return null;
 }
 
 const architecturalBoundariesPlugin = {
@@ -36,14 +45,35 @@ const architecturalBoundariesPlugin = {
       create(context) {
         const filename = context.filename;
         if (!filename || filename === "<input>") return {};
-        const relFromSrc = path.relative(srcRoot, filename).split(path.sep).join("/");
-        if (relFromSrc.startsWith("..") || path.isAbsolute(relFromSrc)) return {};
+        const plugin = inside(pluginRoot, filename);
+        const relFromSrc = inside(srcRoot, filename);
+        if (!plugin && !relFromSrc) return {};
+        const owner = plugin?.split("/")[0];
+        if (relFromSrc?.startsWith("plugins/")) {
+          return { Program(node) {
+            context.report({ node, message: "Place plugin code in src/tuber_studio/plugins/<id>/frontend/." });
+          } };
+        }
 
-        const sourceLayer = relFromSrc.split("/")[0];
+        const sourceLayer = relFromSrc?.split("/")[0];
         const sourceFeature = sourceLayer === "features" ? relFromSrc.split("/")[1] : null;
 
-        function checkImport(node, specifier) {
-          const targetRel = resolveSrcRelative(filename, specifier);
+        function checkImport(node, specifier, glob = false) {
+          const target = resolveLocal(filename, specifier);
+          if (!target) return;
+          const targetRel = inside(srcRoot, target);
+          const pluginRel = inside(pluginRoot, target);
+          if (owner) {
+            if (targetRel !== "shared" && !targetRel?.startsWith("shared/") && !pluginRel?.startsWith(`${owner}/frontend/`)) {
+              context.report({ node, message: `Plugin ${owner} may only import its own frontend and shared APIs (${specifier}).` });
+            }
+            return;
+          }
+          if (pluginRel !== null || targetRel?.startsWith("plugins/")) {
+            if (glob && pluginRel === "*/frontend/index.tsx") return;
+            context.report({ node, message: `Host modules must discover plugins through the generic slot (${specifier}).` });
+            return;
+          }
           if (!targetRel) return;
           const targetLayer = targetRel.split("/")[0];
           const targetFeature = targetLayer === "features" ? targetRel.split("/")[1] : null;
@@ -92,8 +122,23 @@ const architecturalBoundariesPlugin = {
             if (node.source) checkImport(node.source, node.source.value);
           },
           ImportExpression(node) {
-            if (node.source && node.source.type === "Literal") {
-              checkImport(node.source, node.source.value);
+            checkImport(node.source, literal(node.source));
+          },
+          TSImportType(node) {
+            const source = node.source ?? node.argument;
+            if (source) checkImport(source, literal(source));
+          },
+          CallExpression(node) {
+            const { callee, arguments: args } = node;
+            if (callee.type === "Identifier" && callee.name === "require" && args[0]) {
+              checkImport(args[0], literal(args[0]));
+            }
+            if (callee.type === "MemberExpression" && callee.object.type === "MetaProperty"
+                && callee.property.name === "glob" && args[0]) {
+              const patterns = args[0].type === "ArrayExpression" ? args[0].elements : [args[0]];
+              for (const pattern of patterns) {
+                if (pattern) checkImport(pattern, literal(pattern), true);
+              }
             }
           },
         };
@@ -109,7 +154,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ["src/**/*.{ts,tsx}"],
+    files: sourcePatterns,
     languageOptions: {
       ecmaVersion: 2022,
       sourceType: "module",
@@ -131,7 +176,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["src/**/*.{ts,tsx}"],
+    files: sourcePatterns,
     ignores: ["src/shared/api/**"],
     rules: {
       "no-restricted-globals": [

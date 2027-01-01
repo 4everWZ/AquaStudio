@@ -534,6 +534,7 @@ class Comments(CommentsRepositoryMixin, CommentsScannerMixin, CommentsDrafterMix
         body_hash=None,
         submission=None,
     ):
+        check_channel = self.operations.channel_guard("comments")
         await self._refresh_draft_identity(draft_id, automatic, authorization_epoch)
         async with self.account.credential_lock:
             policy = self.policy()
@@ -646,6 +647,7 @@ class Comments(CommentsRepositoryMixin, CommentsScannerMixin, CommentsDrafterMix
                     submission.admit(ticket, actual_binding, payload, attempt)
 
             def authorize():
+                check_channel()
                 audit = json.loads(row["answer_check"] or "{}")
                 self.runtime.validate_memory_delivery(audit)
                 captured = audit.get("generation_identity")

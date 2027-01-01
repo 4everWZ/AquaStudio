@@ -561,5 +561,5 @@ class TelegramChannel(SocialAdapter):
         return Delivery(state="uncertain", reason="Telegram 回执不完整")
 
 
-def register_builtin_telegram_channels(registry) -> None:
-    registry.register(TelegramChannel())
+def register_builtin_telegram_channels(registry, *, parent=None) -> None:
+    registry.register(TelegramChannel(), parent=parent)

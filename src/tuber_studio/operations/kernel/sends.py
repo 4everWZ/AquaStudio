@@ -23,7 +23,7 @@ from ...core.identity import owner_uids
 from ...core.models import content_hash
 from ...core.store import dump
 from ...infra.inference.providers import public_error
-from .control import COMMENT_WRITE_FILTER, REACTION_CHANNELS
+from .control import COMMENT_WRITE_FILTER, ENGAGEMENT_CHANNELS, REACTION_CHANNELS
 from .delivery_faults import DeliveryFaults
 from .quotas import DailyReplyLimitReached, publication_time
 from .receipt_checks import ReconciliationPending
@@ -534,8 +534,35 @@ class OperationSends:
             self.wake()
         return accepted
 
+    def withdraw_channels(self, db, channels):
+        """An old approval never re-enters dispatch after a plugin is re-enabled."""
+        if not channels:
+            return
+        pending = db.execute("""
+            SELECT q.channel,q.source_id,i.kind
+              FROM operation_send_items q
+              LEFT JOIN browsing_intents i ON q.channel='browsing' AND i.id=q.source_id
+              LEFT JOIN drafts d ON q.channel='comments' AND CAST(d.id AS TEXT)=q.source_id
+              LEFT JOIN dm_drafts m ON q.channel='messages' AND CAST(m.id AS TEXT)=q.source_id
+              LEFT JOIN dynamic_posts p ON q.channel='dynamics' AND CAST(p.id AS TEXT)=q.source_id
+             WHERE q.blocked IS NOT 'reconciliation'
+               AND COALESCE(i.status,d.status,m.status,p.status,'') NOT IN ('publish_uncertain','publishing')
+        """).fetchall()
+        for channel, identity, kind in pending:
+            logical = ENGAGEMENT_CHANNELS.get(kind, "comments") if channel == "browsing" else channel
+            if logical in channels:
+                db.execute("INSERT INTO operation_send_details VALUES(?,?,NULL,'review') "
+                           "ON CONFLICT(channel,source_id) DO UPDATE SET approval=NULL,blocked='review'",
+                           (channel, identity))
+
     def stage(self, db, channel, identity, scope, epoch, *, direct=False, approval=None):
         """Join the caller's transaction. Never wake the worker before commit."""
+        logical = channel
+        if channel == "browsing":
+            row = db.execute("SELECT kind FROM browsing_intents WHERE id=?", (identity,)).fetchone()
+            logical = ENGAGEMENT_CHANNELS.get(row[0] if row else None, "comments")
+        if not self.control.channel_enabled(logical):
+            return False
         now = time.time()
         key = (channel, str(identity))
         added = db.execute(
@@ -578,7 +605,7 @@ class OperationSends:
 
     def assert_ready(self, channel, identity):
         if current_send.get() is not None and not self.store.one(
-            "SELECT 1 FROM operation_send_queue WHERE channel=? AND source_id=?",
+            "SELECT 1 FROM operation_send_items WHERE channel=? AND source_id=? AND blocked IS NOT 'review'",
             (channel, str(identity)),
         ):
             raise ValueError("号主已修改发送候选，保留最新草稿")

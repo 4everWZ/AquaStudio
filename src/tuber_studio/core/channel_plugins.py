@@ -11,6 +11,7 @@ from pydantic import Field
 from .errors import PlatformRejected
 from .models import MAX_MEME_BYTES, StrictModel
 from .plugins import PluginHealth, PluginMeta, PluginRegistry
+from .store import dump
 
 LatencyBudget = Literal["instant_only", "fast_preferred", "async_ok"]
 DeliveryStyle = Literal["bundled", "separate_message"]
@@ -226,21 +227,52 @@ BUILTIN_VISUAL_CHANNEL_PROFILES: dict[str, VisualChannelProfile] = {
 }
 
 
-class ChannelPluginRegistry(PluginRegistry[ChannelPlugin]):
+class PlatformSwitch:
+    """An administrative parent. It has no visual or delivery capability."""
+
+    def __init__(self, platform: str, name: str):
+        self.meta = PluginMeta(id=f"platform_{platform}", name=name, domain="channel",
+                               capabilities=["platform"], description=f"{name} 平台总开关")
+
+    def health(self):
+        return PluginHealth(plugin_id=self.meta.id, domain="channel", enabled=True, status="ready")
+
+
+class ChannelPluginRegistry(PluginRegistry[ChannelPlugin | PlatformSwitch]):
     """Channel plugin registry with declarative built-in profile resolution fallback."""
 
     def __init__(self, *, store: Any = None) -> None:
-        super().__init__("channel", store=store)
+        super().__init__("channel", store=store, track_grants=True)
+        self.on_disabled: Callable | None = None
 
     def bind_social(self, directory):
         self._social_directory = directory
 
-    def set_enabled(self, plugin_id: str, enabled: bool):
-        result = super().set_enabled(plugin_id, enabled)
+    def binding(self, plugin_id):
         directory = getattr(self, "_social_directory", None)
-        if not enabled and directory and directory.account(plugin_id):
-            directory.revoke(plugin_id)
-        return result
+        if directory is None:
+            return None
+        row = directory.account(plugin_id)
+        if row and row["state"] != "revoked":
+            return row["epoch"], row["state"] == "connected" and row["scope_key"] == directory.scope_key()
+        return None
+
+    def _commit_preference(self, plugin_id, flag, state):
+        directory = getattr(self, "_social_directory", None)
+        if flag or not hasattr(self.store, "db"):
+            return super()._commit_preference(plugin_id, flag, state)
+        children = self._hub.dependents(f"channel.{plugin_id}") if self._hub else []
+        keys = [plugin_id, *(m.id for m in children if m.domain == "channel")]
+        # A crash cannot leave a disabled platform with credentials ready for reactivation.
+        with self.store._lock, self.store.db as db:
+            for key in keys:
+                if key != plugin_id:
+                    self._invalidate_grants(key, state)
+                if self.binding(key):
+                    directory.revoke_in_transaction(db, key)
+            if self.on_disabled:
+                self.on_disabled(db, keys)
+            db.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", (self._store_key, dump(state)))
 
     def private_endpoints(self, character):
         directory = getattr(self, "_social_directory", None)
@@ -399,6 +431,7 @@ class ChannelPluginRegistry(PluginRegistry[ChannelPlugin]):
         if not callable(before_send):
             return ChannelResult(status="rejected", reason="authorization_required")
         plugin = self.get(channel_id)
+        generation = self.generation(channel_id)
         snapshot = deepcopy(target)
         checked = await self.preflight(channel_id, snapshot, text, timeout_seconds=timeout_seconds)
         if checked.status != "ready":
@@ -411,7 +444,8 @@ class ChannelPluginRegistry(PluginRegistry[ChannelPlugin]):
             nonlocal authorized, denied
             if closed or authorized or denied is not None:
                 raise ValueError("该提交凭据已失效")
-            if not self.is_enabled(channel_id) or self.get(channel_id) is not plugin or outgoing != snapshot:
+            if (not self.is_enabled(channel_id) or self.get(channel_id) is not plugin
+                    or generation != self.generation(channel_id) or outgoing != snapshot):
                 raise ValueError("渠道或发送目标已变化")
             try:
                 before_send()
@@ -446,7 +480,7 @@ class ChannelPluginRegistry(PluginRegistry[ChannelPlugin]):
         self, plugin_id: str, *, account_id: str = "", position: str = "",
     ) -> VisualChannelProfile | None:
         """Keep invalid plugin output inside the same isolation boundary as raised errors."""
-        if position and not self.is_enabled(plugin_id):
+        if not self.is_enabled(plugin_id) or not isinstance(self.get(plugin_id), ChannelPlugin):
             return None
 
         def read():

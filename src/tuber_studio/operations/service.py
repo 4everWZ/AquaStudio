@@ -275,6 +275,8 @@ class OperationsService:
         return self.comment_window_due()
 
     async def _read(self, method, *args, retries=0, pipeline=None, reconciliation=False, scope_account="", **kwargs):
+        if not reconciliation:
+            self.operations.check_channel("browsing")
         account_id = str(self.account or scope_account or "")
         if scope_account and account_id != str(scope_account):
             raise ValueError("收件账号已变化，请重新读取")
@@ -291,6 +293,7 @@ class OperationsService:
         )
 
     async def _read_proactively(self, method, *args, **kwargs):
+        self.operations.check_channel("browsing")
         return await self.read_gate.read_proactively(method, *args, **kwargs)
 
     async def _prepare_evidence(

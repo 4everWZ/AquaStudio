@@ -428,3 +428,37 @@ def test_plugin_hub_aggregates_registries_and_live_adapter() -> None:
     assert live_health["chess_live"].enabled is False
     assert live_health["broken_live"].status == "error"
     assert "status error" in (live_health["broken_live"].last_error or "")
+
+
+def test_v2_parent_graph_must_be_complete_and_acyclic_before_activation():
+    hub = PluginHub()
+    channels, sources = PluginRegistry("channel"), PluginRegistry("observation")
+    channels.register(_DummyPlugin("platform", domain="channel"))
+    hub.register_registry("channel", channels)
+    hub.register_registry("observation", sources)
+    with pytest.raises(ValueError, match="未知父级"):
+        sources.register(_DummyPlugin("bad"), parent="channel.unknown")
+    with pytest.raises(ValidationError):
+        PluginMeta(id="legacy", domain="channel", name="invalid", protocol_version=3)
+    sources.register(_DummyPlugin("child"), parent="channel.platform")
+    consumer = _DummyPlugin("consumer")
+    consumer.meta.requires = ["child"]
+    sources.register(consumer)
+    bad = _DummyPlugin("platform", domain="channel")
+    bad.meta.requires = ["observation.consumer"]
+    with pytest.raises(ValueError, match="依赖环"):
+        channels.register(bad, replace=True)
+    assert [plugin.meta.id for plugin in sources.enabled_plugins()] == ["child", "consumer"]
+    sources.run_isolated("child", lambda: 1 / 0)
+    assert sources.list_health()[0].status == "degraded"
+    channels.set_enabled("platform", False)
+    assert sources.list_health()[0].status == "disabled"
+    assert sources.enabled_plugins() == []
+    sources.register(_DummyPlugin("child"), replace=True)
+    assert sources.preferred("child") and not sources.is_enabled("child")
+    assert sources.get_meta("child").parent == "channel.platform"
+    channels.set_enabled("platform", True)
+    assert sources.is_enabled("consumer")
+    sources.set_enabled("child", False)
+    assert not sources.is_enabled("consumer")
+    assert sources.preferred("consumer")

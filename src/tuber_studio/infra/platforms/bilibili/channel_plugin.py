@@ -336,6 +336,7 @@ def register_builtin_channel_plugins(
     registry: ChannelPluginRegistry,
     *,
     profiles: Mapping[str, VisualChannelProfile] | None = None,
+    parent: str | None = None,
     adapter_provider: Callable | None = None,
     read_provider: Callable | None = None,
     notice_provider: Callable | None = None,
@@ -350,5 +351,5 @@ def register_builtin_channel_plugins(
         )
         if isinstance(plugin, BilibiliDynamicChannel) and notice_provider:
             plugin.configure_campaigns(adapter_provider or (lambda: None), notice_provider)
-        registered.append(registry.register(plugin, replace=replace))
+        registered.append(registry.register(plugin, replace=replace, parent=parent if profile.platform == "bilibili" else None))
     return registered

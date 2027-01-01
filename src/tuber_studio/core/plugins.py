@@ -55,10 +55,24 @@ class PluginMeta(StrictModel):
     version: str = Field(default="1.0.0", min_length=1, max_length=40)
     description: str = Field(default="", max_length=600)
     default_enabled: bool = True
+    protocol_version: Literal[2] = 2
+    parent: str | None = Field(default=None, pattern=r"^[a-z_]+\.[a-z0-9_]{1,48}$")
+    settings_href: str | None = Field(default=None, pattern=r"^#[a-zA-Z0-9_/-]+$")
+
     requires: list[str] = Field(default_factory=list)
     capabilities: list[str] = Field(default_factory=list)
     config_schema: dict[str, Any] = Field(default_factory=dict)
     origin: PluginOrigin = "builtin"
+
+    @property
+    def key(self) -> str:
+        return f"{self.domain}.{self.id}"
+
+    @property
+    def dependencies(self) -> tuple[str, ...]:
+        return ((self.parent,) if self.parent else ()) + tuple(
+            name if "." in name else f"{self.domain}.{name}" for name in self.requires
+        )
 
 
 class PluginHealth(StrictModel):
@@ -139,6 +153,7 @@ class PluginRegistry(Generic[T]):
         self.domain: PluginDomain = domain
         self.store = store
         self._track_grants = track_grants
+        self._hub: PluginHub | None = None
         self._store_key = f"plugin_registry_state:{domain}"
         self._plugins: dict[str, T] = {}
         self._metas: dict[str, PluginMeta] = {}
@@ -192,9 +207,19 @@ class PluginRegistry(Generic[T]):
         else:
             self._in_memory_state = normalized
 
-    def register(self, plugin: T, *, replace: bool = False, origin: PluginOrigin | None = None) -> PluginMeta:
+    def register(self, plugin: T, *, replace: bool = False, origin: PluginOrigin | None = None,
+                 parent: str | None = None) -> PluginMeta:
         """Validate and register a plugin instance."""
-        meta = _resolve_plugin_meta(plugin)
+        meta = PluginMeta.model_validate(_resolve_plugin_meta(plugin).model_dump())
+        old = self._metas.get(meta.id)
+        if parent is not None:
+            meta = PluginMeta.model_validate(meta.model_dump() | {"parent": parent})
+        if old and replace:
+            if meta.parent and meta.parent != old.parent:
+                raise ValueError("替换插件不能更改所属平台")
+            meta.parent = old.parent
+        if self._hub is not None:
+            self._hub.validate_candidate(meta)
         if origin is not None and meta.origin == "builtin" and origin != "builtin":
             meta = meta.model_copy(update={"origin": origin})
         if meta.domain != self.domain:
@@ -216,7 +241,7 @@ class PluginRegistry(Generic[T]):
             status="ready" if enabled else "disabled",
             reason="" if enabled else "disabled",
         )
-        return meta
+        return meta.model_copy(deep=True)
 
     def unregister(self, plugin_id: str) -> bool:
         """Unregister a plugin by id; returns True when removed."""
@@ -239,6 +264,20 @@ class PluginRegistry(Generic[T]):
         return [meta.model_copy(deep=True) for meta in self._metas.values()]
 
     def is_enabled(self, plugin_id: str) -> bool:
+        if not self.preferred(plugin_id):
+            return False
+        meta = self._metas[plugin_id]
+        if self._hub is not None:
+            return all(self._hub.enabled(dep) for dep in meta.dependencies)
+        return all(self._local_enabled(dep, {meta.key}) for dep in meta.dependencies)
+
+    def _local_enabled(self, key: str, visited: set[str]) -> bool:
+        domain, _, plugin_id = key.partition(".")
+        if domain != self.domain or key in visited or not self.preferred(plugin_id):
+            return False
+        return all(self._local_enabled(dep, visited | {key}) for dep in self._metas[plugin_id].dependencies)
+
+    def preferred(self, plugin_id: str) -> bool:
         meta = self._metas.get(plugin_id)
         if meta is None:
             return False
@@ -255,7 +294,7 @@ class PluginRegistry(Generic[T]):
         if not flag:
             self._invalidate_grants(plugin_id, state)
         state["enabled_overrides"][plugin_id] = flag
-        self._save_state(state)
+        self._commit_preference(plugin_id, flag, state)
         self._isolated_health_ids.discard(plugin_id)
         prev = self._health.get(plugin_id)
         if not flag:
@@ -279,6 +318,9 @@ class PluginRegistry(Generic[T]):
         else:
             self._health[plugin_id] = prev.model_copy(update={"enabled": True, "checked_at": time.time()})
         return flag
+
+    def _commit_preference(self, plugin_id: str, flag: bool, state: dict[str, Any]) -> None:
+        self._save_state(state)
 
     def get_config(self, plugin_id: str) -> dict[str, Any]:
         return deepcopy(self._load_state()["plugin_configs"].get(plugin_id, {}))
@@ -330,7 +372,7 @@ class PluginRegistry(Generic[T]):
     def _inspect_plugin_health(self, plugin_id: str, plugin: T) -> PluginHealth:
         enabled = self.is_enabled(plugin_id)
         recorded = self._health.get(plugin_id)
-        if plugin_id in self._isolated_health_ids and recorded is not None:
+        if enabled and plugin_id in self._isolated_health_ids and recorded is not None:
             return recorded.model_copy(update={"enabled": enabled})
         if not enabled:
             return PluginHealth(
@@ -358,7 +400,7 @@ class PluginRegistry(Generic[T]):
                     reason="health_check_failed",
                     last_error=f"{type(exc).__name__}: {exc}",
                 )
-        if recorded is not None:
+        if recorded is not None and recorded.status != "disabled":
             return recorded.model_copy(update={"enabled": enabled})
         return PluginHealth(
             plugin_id=plugin_id,
@@ -605,7 +647,57 @@ class PluginHub:
     def register_registry(self, domain: PluginDomain, registry: PluginRegistry[Any]) -> None:
         if registry.domain != domain:
             raise ValueError(f"Registry domain {registry.domain!r} does not match {domain!r}")
+        previous = self._registries.get(domain)
         self._registries[domain] = registry
+        try:
+            for meta in registry.list_meta():
+                self.validate_candidate(meta)
+        except ValueError:
+            if previous is None:
+                del self._registries[domain]
+            else:
+                self._registries[domain] = previous
+            raise
+        registry._hub = self
+
+    def metadata(self, key: str) -> PluginMeta | None:
+        domain, _, plugin_id = key.partition(".")
+        registry = self.get_registry(domain)
+        if isinstance(registry, PluginRegistry):
+            return registry.get_meta(plugin_id)
+        return next((m for m in registry.list_meta() if m.id == plugin_id), None) if registry else None
+
+    def enabled(self, key: str) -> bool:
+        domain, _, plugin_id = key.partition(".")
+        registry = self.get_registry(domain)
+        if isinstance(registry, PluginRegistry):
+            return registry.is_enabled(plugin_id)
+        if callable(getattr(registry, "is_enabled", None)):
+            return registry.is_enabled(plugin_id)
+        return bool(registry and any(h.plugin_id == plugin_id and h.enabled for h in registry.list_health()))
+
+    def validate_candidate(self, candidate: PluginMeta) -> None:
+        """Validate replacements before invalidating any grants or mutating the graph."""
+        def visit(meta, path):
+            for key in meta.dependencies:
+                if key in path:
+                    raise ValueError(f"插件依赖环: {key}")
+                linked_meta = self.metadata(key)
+                if linked_meta is None:
+                    raise ValueError(f"未知父级或依赖插件: {key}")
+                visit(linked_meta, path | {key})
+
+        visit(candidate, {candidate.key})
+
+    def dependents(self, key: str) -> list[PluginMeta]:
+        """Include indirect children and non-hierarchical consumers across domains."""
+        pending = self.list_all_meta()
+        found = {key}
+        while True:
+            linked_keys = {m.key for m in pending if found.intersection(m.dependencies)}
+            if linked_keys.issubset(found):
+                return [m for m in pending if m.key != key and m.key in found]
+            found.update(linked_keys)
 
     def register_adapter(self, domain: PluginDomain, adapter: PluginRegistryAdapter) -> None:
         adapter_domain = getattr(adapter, "domain", None)

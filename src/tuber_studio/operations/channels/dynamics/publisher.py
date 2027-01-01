@@ -485,6 +485,7 @@ class Dynamics(
         expected_text=None,
         submission=None,
     ):
+        check_channel = self.operations.channel_guard("dynamics")
         # Complete any identity refresh before taking the platform write lock.
         if submission is None:
             await self._refresh_post_identity(post_id, automatic, authorization_epoch)
@@ -590,6 +591,7 @@ class Dynamics(
             token = None
 
             def before_send(*, reserve=True):
+                check_channel()
                 nonlocal token
                 current_policy = self.policy()
                 if (
@@ -813,6 +815,7 @@ class Dynamics(
             raise ValueError("正文诊断尚待审核，未自动发布")
 
     async def apply_dynamic_edit(self, request_id):
+        check_channel = self.operations.channel_guard("dynamics")
         async with self.account.credential_lock:
             adapter = self.account.adapter
             credentials = dict(self.account.credentials)
@@ -826,6 +829,7 @@ class Dynamics(
             original = json.loads(edit["original"])
 
             def guard():
+                check_channel()
                 if (
                     adapter is not self.account.adapter or self.account.credentials != credentials
                     or self._character() != character

@@ -299,26 +299,29 @@ class Accounts:
 
     def revoke(self, key):
         with self.store._lock, self.store.db as db:
-            db.execute("DELETE FROM social_challenges WHERE channel=?", (key,))
-            db.execute(
-                """UPDATE social_accounts SET state='revoked',policy='{}',token='',cursor='',owner='',
-               binding='',caps='[]',qr='',reason='身份授权已撤销',epoch=? WHERE channel=?""",
-                (uuid4().hex, key),
-            )
-            db.execute(
-                "UPDATE social_policy_settings SET preferred_contact_channel='', revision=revision+1, updated_at=? "
-                "WHERE preferred_contact_channel=?",
-                (time.time(), key),
-            )
-            self._revoke_channel_overrides(db, key)
-            self._revoke_channel_approvals(db, key, "渠道授权已撤销")
-            for t in self.store.all("SELECT * FROM social_threads WHERE channel=? AND person_id<>''", (key,)):
-                self.detach(db, t)
-            db.execute("UPDATE social_threads SET revision=revision+1 WHERE channel=?", (key,))
-            db.execute(
-                "UPDATE social_messages SET context='' WHERE thread IN (SELECT id FROM social_threads WHERE channel=?)",
-                (key,),
-            )
+            self.revoke_in_transaction(db, key)
+
+    def revoke_in_transaction(self, db, key):
+        db.execute("DELETE FROM social_challenges WHERE channel=?", (key,))
+        db.execute(
+            """UPDATE social_accounts SET state='revoked',policy='{}',token='',cursor='',owner='',
+           binding='',caps='[]',qr='',reason='身份授权已撤销',epoch=? WHERE channel=?""",
+            (uuid4().hex, key),
+        )
+        db.execute(
+            "UPDATE social_policy_settings SET preferred_contact_channel='', revision=revision+1, updated_at=? "
+            "WHERE preferred_contact_channel=?",
+            (time.time(), key),
+        )
+        self._revoke_channel_overrides(db, key)
+        self._revoke_channel_approvals(db, key, "渠道授权已撤销")
+        for t in self.store.all("SELECT * FROM social_threads WHERE channel=? AND person_id<>''", (key,)):
+            self.detach(db, t)
+        db.execute("UPDATE social_threads SET revision=revision+1 WHERE channel=?", (key,))
+        db.execute(
+            "UPDATE social_messages SET context='' WHERE thread IN (SELECT id FROM social_threads WHERE channel=?)",
+            (key,),
+        )
 
     async def logout(self, key):
         async with self.login_locks[key]:

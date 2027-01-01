@@ -210,7 +210,8 @@ def test_runtime_plugin_hub_wiring_and_channel_profiles(client_with_runtime, set
     all_resp = client.get("/api/v1/system/plugins").raise_for_status().json()
     assert set(all_resp["domains"]) == expected_domains
     channel_ids = {item["id"] for item in all_resp["plugins"] if item["domain"] == "channel"}
-    assert channel_ids == set(BUILTIN_VISUAL_CHANNEL_PROFILES) | {"qq", "qq_onebot", "telegram", "weixin", "weixin_ilink"}
+    infrastructure_ids = {"platform_bilibili", "platform_qq", "platform_weixin", "platform_telegram"}
+    assert channel_ids == infrastructure_ids | set(BUILTIN_VISUAL_CHANNEL_PROFILES) | {"qq", "qq_onebot", "telegram", "weixin", "weixin_ilink"}
     live_ids = {item["id"] for item in all_resp["plugins"] if item["domain"] == "live"}
     assert {"ambient_chat", "draw_and_guess", "turtle_soup", "roast_radio"} <= live_ids
     activity_ids = {item["id"] for item in all_resp["plugins"] if item["domain"] == "activity"}
@@ -226,7 +227,7 @@ def test_runtime_plugin_hub_wiring_and_channel_profiles(client_with_runtime, set
 
     profiles_resp = client.get("/api/v1/system/channels/profiles").raise_for_status().json()
     by_id = {item["channel_id"]: item for item in profiles_resp["profiles"]}
-    assert set(by_id) == channel_ids
+    assert set(by_id) == channel_ids - infrastructure_ids
     assert by_id["bilibili_dynamic"]["max_attachments"] == 9
     assert by_id["code_video"]["default_aspect_ratio"] == "16:9"
 
@@ -546,3 +547,62 @@ async def test_system_control_specs_plugins_read_toggle_and_t2_guard(client_with
                 ],
             ),
         )
+
+
+def test_platform_toggle_retains_preferences_and_blocks_existing_work(client_with_runtime, settings):
+    client, runtime = client_with_runtime
+    _login(client, settings.admin_token)
+    endpoint = "/api/v1/system/plugins"
+    platform = endpoint + "/channel/platform_bilibili"
+    registry = runtime.plugins.get_registry("channel")
+    check = runtime.operations.channel_guard("comments")
+    before = client.get(endpoint).raise_for_status().json()
+    parent = next(s for s in before["states"] if s["plugin_id"] == "platform_bilibili")
+    assert parent["risk_tier"] == "T1"
+    assert "channel.bilibili_dm" in parent["impact"]
+    assert client.patch(platform, json={"enabled": False}).status_code == 409
+    assert registry.is_enabled("bilibili_dm")
+    sends = runtime.browsing.sends
+    scope = ("example", "sample", 1)
+    with runtime.store.db as db:
+        for key in ("queued", "in_doubt"):
+            sends.stage(db, "comments", key, scope, 0, approval="approved")
+        db.execute("UPDATE operation_send_details SET blocked='reconciliation' WHERE source_id='in_doubt'")
+    client.patch(platform, json={"enabled": False, "expected_revision": before["revision"]}).raise_for_status()
+    assert not registry.is_enabled("bilibili_dm")
+    assert registry.preferred("bilibili_dm")
+    assert registry.read_visual_profile("bilibili_comment") is None
+    assert registry.read_visual_profile("owner_chat")
+    for key in ("comments", "messages", "dynamics", "comment_likes", "video_coins", "browsing"):
+        with pytest.raises(ValueError, match="插件已停用"):
+            runtime.operations.assert_allowed(channel=key, automatic=False, account_id="example", character={})
+    with runtime.store.db as db:
+        assert not sends.stage(db, "comments", "late", scope, 0, approval="approved")
+    assert client.patch(platform, json={"enabled": True, "expected_revision": before["revision"]}).status_code == 409
+    summary = SystemControlProvider().read_value(runtime, "system.plugins")
+    child = next(s for s in summary["states"] if s["plugin_id"] == "bilibili_dm")
+    assert child["preferred"] and not child["effective"] and "父级已停用" in child["blocked_by"]
+    client.patch(endpoint + "/channel/bilibili_dm", json={"enabled": False}).raise_for_status()
+    revision = client.get(endpoint).json()["revision"]
+    client.patch(platform, json={"enabled": True, "expected_revision": revision}).raise_for_status()
+    assert not registry.is_enabled("bilibili_dm") and registry.is_enabled("bilibili_comment")
+    with pytest.raises(ValueError, match="授权已变化"):
+        check()
+    details = runtime.store.all("SELECT * FROM operation_send_details ORDER BY source_id")
+    assert [(d["blocked"], d["approval"]) for d in details] == [("reconciliation", "approved"), ("review", None)]
+    assert runtime.live.plugin_registry.get("draw_and_guess") is not None
+
+
+def test_t2_child_protects_parent_even_if_child_off(client_with_runtime, settings):
+    client, runtime = client_with_runtime
+    _login(client, settings.admin_token)
+    reg = runtime.plugins.get_registry("observation")
+    reg.register(_SchemaConfigPlugin("critical", t2=True), parent="channel.platform_qq")
+    reg.set_enabled("critical", False)
+    url = "/api/v1/system/plugins"
+    view = client.get(url).json()
+    parent = next(s for s in view["states"] if s["plugin_id"] == "platform_qq")
+    assert parent["risk_tier"] == "T2"
+    resp = client.patch(url + "/channel/platform_qq", json={"enabled": False, "expected_revision": view["revision"]})
+    assert resp.status_code == 403
+    assert runtime.plugins.enabled("channel.platform_qq")

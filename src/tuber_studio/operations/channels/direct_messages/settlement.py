@@ -566,6 +566,7 @@ class DirectMessages(
         body_hash=None,
         submission=None,
     ):
+        check_channel = self.operations.channel_guard("messages")
         destination = self.store.one("SELECT account_id,platform,platform_user_id FROM dm_drafts WHERE id=?", (identity,))
         if not destination:
             raise ValueError("私信草稿不存在")
@@ -715,6 +716,7 @@ class DirectMessages(
                 checking = False
 
                 def check_admission(*, reserve=True):
+                    check_channel()
                     nonlocal token
                     require_contact_allowed(self.store, row["platform"], account_id, row["platform_user_id"], "messages")
                     if submission:

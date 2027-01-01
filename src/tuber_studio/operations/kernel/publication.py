@@ -19,7 +19,7 @@ from . import sends as _sends
 from .comment_review import REVIEW_REASON, comment_review
 from .comment_topics import verify_topic_copy
 from .context import read_round
-from .control import canonical_intent
+from .control import ENGAGEMENT_CHANNELS, canonical_intent
 from .delegation import SingleUseGrant, install_delegations
 from .draft_governance import protect_draft
 from .feedback import FeedbackPublication, PublicationContext
@@ -28,15 +28,7 @@ from .public_expression import reserve_expression
 from .quotas import send_coin_with_quota
 from .sends import current_send
 
-_ENGAGEMENT_CHANNELS = {
-    "video_like": "video_likes",
-    "video_fav": "video_favorites",
-    "video_coin": "video_coins",
-    "comment_like": "comment_likes",
-    "comment_dislike": "comment_dislikes",
-    "dynamic_like": "dynamic_likes",
-}
-_ENGAGEMENT_KINDS = _ENGAGEMENT_CHANNELS.keys()
+_ENGAGEMENT_KINDS = ENGAGEMENT_CHANNELS.keys()
 
 
 class IntentPublisher(IntentCreationMixin):
@@ -598,7 +590,9 @@ class IntentPublisher(IntentCreationMixin):
             is_like = row["kind"] == "comment_like"
             is_dislike = row["kind"] == "comment_dislike"
             is_dynamic_like = row["kind"] == "dynamic_like"
-            channel = _ENGAGEMENT_CHANNELS.get(row["kind"], "comments")
+            channel = ENGAGEMENT_CHANNELS.get(row["kind"], "comments")
+            check_channel = self.browsing.operations.channel_guard(channel)
+
             def check_like(*, for_write=False):
                 if (is_like or is_dislike or is_dynamic_like) and row["text"].strip():
                     raise ValueError("单赞或单踩不得携带正文")
@@ -698,6 +692,7 @@ class IntentPublisher(IntentCreationMixin):
             token = None
 
             def authorize():
+                check_channel()
                 check_like(for_write=True)
                 if row["kind"] in {"reply_public", "comment_like", "comment_dislike"}:
                     self._channel("assert_active_comment_target")(self.browsing.store, account, row["target"])

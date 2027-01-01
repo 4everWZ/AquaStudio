@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import re
 import time
-from copy import deepcopy
 from typing import Any
 
 from ...core.control_plane import (
@@ -20,6 +18,18 @@ from ...live.facade import REPLAY_OWNER_ACTIONS, live_facade
 from ...operations import facade as ops_facade
 from ..skills.control_specs import ARTICLE_SUBMISSION_SPEC, VIDEO_SUBMISSION_SPEC
 from ..social.control_specs import SOCIAL_OWNER_ACTIONS
+from .plugin_control import (
+    PluginNotFoundError,
+    _build_live_candidate_config,
+    _extract_plugin_toggle_payload,
+    _payload_has_t2_flag,
+    _sanitize_text,
+    _sanitized_plugins_summary,
+    _validate_live_candidate,
+    apply_runtime_plugin_update,
+    plugin_risk,
+    toggle_preview,
+)
 from .reasoning import control_specs as reasoning
 from .system_policies import (
     POLICIES as _POLICIES,
@@ -41,23 +51,6 @@ try:
     from ...persona.control_specs import active_persona_overrides as _active_persona_overrides
 except ImportError:  # pragma: no cover - allows isolated branch checks before P2-A merge
     _active_persona_overrides = None
-
-_URL_PATTERN = re.compile(r"https?://[^\s'\"<>]+", re.I)
-_IP_PATTERN = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b")
-_SECRET_PATTERN = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{8,}|Bearer\s+[^\s]+)\b", re.I)
-
-
-def _sanitize_text(value: Any, *, max_len: int = 200) -> str | None:
-    if not isinstance(value, str):
-        return None
-    cleaned = value.strip()
-    if not cleaned:
-        return None
-    cleaned = _URL_PATTERN.sub("[redacted-url]", cleaned)
-    cleaned = _IP_PATTERN.sub("[redacted-ip]", cleaned)
-    cleaned = _SECRET_PATTERN.sub("[redacted-secret]", cleaned)
-    return cleaned[:max_len]
-
 
 def _sanitize_override_summary(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
@@ -629,236 +622,14 @@ _SPECS: tuple[ControlFieldSpec, ...] = (
 _SPEC_BY_TARGET: dict[str, ControlFieldSpec] = {spec.target: spec for spec in _SPECS}
 
 
-class PluginNotFoundError(LookupError):
-    """Raised when a plugin domain or plugin id is not registered on runtime.plugins."""
-
-
-class PluginConflictError(ValueError):
-    """Raised when toggling or configuring a live plugin violates two-layer mutex rules."""
-
-    def __init__(self, message: str, *, conflicts: list[dict[str, Any]] | None = None) -> None:
-        super().__init__(message)
-        self.conflicts = list(conflicts or [])
-
-
-def _payload_has_t2_flag(payload: Any) -> bool:
-    if not isinstance(payload, dict):
-        return False
-    risk_tier = payload.get("risk_tier")
-    if isinstance(risk_tier, str) and risk_tier.strip().upper() == "T2":
-        return True
-    return bool(payload.get("t2") is True or payload.get("requires_t2") is True)
-
-
-def _plugin_is_t2(meta: Any, plugin_obj: Any = None, payload: Any = None) -> bool:
-    if _payload_has_t2_flag(payload):
-        return True
-    if meta is not None:
-        meta_tier = getattr(meta, "risk_tier", None)
-        if isinstance(meta_tier, str) and meta_tier.strip().upper() == "T2":
-            return True
-        caps = getattr(meta, "capabilities", ()) or ()
-        if any(str(cap).strip().upper() in {"T2", "RISK_TIER:T2", "TIER:T2"} for cap in caps):
-            return True
-        schema = getattr(meta, "config_schema", None)
-        if isinstance(schema, dict):
-            for key in ("risk_tier", "x-risk-tier"):
-                val = schema.get(key)
-                if isinstance(val, str) and val.strip().upper() == "T2":
-                    return True
-    if plugin_obj is not None:
-        obj_tier = getattr(plugin_obj, "risk_tier", None)
-        if isinstance(obj_tier, str) and obj_tier.strip().upper() == "T2":
-            return True
-        if getattr(plugin_obj, "requires_t2", False) is True:
-            return True
-    return False
-
-
-def _sanitized_plugins_summary(runtime: Any) -> dict[str, Any]:
-    hub = getattr(runtime, "plugins", None)
-    if hub is None:
-        return {"domains": [], "plugins": [], "health": []}
-    domains = [str(d) for d in hub.domains()]
-    plugins: list[dict[str, Any]] = []
-    for meta in hub.list_all_meta():
-        dumped = meta.model_dump(mode="json") if hasattr(meta, "model_dump") else dict(meta)
-        plugins.append(
-            {
-                "id": str(dumped.get("id") or ""),
-                "domain": str(dumped.get("domain") or ""),
-                "name": _sanitize_text(dumped.get("name"), max_len=120) or str(dumped.get("id") or ""),
-                "version": str(dumped.get("version") or "1.0.0"),
-                "description": _sanitize_text(dumped.get("description")) or "",
-                "default_enabled": bool(dumped.get("default_enabled", True)),
-                "requires": [str(r) for r in (dumped.get("requires") or [])],
-                "capabilities": [str(c) for c in (dumped.get("capabilities") or [])],
-                "origin": str(dumped.get("origin") or "builtin"),
-            }
-        )
-    health: list[dict[str, Any]] = []
-    for entry in hub.list_all_health():
-        dumped = entry.model_dump(mode="json") if hasattr(entry, "model_dump") else dict(entry)
-        health.append(
-            {
-                "plugin_id": str(dumped.get("plugin_id") or ""),
-                "domain": str(dumped.get("domain") or ""),
-                "enabled": bool(dumped.get("enabled", False)),
-                "status": str(dumped.get("status") or "ready"),
-                "reason": _sanitize_text(dumped.get("reason")) or "",
-                "last_error": _sanitize_text(dumped.get("last_error")),
-            }
-        )
-    return {"domains": domains, "plugins": plugins, "health": health}
-
-
-def _extract_plugin_toggle_payload(
-    value: Any,
-    params: dict[str, Any] | None = None,
-) -> tuple[str, str, bool, dict[str, Any]]:
-    merged: dict[str, Any] = {}
-    if isinstance(params, dict):
-        merged.update(params)
-    if value is not None:
-        if not isinstance(value, dict):
-            raise ValueError("system.plugin_toggle 参数须为对象")
-        merged.update(value)
-    raw_domain = merged.get("domain")
-    raw_plugin_id = merged.get("plugin_id")
-    enabled = merged.get("enabled")
-    if not isinstance(raw_domain, str) or not raw_domain.strip():
-        raise ValueError("system.plugin_toggle 缺少有效的 domain")
-    if not isinstance(raw_plugin_id, str) or not raw_plugin_id.strip():
-        raise ValueError("system.plugin_toggle 缺少有效的 plugin_id")
-    if not isinstance(enabled, bool):
-        raise ValueError("system.plugin_toggle 缺少布尔值 enabled")
-    return raw_domain.strip(), raw_plugin_id.strip(), enabled, merged
-
-
-def _build_live_candidate_config(
-    live_registry: Any,
-    plugin_id: str,
-    *,
-    enabled: bool | None = None,
-    config: dict[str, Any] | None = None,
-) -> Any:
-    base = live_registry.base_config()
-    enabled_list = list(base.enabled_plugins)
-    rotation_pool = list(base.rotation_pool)
-    active_slots = dict(base.active_slot_plugins)
-    plugin_settings = deepcopy(dict(base.plugin_settings))
-    if enabled is True:
-        if plugin_id not in enabled_list:
-            enabled_list.append(plugin_id)
-    elif enabled is False:
-        enabled_list = [pid for pid in enabled_list if pid != plugin_id]
-        rotation_pool = [pid for pid in rotation_pool if pid != plugin_id]
-        active_slots = {slot: pid for slot, pid in active_slots.items() if pid != plugin_id}
-    if config is not None:
-        plugin_settings[plugin_id] = deepcopy(config)
-    return base.model_copy(
-        update={
-            "enabled_plugins": enabled_list,
-            "rotation_pool": rotation_pool,
-            "active_slot_plugins": active_slots,
-            "plugin_settings": plugin_settings,
-        }
-    )
-
-
-def _validate_live_candidate(runtime: Any, live_registry: Any, candidate: Any) -> None:
-    if getattr(runtime, "live", None) is not None:
-        validation = live_facade(runtime).validate_plugin_config(candidate)
-    else:
-        validation = live_registry.validate_configuration(candidate, host=None).model_dump()
-    if not validation.get("valid"):
-        conflicts = list(validation.get("conflicts") or [])
-        reasons = "；".join(str(item.get("reason") or "") for item in conflicts if item.get("reason"))
-        raise PluginConflictError(
-            f"插件配置互斥校验失败: {reasons}" if reasons else "插件配置互斥校验失败",
-            conflicts=conflicts,
-        )
-
-
-def apply_runtime_plugin_update(
-    runtime: Any,
-    domain: str,
-    plugin_id: str,
-    *,
-    enabled: bool | None = None,
-    config: dict[str, Any] | None = None,
-    validate_schema: Any = None,
-) -> dict[str, Any]:
-    """Validate and apply enabled/config updates for any plugin on runtime.plugins."""
-    if enabled is None and config is None:
-        raise ValueError("请至少提供 enabled 或 config 字段")
-    hub = getattr(runtime, "plugins", None)
-    if hub is None:
-        raise PluginNotFoundError("插件中心未初始化")
-    registry = hub.get_registry(domain)
-    if registry is None:
-        raise PluginNotFoundError(f"未知插件域: {domain}")
-
-    meta = next((m for m in registry.list_meta() if m.id == plugin_id), None)
-    if meta is None:
-        raise PluginNotFoundError(f"未知插件: {domain}.{plugin_id}")
-
-    plugin_obj = registry.get(plugin_id) if callable(getattr(registry, "get", None)) else None
-    if _plugin_is_t2(meta, plugin_obj):
-        raise PermissionError(f"插件 {domain}.{plugin_id} 属于高风险 T2 配置，需在工作台手动操作")
-
-    if config is not None:
-        if not isinstance(config, dict):
-            raise ValueError("Plugin config must be a dict")
-        schema = getattr(meta, "config_schema", None)
-        if isinstance(schema, dict) and schema and callable(validate_schema):
-            validate_schema(config, schema, title=meta.name)
-
-    if domain == "live":
-        live_registry = getattr(registry, "registry", None)
-        if live_registry is not None and getattr(runtime, "live", None) is not None:
-            candidate = _build_live_candidate_config(
-                live_registry,
-                plugin_id,
-                enabled=enabled,
-                config=config,
-            )
-            _validate_live_candidate(runtime, live_registry, candidate)
-            live_facade(runtime).save_plugin_config(candidate, scope="persistent")
-            if enabled is False:
-                runtime_slots = getattr(live_registry, "_runtime_active_slots", None)
-                if isinstance(runtime_slots, dict):
-                    for slot, pid in list(runtime_slots.items()):
-                        if pid == plugin_id:
-                            runtime_slots.pop(slot, None)
-        else:
-            if enabled is not None:
-                hub.set_enabled(domain, plugin_id, enabled)
-            if config is not None:
-                hub.set_config(domain, plugin_id, config)
-    else:
-        if enabled is not None:
-            hub.set_enabled(domain, plugin_id, enabled)
-        if config is not None:
-            hub.set_config(domain, plugin_id, config)
-
-    if domain == "activity" and (agenda := getattr(runtime, "agenda", None)):
-        agenda.wake()
-    updated_meta = next((m for m in registry.list_meta() if m.id == plugin_id), meta)
-    updated_health = next((h for h in registry.list_health() if h.plugin_id == plugin_id), None)
-    updated_config = registry.get_config(plugin_id) if callable(getattr(registry, "get_config", None)) else {}
-    return {
-        "meta": updated_meta,
-        "health": updated_health,
-        "config": updated_config,
-    }
-
-
 class SystemControlProvider:
     """System domain control provider (sanitized health/plugins + plugin toggle + explicit T2 gates)."""
 
     domain: ControlDomain = "system"
     validate_selected = staticmethod(reasoning.validate_selected)
+
+    def __init__(self, runtime=None):
+        self.runtime = runtime
 
     def specs(self) -> list[ControlFieldSpec]:
         return list(_SPECS)
@@ -874,6 +645,12 @@ class SystemControlProvider:
             raise ValueError(f"未知系统控制项：{target}")
         if target == "system.plugin_toggle" and (_payload_has_t2_flag(value) or _payload_has_t2_flag(params)):
             return "T2"
+        if target == "system.plugin_toggle" and self.runtime is not None:
+            domain, plugin_id, _, _ = _extract_plugin_toggle_payload(value, params)
+            hub = getattr(self.runtime, "plugins", None)
+            if hub and (meta := hub.metadata(f"{domain}.{plugin_id}")):
+                if plugin_risk(hub, meta) == "T1":
+                    return "T1"
         return spec.risk_tier
 
     def expand_macros(self, ops: list[ControlOp]) -> list[ControlOp]:
@@ -893,6 +670,7 @@ class SystemControlProvider:
         return {
             **reasoning.snapshot(runtime),
             **_policy_snapshot(runtime, scope=scope),
+            "plugin_revision": plugins.get("revision"),
             "plugins": [(item["domain"], item["id"], item["version"]) for item in plugins["plugins"]],
             "enabled": [(item["domain"], item["plugin_id"], item["enabled"]) for item in plugins["health"]],
         }
@@ -942,15 +720,14 @@ class SystemControlProvider:
         meta = next((m for m in registry.list_meta() if m.id == plugin_id), None)
         if meta is None:
             raise ValueError(f"未知插件: {domain}.{plugin_id}")
-        plugin_obj = registry.get(plugin_id) if callable(getattr(registry, "get", None)) else None
-        if _plugin_is_t2(meta, plugin_obj, payload):
+        if plugin_risk(hub, meta) == "T2":
             raise PermissionError(f"插件 {domain}.{plugin_id} 属于高风险 T2 配置，需在工作台手动操作")
         if domain == "live":
             live_registry = getattr(registry, "registry", None)
             if live_registry is not None:
                 candidate = _build_live_candidate_config(live_registry, plugin_id, enabled=enabled)
                 _validate_live_candidate(runtime, live_registry, candidate)
-        return {"domain": domain, "plugin_id": plugin_id, "enabled": enabled}
+        return toggle_preview(hub, meta, enabled)
 
     async def apply_op(
         self,

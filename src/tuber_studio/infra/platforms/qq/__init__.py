@@ -200,6 +200,6 @@ class QQChannel(SocialAdapter):
         return _outcome(status, response)
 
 
-def register_builtin_qq_channels(registry):
-    registry.register(QQChannel())
-    registry.register(QQOneBotChannel())
+def register_builtin_qq_channels(registry, *, parent=None):
+    registry.register(QQChannel(), parent=parent)
+    registry.register(QQOneBotChannel(), parent=parent)

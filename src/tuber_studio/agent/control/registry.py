@@ -109,7 +109,7 @@ class ControlRegistry:
                 self.register(ops_provider)
             if (persona_provider := _resolve_persona_provider(runtime)) is not None:
                 self.register(persona_provider)
-            self.register(SystemControlProvider())
+            self.register(SystemControlProvider(runtime))
 
     @classmethod
     def for_runtime(cls, runtime: Any) -> ControlRegistry:
