@@ -106,7 +106,7 @@ paths = ["*/operations/channels/attachments/*", "*/persona/assets/*", "*/infra/m
 owners = ["docs/specs/operations/generated-images.md", "docs/specs/operations/memes.md"]
 
 [[rule]]
-paths = ["*/agent/social/*", "*/core/social.py", "src/tuber_studio/plugins/qq/*", "src/tuber_studio/plugins/telegram/*", "src/tuber_studio/plugins/wechat/*"]
+paths = ["*/agent/social/*", "*/core/social.py", "*/infra/platforms/qq/*", "*/infra/platforms/telegram/*", "*/infra/platforms/weixin/*", "src/tuber_studio/plugins/qq/*", "src/tuber_studio/plugins/telegram/*", "src/tuber_studio/plugins/wechat/*"]
 owners = ["docs/specs/operations/social-transports.md"]
 
 [[rule]]
