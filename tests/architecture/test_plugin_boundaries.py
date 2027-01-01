@@ -534,6 +534,17 @@ def check_platform_packages(root: Path) -> list[str]:
             continue
         if not isinstance(data, dict) or data.get("id") != package.name or data.get("protocol_version") != 2:
             problems.append(f"{package.name}/manifest.json: expected matching id and protocol_version 2")
+        if isinstance(data, dict):
+            profiles = data.get("visual_channels", [])
+            aliases = data.get("visual_aliases", {})
+            if not isinstance(profiles, list) or not isinstance(aliases, dict):
+                problems.append(f"{package.name}/manifest.json: invalid visual declarations")
+            else:
+                identifiers = [p.get("channel_id") for p in profiles if isinstance(p, dict)
+                               and p.get("platform") == data.get("platform", package.name)]
+                if (len(identifiers) != len(profiles) or not all(isinstance(v, str) and v for v in identifiers)
+                        or len(set(identifiers)) != len(profiles) or any(v not in identifiers for v in aliases.values())):
+                    problems.append(f"{package.name}/manifest.json: invalid visual binding")
         entry = package / "backend/__init__.py"
         if not entry.is_file() or not any(
             (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "register")
@@ -573,6 +584,15 @@ def test_platform_packages_share_one_optional_root(tmp_path):
     assert len(issues) == 5
     for fragment in ("frontend/src/plugins", "weixin", "matching id", "register", "index.tsx"):
         assert any(fragment in issue for issue in issues)
+
+
+def test_manifest_rejects_unknown_visual_destination(tmp_path):
+    base = "src/tuber_studio/plugins/sample"
+    _write_files(tmp_path, {
+        f"{base}/manifest.json": '{"id":"sample","protocol_version":2,"visual_aliases":{"dm":"missing"}}',
+        f"{base}/backend/__init__.py": "def register(): pass",
+    })
+    assert any("visual binding" in issue for issue in check_platform_packages(tmp_path))
 
 
 def test_core_orchestrators_do_not_import_concrete_plugins():

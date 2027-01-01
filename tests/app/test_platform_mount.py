@@ -34,3 +34,28 @@ def test_partial_mount_cannot_leak_or_replace_a_live_channel(monkeypatch):
     failures = {(h.domain, h.plugin_id): h.last_error for h in hub.list_all_health() if h.status == "degraded"}
     assert failures["channel", "platform_incomplete"] == "RuntimeError"
     assert failures["article_publisher", "alternate"] == "ValueError"
+
+
+def test_packages_resolve_across_domains_without_filename_order(monkeypatch):
+    from tuber_studio.infra import platforms
+
+    def extension(domain, name, *requires):
+        def build():
+            return SimpleNamespace(meta=PluginMeta(id=name, name=name, domain=domain, requires=list(requires)))
+        return name, domain, build
+
+    standalone = (
+        extension("observation", "early", "skill.later"),
+        extension("observation", "left", "skill.right"),
+        extension("skill", "right", "observation.left"),
+        extension("skill", "bad_parent", "observation.missing"),
+        extension("skill", "later"),
+    )
+    monkeypatch.setattr(platforms, "_discover", lambda: ((), standalone, ()))
+    hub = plugin_wiring.build_runtime_plugin_hub(SimpleNamespace())
+    assert hub.enabled("observation.early")
+    hub.get_registry("skill").set_enabled("later", False)
+    assert not hub.enabled("observation.early")
+    failures = {h.plugin_id for h in hub.list_all_health() if h.status == "degraded"}
+    assert {"bad_parent", "left", "right"} <= failures
+    assert not any(hub.enabled(key) for key in ("skill.bad_parent", "observation.left", "skill.right"))

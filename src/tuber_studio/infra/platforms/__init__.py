@@ -117,6 +117,7 @@ def register_extensions(hub):
     channels = hub.get_registry("channel")
     for key, error in failures:
         channels.record_health(key, "degraded", reason="插件装配失败", last_error=error, enabled=False)
+    pending = {}
     for identity, domain, factory in standalone:
         registry = hub.get_registry(domain) if isinstance(domain, str) else None
         try:
@@ -125,12 +126,29 @@ def register_extensions(hub):
             plugin = factory()
             if plugin.meta.id != identity or plugin.meta.domain != domain:
                 raise ValueError("manifest does not match plugin metadata")
-            registry.register(plugin)
+            if registry.get(identity) is not None:
+                raise ValueError("duplicate plugin identity")
+            pending[plugin.meta.key] = (registry, plugin, plugin.meta.dependencies)
         except Exception as exc:
             target = registry if isinstance(registry, PluginRegistry) else channels
             if target.get(identity) is None:
                 target.record_health(identity, "degraded", reason="插件装配失败", last_error=type(exc).__name__, enabled=False)
 
+    # Factory order is a filesystem detail. A missing dependency fails only its consumers.
+    while pending:
+        ready = [key for key, (_, _, deps) in pending.items() if pending.keys().isdisjoint(deps)]
+        if not ready:
+            for registry, plugin, _ in pending.values():
+                registry.record_health(plugin.meta.id, "degraded", reason="插件依赖环或上游循环", enabled=False)
+            break
+        for key in ready:
+            registry, plugin, _ = pending.pop(key)
+            try:
+                registry.register(plugin)
+            except Exception as exc:
+                if registry.get(plugin.meta.id) is None:
+                    registry.record_health(plugin.meta.id, "degraded", reason="插件装配失败",
+                                           last_error=type(exc).__name__, enabled=False)
 
 
 _LOCAL = CreatorServices()

@@ -478,7 +478,7 @@ class ChannelPluginRegistry(PluginRegistry[ChannelPlugin | PlatformSwitch]):
         self, plugin_id: str, *, account_id: str = "", position: str = "",
     ) -> VisualChannelProfile | None:
         """Keep invalid plugin output inside the same isolation boundary as raised errors."""
-        if not self.is_enabled(plugin_id) or not isinstance(self.get(plugin_id), ChannelPlugin):
+        if not self.is_enabled(plugin_id) or isinstance(self.get(plugin_id), PlatformSwitch):
             return None
 
         def read():
@@ -508,7 +508,7 @@ class ChannelPluginRegistry(PluginRegistry[ChannelPlugin | PlatformSwitch]):
 
         for plugin in self.enabled_plugins():
             pid = plugin.meta.id
-            if pid == channel_id:
+            if pid == channel_id or not callable(getattr(plugin, "visual_profile", None)):
                 continue
             profile = self.read_visual_profile(pid)
             if profile is not None and profile.channel_id == channel_id:

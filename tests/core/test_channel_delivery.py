@@ -158,3 +158,15 @@ async def test_plugin_cannot_change_bound_target_or_consume_authority_when_prefl
         assert not writer.calls
     assert registry.list_health()[0].status == "degraded"
     assert "confidential" not in repr(registry.list_health())
+
+
+def test_missing_visual_reader_is_isolated_from_visual_only_sibling():
+    class Broken:
+        meta = PluginMeta(id="broken", domain="channel", name="Unavailable")
+
+    registry = ChannelPluginRegistry()
+    registry.register(Broken())
+    registry.register(VisualOnly())
+    assert registry.read_visual_profile("broken") is None
+    assert registry.resolve_visual_profile("visual").channel_id == "visual"
+    assert {h.plugin_id: h.status for h in registry.list_health()} == {"broken": "degraded", "visual": "ready"}
