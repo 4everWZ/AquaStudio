@@ -27,6 +27,6 @@ description: 在 Tuber Studio 仓库开发、接入、扩展或审查 Everything
 
 平台包唯一根为 `src/tuber_studio/plugins/<id>/`。核对 manifest.json 与 backend/ 公开装配入口。普通插件使用公开配置 Schema，不复制字段表；只有专有交互提供可选 frontend/，禁用时卸载。领域审计和风险门控独立于前端可见性。检查宿主没有指向具体包的导入，替换一个实现后通过真实消费者验证，最后在隔离副本排除整个包并运行构建与启动测试。
 
-1. 按[包协议](../../../docs/specs/foundation/architecture.md#插件包的发现和边界)选平台或单功能入口。单功能参考[无界面插件](../../../tests/fixtures/schema_probe/backend/__init__.py)，清单 domain 与 PluginMeta 必须一致，工厂不能共享账号实例。
+1. 按[包协议](../../../docs/specs/foundation/architecture.md#插件包的发现和边界)选平台或单功能入口。单功能参考[无界面插件](../../../tests/fixtures/schema_probe/backend/__init__.py)，清单 domain 与 PluginMeta 必须一致，工厂不能共享账号实例。平台的视觉渠道和别名随清单交付，验证先装入依赖以及工厂中途抛错时没有半个包残留。参考 [QQ 官方与 OneBot](../../../src/tuber_studio/plugins/qq/backend/__init__.py)和[装配隔离用例](../../../tests/app/test_platform_mount.py)。
 2. 给插件声明最小公开配置。使用设置页保存，Chat 执行 `/插件 领域.标识` 回读。核对并发冲突、停用影响、审计、T2 拒绝、重启和过期授权。专用 UI 从同包导出，禁止导入宿主业务代码。
 3. 运行 `uv run --locked pytest tests/architecture tests/app/test_plugin_routes.py`、`pnpm --dir frontend lint` 和 `pnpm --dir frontend test`。构建后运行 `uv run --locked pytest tests/browser/plugin_packages_acceptance.py`。确认新文件已纳入 Git，再用 `uv run --locked python tools/check_plugin_removal.py` 在隔离副本验证移除、独立 Schema 表单、重启消费及 Chat。禁止删除正式源码验证。

@@ -31,6 +31,8 @@
 
 任务详情的 `protocol` 在领域投影完成后生成，包含执行 ID、类型、状态、修订、父任务及修订、当前可见步骤的处置和有效成果版本。returned 只说明工具已返回，平台送达由领域回执决定。子代理由原协调器预留预算并结算，不能扩大父授权。Chat 流沿用原事件名与载荷，终态附带 `protocol`，sequence 是本次连接中从 1 开始的业务事件序号，不计保活；中断时按持久执行恢复。投影不复制请求、授权、工具正文或历史私有资料。主版本变化须验证原记录读回、旧接口、取消及待核对恢复。
 
+号主主动投递的观察按角色和账号范围读取，每次最多 50 项，按持久写入序号续接。旧时间游标只筛选迁移时已有记录，迟到的新投递按写入顺序接续。完成任务归档保留精确修订的来源标记，旧档案缺少标记时仍回查原始版本。见[观察源回归](../../../tests/agent/test_observation_plugins.py)。
+
 ## 主聊天与独立消息执行
 
 **设计目标**：号主默认进入一条普通、永久的聊天时间线，不需要创建或选择任务。每条被受理的新用户消息（包括普通问候与对旧气泡的 Reply）都拥有独立、可恢复的 execution session；是否交办长期任务、调用 subagent，另由该消息的真实意图决定。借鉴 [How we designed Muse](https://muse.ai/blog/how-we-designed-muse)、[Meta 的 Muse 帮助](https://www.meta.com/help/superintelligence/1331373868832401/) 和 [Introducing dots](https://openai.com/index/introducing-dots/) 的主聊天与并行工作体验；这些公开资料不是两者内部线程实现的证明，本节约定的是 Aqua Studio 自身的设计。

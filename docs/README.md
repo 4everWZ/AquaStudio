@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 接手工作站或判断是否卡住 | [交接与第一轮检查](handoff.md) | [真实运营巡检](../.agents/skills/tuber-operations-audit/SKILL.md) · [切换与恢复](../.agents/skills/tuber-workstation-release/SKILL.md) |
 | 继续开发或核对剩余工作 | [当前计划](plans/current.md) · [游戏实机计划](plans/game-livestream.md) | [产品范围与规范归属](specs/tuber-studio.md) · [工程约定](../AGENTS.md) |
+| 核对主线、协议和历史去向 | [合流与架构复核](../evaluations/results/20270102-mainline.md) · [Agent 协议](specs/foundation/agent-runtime.md#agent-protocol-v1) | [架构复核技能](../.agents/skills/tuber-architecture-review/SKILL.md) · [话题与上下文](../.agents/skills/tuber-chat-context/SKILL.md) |
 | 接入新能力或开关 | [分层架构](specs/foundation/architecture.md) · [插件接入](../.agents/skills/tuber-plugin-development/SKILL.md) | [控制面](../.agents/skills/tuber-control-plane/SKILL.md) · [社交隔离回放](../.agents/skills/tuber-social-replay/SKILL.md) |
 
 ## 近期验收证据

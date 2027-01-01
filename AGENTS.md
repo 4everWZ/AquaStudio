@@ -16,7 +16,8 @@
 
 - 领域服务持有权威状态、业务规则和回执；Chat、UI、调度器与授权渠道共享领域契约。协议和注册表用于独立替换、启停或扩展的能力边界，域内算法和辅助函数保持普通模块。遵循[架构规范](docs/specs/foundation/architecture.md#六everything-plugin-协议注册与面向协议去耦合)。
 
-- 所有可扩展能力必须通过 L0 `core/plugins.py`（`PluginMeta` / `PluginRegistry` / `PluginHub`）声明协议与元数据并注册到对应扩展域：
+- 可移除插件的实现、资源和特殊交互共用 `src/tuber_studio/plugins/<id>/` 一个物理根。普通设置使用公开 Schema，宿主按能力消费。遵循[插件开发技能](.agents/skills/tuber-plugin-development/SKILL.md)、[Agent 协议](.agents/skills/tuber-agent-protocol/SKILL.md)、[话题与上下文](.agents/skills/tuber-chat-context/SKILL.md)和[架构复核](.agents/skills/tuber-architecture-review/SKILL.md)。
+- 所有可扩展能力必须通过 L0 `core/plugins.py`（`PluginMeta` / `PluginRegistry` / `PluginHub`）声明协议与元数据并注册到对应扩展域。完整清单见 `PluginDomain`，常见示例如下。
   - `channel`（含 `ChannelPlugin` 与 `VisualChannelProfile`，保证后续 QQ / 微信等渠道零核心改造即可插拔接入）
   - `observation`（常驻/异步观察插件）
   - `meme_source`（Pull / Push 表情与素材来源）

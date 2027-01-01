@@ -24,11 +24,13 @@ AquaStudio 是**领域导向的分层模块化单体（modular monolith）**，�
 | 平台 | 不设 domain。返回 [Package 与注入参数](../../../src/tuber_studio/infra/platforms/__init__.py)声明的工厂集合。 | [装配](../../../src/tuber_studio/app/plugin_wiring.py)绑定渠道、依赖和可选能力。微信包沿用原 weixin 渠道标识。当前同一工作台只装配一个主创作账号提供方。 |
 | 视频投稿 | 平台内独立 channel，声明 video_publish 能力。 | [发布协议](../../../src/tuber_studio/core/video_publisher.py)绑定投稿目标、凭据检查、实际提交和回执核对。缺失或多选时停止外部提交，本地制片保留。 |
 
+渠道的视觉能力由清单 `visual_channels` 声明，`visual_aliases` 仅能引用同包声明的目标。平台身份默认取包名，历史键不同的包显式填写 `platform`。清单加载只读取数据，注册入口在宿主装配时按固定路径加载。宿主先在隔离注册表校验完整的父子图与运营渠道绑定，再发布平台。独立插件按依赖顺序注册，缺失或循环依赖不影响其他包。平台通用账号视图通过 `GET /api/v1/operations/account` 读取，未挂载或停用时为空。专有授权入口由已安装平台提供，账号、审核和回执的最终判断仍归领域服务。
+
 专用账号视图从 `frontend/index.tsx` 导出 extension，包含域限定 key、account 插槽和 Component。宿主只在构建时发现这些入口，运行态按控制面有效状态挂载。普通表单支持基本标量和枚举，未支持的复合结构交给专用编辑器。工作台、Chat 与已验证渠道同用控制服务，T2 必须进入专用入口。详见[控制面](control-plane.md)及[插件开发技能](../../../.agents/skills/tuber-plugin-development/SKILL.md)。
 
 ## 验收现状
 
-后端五层单向 DAG、`/api/v1/*` 契约与 `{code, message, details}` 错误信封、独立 React 19 `frontend/` 构建及 CI/AST 架构守卫已落地。早期全量验收对应当时版本，最近改动的验证范围见[当前交接](../../handoff.md)。历史记录见[分层与双管线验收记录](../../../evaluations/results/20261122-layered-refactor-dual-pipeline-acceptance.md)。
+后端五层单向 DAG、`/api/v1/*` 契约与 `{code, message, details}` 错误信封、独立 React 19 `frontend/` 构建及 CI/AST 架构守卫已落地。早期全量验收对应当时版本，最近主线验证范围见[架构复核](../../../evaluations/results/20270102-mainline.md)，已部署版本见[当前交接](../../handoff.md)。历史记录见[分层与双管线验收记录](../../../evaluations/results/20261122-layered-refactor-dual-pipeline-acceptance.md)。
 
 ## 一、后端五层单向 DAG
 
