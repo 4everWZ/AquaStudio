@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
+from ...core.live_plugins import gift_coin_value
 from ...core.models import Event
 from ..replay.events import observe
 from .poll_director import POLL_CUE_PLATFORM
@@ -90,13 +91,7 @@ class DuplexArbiter:
             return P1_HIGH
         if ev_type == "gift":
             gift_ctx = meta.get("gift_context") if isinstance(meta.get("gift_context"), dict) else {}
-            coins = int(
-                gift_ctx.get("coins")
-                or meta.get("price")
-                or meta.get("coin")
-                or meta.get("total_coin")
-                or 0
-            )
+            coins = int(gift_ctx.get("coins") or gift_coin_value(meta))
             if coins >= 10 or meta.get("paid_support") is True or gift_ctx.get("executed"):
                 return P1_HIGH
             return P2_NORMAL

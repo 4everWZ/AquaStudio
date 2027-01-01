@@ -466,6 +466,82 @@ async def test_operator_drop_validates_https_and_collects_incrementally(store):
     assert again == []
 
 
+async def test_operator_drop_batches_by_ingestion_order_after_restart(store, settings):
+    from tests.support.stores import STARTUP_MIGRATIONS
+    from tuber_studio.core.store import Store
+
+    ledger = ObservationLedger(store)
+    plugin = OperatorDropPlugin(ledger=ledger, store=store)
+    ctx = ObservationContext(character_id="whale", account_id="1001", now_ts=1700001000.0)
+
+    def put(index, ts, *, account="1001"):
+        return ingest_drop(ledger, title=f"Note {index}", plain_fact=f"Fact {index}",
+                           character_id="whale", account_id=account, now_ts=ts)["item"]["id"]
+
+    ids = [put(index, 1700000000.0 + index) for index in range(51)]
+    hidden = put(56, 1700000051.0, account="other")
+    archived = put(57, 1700000052.0)
+    assert ledger.archive(archived)
+    assert [item.id for item in await plugin.collect(ctx)] == ids[:50]
+    # Source clock does not determine admission order; identical and older timestamp inputs are distinct.
+    same = put(51, 1700000049.0)
+    older = put(52, 1700000001.0)
+    store.db.execute("VACUUM")
+    reopened = Store(settings.runtime / "test.sqlite3", [], migrations=STARTUP_MIGRATIONS)
+    try:
+        other_ledger = ObservationLedger(reopened)
+        resumed = OperatorDropPlugin(ledger=other_ledger, store=reopened)
+        assert [item.id for item in await resumed.collect(ctx)] == [ids[50], same, older]
+        assert await resumed.collect(ctx) == []
+        assert hidden not in {row["id"] for row in other_ledger.query_owner(character_id="whale", account_id="1001")}
+        assert put(52, 1700002000.0) == older  # existing semantic dedup does not enqueue another item
+        assert await resumed.collect(ctx) == []
+        latest = put(53, 1700000050.0)
+        assert [item.id for item in await resumed.collect(ctx)] == [latest]
+    finally:
+        reopened.close()
+
+
+async def test_operator_drop_legacy_cursor_preserves_old_cutoff_without_replay(store):
+    ledger = ObservationLedger(store)
+    # Represent the actual old SQLite schema, not just an old cursor in the new schema.
+    store.execute("DROP TRIGGER operator_drop_ingress_insert")
+    store.execute("DROP TABLE operator_drop_ingress")
+    ctx = ObservationContext(character_id="whale", account_id="1001", now_ts=1700001000.0)
+
+    def put(index, ts):
+        return ingest_drop(ledger, title=f"Note {index}", plain_fact=f"Fact {index}",
+                           character_id="whale", account_id="1001", now_ts=ts)["item"]["id"]
+
+    put(0, 1700000010.0)
+    usable = [put(index, 1700000020.0 + index) for index in range(1, 52)]
+    put(60, 1700000010.0)  # legacy timestamp semantics excluded this record, not the earlier eligible sequence
+    ledger.set_cursor("operator_drop", "whale:1001", {"last_observed_at": 1700000010.0}, updated_at=1700000100.0)
+    ledger = ObservationLedger(store)
+    plugin = OperatorDropPlugin(ledger=ledger, store=store)
+    assert [item.id for item in await plugin.collect(ctx)] == usable[:50]
+    new_same = put(61, 1700000010.0)
+    assert [item.id for item in await plugin.collect(ctx)] == [usable[50], new_same]
+    assert await plugin.collect(ctx) == []
+
+
+async def test_operator_drop_first_since_window_is_preserved(store):
+    ledger = ObservationLedger(store)
+    plugin = OperatorDropPlugin(ledger=ledger, store=store)
+    ctx = ObservationContext(character_id="whale", account_id="1001", since_ts=1700000020.0, now_ts=1700001000.0)
+
+    def put(index, ts):
+        return ingest_drop(ledger, title=f"Note {index}", plain_fact=f"Fact {index}",
+                           character_id="whale", account_id="1001", now_ts=ts)["item"]["id"]
+
+    put(0, 1700000019.0)
+    boundary = put(1, 1700000020.0)
+    assert [item.id for item in await plugin.collect(ctx)] == [boundary]
+    later_ingress = put(2, 1700000019.0)
+    assert [item.id for item in await plugin.collect(ctx)] == [later_ingress]
+    assert await plugin.collect(ctx) == []
+
+
 async def test_fictional_life_adapter_default_off_and_strict_fictional_isolation(store):
     service = FictionalLifeService(store)
     ledger = ObservationLedger(store)

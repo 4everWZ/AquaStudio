@@ -781,6 +781,7 @@ export interface OverlayPlayMessage {
   job_id: string;
   generation?: number;
   playback_token: string;
+  session_id?: string;
   audio_ref?: string;
   volume?: number;
   media?: PlaybackMediaSnapshot | null;
@@ -798,7 +799,7 @@ export type OverlayWsMessage =
   | { type: "hello" }
   | { type: "standby"; reason?: string }
   | OverlayPlayMessage
-  | { type: "stop"; job_id?: string }
+  | { type: "stop"; job_id?: string; session_id?: string; playback_token?: string }
   | { type: "preempt"; job_id?: string | null; generation?: number }
   | { type: "character" }
   | { type: "media-control"; job_id: string; paused: boolean };

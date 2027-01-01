@@ -429,8 +429,17 @@ export function LiveSceneCanvas({
           .join(" · ");
         return (
           <>
-            <strong>{normalizedScene?.title ?? ""}</strong>
-            {sub ? <small>{sub}</small> : null}
+            <strong
+              title={normalizedScene?.title ?? ""}
+              style={{ fontSize: Math.min(65, item.height * 0.74) }}
+            >
+              {normalizedScene?.title ?? ""}
+            </strong>
+            {sub ? (
+              <small title={sub} style={{ fontSize: Math.min(25, item.height * 0.42) }}>
+                {sub}
+              </small>
+            ) : null}
           </>
         );
       }
@@ -565,6 +574,7 @@ export function LiveSceneCanvas({
                 className={[
                   styles.item,
                   kindClass,
+                  item.kind === "title" && item.height < 124 ? styles.titleCompact : "",
                   "scene-item",
                   `scene-${item.kind}`,
                   isSelected ? `${styles.selected} selected` : "",

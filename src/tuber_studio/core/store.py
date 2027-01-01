@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from .models import Character, canonical_voice_id
+from .models import NON_SPEECH_LIVE_TYPES, Character, canonical_voice_id
 
 logger = logging.getLogger(__name__)
 DELETED_CHARACTER = "角色工作室删除"
@@ -233,6 +233,8 @@ class Store(StoreConnection):
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN answer_check TEXT")
         if "media" not in {row[1] for row in self.db.execute("PRAGMA table_info(jobs)")}:
             self.db.execute("ALTER TABLE jobs ADD COLUMN media TEXT")
+        if "playback_stop_outcome" not in {row[1] for row in self.db.execute("PRAGMA table_info(jobs)")}:
+            self.db.execute("ALTER TABLE jobs ADD COLUMN playback_stop_outcome TEXT")
         self.db.execute(
             "UPDATE jobs SET status='cancelled',error='服务重启，取消遗留任务' "
             "WHERE status NOT IN ('completed','failed','cancelled','expired','skipped')"
@@ -612,6 +614,7 @@ class Store(StoreConnection):
             "llm_ms",
             "tts_ms",
             "playback_token",
+            "playback_stop_outcome",
             "answer_check",
             "media",
         }
@@ -646,7 +649,7 @@ class Store(StoreConnection):
                 (spoken_text, time.time(), job_id),
             )
             self.db.execute("UPDATE events SET status='completed' WHERE id=?", (event["id"],))
-            if event["payload"]["type"] in {"song", "idle"}:
+            if event["payload"]["type"] in (*NON_SPEECH_LIVE_TYPES, "idle"):
                 return True
             self.db.execute(
                 "INSERT OR IGNORE INTO conversations(session_id,character_id,user_id,event_text,"

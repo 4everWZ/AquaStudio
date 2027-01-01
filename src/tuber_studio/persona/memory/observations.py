@@ -186,6 +186,21 @@ class ObservationLedger:
                     ON observation_items(scope, archived, fictional, observed_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_observation_items_owner
                     ON observation_items(character_id, account_id, archived, observed_at DESC);
+                BEGIN IMMEDIATE;
+                CREATE TABLE IF NOT EXISTS operator_drop_ingress(
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    observation_id TEXT NOT NULL UNIQUE REFERENCES observation_items(id) ON DELETE CASCADE
+                );
+                CREATE TRIGGER IF NOT EXISTS operator_drop_ingress_insert
+                AFTER INSERT ON observation_items WHEN NEW.kind = 'operator_drop'
+                BEGIN
+                    INSERT INTO operator_drop_ingress(observation_id) VALUES(NEW.id);
+                END;
+                INSERT INTO operator_drop_ingress(observation_id)
+                    SELECT id FROM observation_items
+                    WHERE kind = 'operator_drop' AND id NOT IN (SELECT observation_id FROM operator_drop_ingress)
+                    ORDER BY rowid;
+                COMMIT;
                 CREATE TABLE IF NOT EXISTS observation_cursors(
                     plugin_id TEXT NOT NULL,
                     scope_key TEXT NOT NULL,
@@ -354,6 +369,7 @@ class ObservationLedger:
         scope: Literal["public", "owner"] | None = None,
         include_desktop: bool = False,
         limit: int = 50,
+        drop_cursor: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = ["archived = 0"]
         params: list[Any] = []
@@ -398,6 +414,20 @@ class ObservationLedger:
             clauses.append(f"kind IN ({placeholders})")
             params.extend(clean_kinds)
         bounded_limit = max(1, min(int(limit), 500))
+        if drop_cursor is not None:
+            clauses.append("sequence > ?")
+            params.append(int(drop_cursor.get("last_sequence", 0)))
+            if "initial_cutoff" in drop_cursor:
+                operator = ">=" if drop_cursor.get("initial_inclusive") else ">"
+                clauses.append(f"(sequence > ? OR observed_at {operator} ?)")
+                params.extend((int(drop_cursor["initial_fence"]), float(drop_cursor["initial_cutoff"])))
+            rows = self.store.all(
+                "SELECT observation_items.*, sequence FROM operator_drop_ingress "
+                "JOIN observation_items ON observation_items.id=observation_id "
+                f"WHERE {' AND '.join(clauses)} ORDER BY sequence LIMIT ?",
+                (*params, bounded_limit),
+            )
+            return [{**self._decode_row(row, self.store), "sequence": int(row["sequence"])} for row in rows]
         rows = self.store.all(
             f"SELECT * FROM observation_items WHERE {' AND '.join(clauses)} "
             "ORDER BY observed_at DESC, occurred_at DESC, rowid DESC LIMIT ?",
@@ -449,6 +479,31 @@ class ObservationLedger:
             include_desktop=include_desktop,
             limit=limit,
         )
+
+    def read_operator_drop_batch(self, character_id: str, account_id: str, cursor: dict[str, Any], *,
+                                 since: float | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Read one bounded, visible batch in durable insertion order; keep legacy time cutoffs on old rows only."""
+        current = dict(cursor)
+        if "last_sequence" not in current:
+            legacy = float(current.get("last_observed_at") or 0.0)
+            current = {"last_sequence": 0, "last_observed_at": legacy}
+            if legacy > 0 or since is not None:
+                fence = self.store.one("SELECT COALESCE(MAX(sequence), 0) AS fence FROM operator_drop_ingress")
+                current.update(initial_fence=int(fence["fence"]), initial_cutoff=legacy if legacy > 0 else float(since),
+                               initial_inclusive=legacy <= 0)
+        rows = self._query(character_id=character_id, account_id=account_id, kinds=["operator_drop"],
+                           limit=50, drop_cursor=current)
+        if rows:
+            current["last_sequence"] = rows[-1]["sequence"]
+            # Retain the old high-water field for legacy readers; it no longer decides admission.
+            current["last_observed_at"] = max(float(current.get("last_observed_at", 0)),
+                                               *(float(row["observed_at"]) for row in rows))
+        elif "initial_fence" in current:
+            current["last_sequence"] = max(current["last_sequence"], current["initial_fence"])
+        if "initial_fence" in current and current["last_sequence"] >= current["initial_fence"]:
+            for key in ("initial_fence", "initial_cutoff", "initial_inclusive"):
+                del current[key]
+        return rows, current
 
     def archive(self, item_id: str) -> bool:
         """Archive an observation item by ID; returns True if an active item was archived."""

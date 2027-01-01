@@ -448,7 +448,8 @@ async def test_owner_lookup_routes_to_bound_uid(settings, monkeypatch):
         assert result.json()["card"]["data"]["url"] == "https://space.bilibili.com/123", result.text
 
 
-def test_agent_live_handoff_requires_approval_and_actual_playback(settings, monkeypatch):
+@pytest.mark.parametrize("playback_end", ["complete", "stopped", "ended_after_cancel", "missing_ack"])
+def test_agent_live_handoff_requires_approval_and_actual_playback(settings, monkeypatch, playback_end):
     platform = ControlledPlatform()
     app = create_app(settings, adapter=platform)
     runtime = app.state.runtime
@@ -494,6 +495,41 @@ def test_agent_live_handoff_requires_approval_and_actual_playback(settings, monk
             assert not before_ack["message"] and "result" not in before_ack["steps"][-1]
             ack = {key: play[key] for key in ("job_id", "playback_token")}
             player.send_json(ack | {"type": "started"})
+            if playback_end != "complete":
+                from concurrent.futures import ThreadPoolExecutor
+                cancel_payload = {"revision": 1, "action": "cancel"}
+                receipt = ack | {"session_id": play["session_id"], "type": "stopped", "paused": True}
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    pending_cancel = executor.submit(client.patch, url, json=cancel_payload)
+                    stop = player.receive_json()
+                    assert stop == ack | {"type": "stop", "session_id": play["session_id"]}
+                    # Exact job, scope, token and paused evidence are required.
+                    for override in ({"job_id": "other"}, {"session_id": "old"}, {"playback_token": "wrong"}, {"paused": False}):
+                        player.send_json(receipt | override)
+                    if playback_end == "stopped":
+                        player.send_json(receipt)
+                    elif playback_end == "ended_after_cancel":
+                        player.send_json(receipt | {"type": "ended"})
+                    cancelled = pending_cancel.result(timeout=5).raise_for_status().json()
+                assert cancelled["status"] == "cancelled"
+                expected = {"stopped": "stopped", "ended_after_cancel": "ended", "missing_ack": "unknown"}[playback_end]
+                assert cancelled["steps"][-1]["result"] == {"status": "cancelled", "spoken": None, "playback_stop_outcome": expected}
+                note = {"stopped": "确认中止", "ended": "自然结束", "unknown": "尚未核实"}[expected]
+                assert note in cancelled["message"]
+                if expected == "unknown":
+                    player.send_json(receipt | {"type": "ended"})
+                    for _ in range(100):
+                        if runtime.store.job(play["job_id"])["playback_stop_outcome"] == "ended":
+                            break
+                        time.sleep(.02)
+                    assert runtime.store.job(play["job_id"])["playback_stop_outcome"] == "ended"
+                    # An old terminal ACK must not replace the actual natural outcome.
+                    player.send_json(receipt)
+                    time.sleep(.02)
+                    assert runtime.store.job(play["job_id"])["playback_stop_outcome"] == "ended"
+                assert not runtime.store.one("SELECT 1 FROM conversations WHERE job_id=?", (play["job_id"],))
+                assert not platform.sent
+                return
             player.send_json(ack | {"type": "ended"})
             for _ in range(120):
                 finished = client.get(url).json()

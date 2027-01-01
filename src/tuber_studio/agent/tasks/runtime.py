@@ -491,6 +491,7 @@ class TaskRuntime:
         goal_stop = control.pop("goal_stop", False)
         stops = control.pop("stops", [task["steps"][-1]["id"]])
         steps = []
+        playback_outcomes = set()
         try:
             for pending in task["steps"]:
                 if "result" in pending:
@@ -505,6 +506,9 @@ class TaskRuntime:
                     if tool.checkpoint_submission and pending.get("checkpoint") and not receipt:
                         raise ValueError("原提交尚无可核实的停止回执")
                     if receipt is not None:
+                        if pending["tool"] == "live_handoff":
+                            playback_outcomes.add(receipt.get("playback_stop_outcome") or
+                                                  ("completed" if receipt.get("status") == "completed" else "unknown"))
                         stopped = pending | {"result": receipt}
                         if tool.reusable and control["status"] == "queued" and receipt.get("status") == "cancelled":
                             stopped["paused_for_steer"] = True
@@ -517,6 +521,11 @@ class TaskRuntime:
             log.warning("Agent tool %s stop failed: %s", pending["tool"], type(error).__name__)
             self._save(task, message="关联操作的停止结果待核对。", due=time.time() + 30)
             return
+        if control["status"] == "cancelled" and playback_outcomes:
+            notes = {"unknown": "关联播放器停止结果尚未核实。", "ended": "当前播放片段已自然结束。",
+                     "stopped": "播放器已确认中止当前片段。", "not_dispatched": "当前片段尚未发出播放指令。",
+                     "completed": "此前已确认完整播出。"}
+            control["message"] += "".join(notes[key] for key in sorted(playback_outcomes) if key in notes)
         self._save(task, **control, steps=steps, pending_control=None, due=time.time())
 
     @staticmethod

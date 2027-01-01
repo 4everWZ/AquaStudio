@@ -7,7 +7,8 @@ import secrets
 import time
 from uuid import uuid4
 
-from ...core.models import Event
+from ...core.live_plugins import gift_coin_value
+from ...core.models import NON_SPEECH_LIVE_TYPES, Event
 from ...core.store import dump
 from ...persona.memory.live_receipts import PRIVATE_LIVE_VOICE_PLATFORM, spoken_episode
 from ..media import inspect_wav
@@ -43,11 +44,14 @@ class LiveSessionHandoffMixin:
         job = self.store.job(job_id) if job_id else None
         if not job or job["session_id"] != session:
             return {"status": "unavailable"}
-        return {"status": job["status"], "spoken": job["text"] if job["status"] == "completed" else None}
+        result = {"status": job["status"], "spoken": job["text"] if job["status"] == "completed" else None}
+        if job["status"] == "cancelled":
+            result["playback_stop_outcome"] = job["playback_stop_outcome"] or "unknown"
+        return result
 
     async def cancel_handoff(self, request_id, session):
         job = self.store.one(
-            "SELECT j.id,j.event_id,j.status FROM jobs j JOIN events e ON e.id=j.event_id WHERE e.event_key=?",
+            "SELECT j.id,j.event_id,j.status,j.playback_token FROM jobs j JOIN events e ON e.id=j.event_id WHERE e.event_key=?",
             (dump([HANDOFF_PLATFORM, session, request_id]),),
         )
         if not job:
@@ -56,12 +60,19 @@ class LiveSessionHandoffMixin:
             return self.handoff_result(session, job["id"])
         reason = "Agent 交接已取消"
         if self.current_id == job["id"]:
-            await self.cancel_current(reason)
+            await self.cancel_current(reason, verify_effect=True)
         elif job["id"] in self.queue:
             self.queue.remove(job["id"])
-            self.store.update_job(job["id"], status="cancelled", error=reason)
+            self.store.update_job(job["id"], status="cancelled", error=reason,
+                                  playback_stop_outcome="unknown" if job["playback_token"] else "not_dispatched")
             self.store.execute("UPDATE events SET status='cancelled',reason=? WHERE id=?", (reason, job["event_id"]))
         result = self.handoff_result(session, job["id"])
+        # The producer is stopped, but the overlay needs time to acknowledge
+        # its own effect. A missing acknowledgement stays unknown; no replay.
+        deadline = time.monotonic() + 1.0
+        while result.get("playback_stop_outcome") == "unknown" and self.overlay and time.monotonic() < deadline:
+            await asyncio.sleep(0.025)
+            result = self.handoff_result(session, job["id"])
         if result["status"] not in TERMINAL:
             raise ValueError("直播交接的停止结果待核对")
         return result
@@ -146,6 +157,7 @@ class LiveSessionHandoffMixin:
                 "job_id": job_id,
                 "generation": getattr(self, "utterance_generation", 0),
                 "playback_token": token,
+                "session_id": job["session_id"],
                 "text": audio.text,
                 "emotion": emotion,
                 "animation_id": animation,
@@ -201,7 +213,26 @@ class LiveSessionHandoffMixin:
             self.wake.set()
 
     async def acknowledge(self, owner, data):
-        if not owner or owner != self.overlay_id or data.get("job_id") != self.current_id:
+        if not owner or owner != self.overlay_id:
+            return False
+        kind = data.get("type")
+        identity = data.get("job_id")
+        if kind in ("stopped", "ended") and isinstance(identity, str):
+            stopping = self.store.job(identity)
+            if (stopping and stopping["status"] == "cancelled"
+                    and stopping["playback_stop_outcome"] == "unknown"
+                    and stopping["session_id"] == self.session_id == data.get("session_id")
+                    and stopping["playback_token"]
+                    and isinstance(data.get("playback_token"), str) and data["playback_token"].isascii()
+                    and secrets.compare_digest(data["playback_token"], stopping["playback_token"])):
+                if kind == "stopped" and data.get("paused") is not True:
+                    return False
+                # A late, naturally ended segment is different from an active
+                # stop. Neither makes a cancelled task a successful delivery.
+                self.store.update_job(identity, playback_stop_outcome=kind)
+                self.media_changed.set()
+                return True
+        if not isinstance(identity, str) or identity != self.current_id:
             return False
         job = self.store.job(self.current_id)
         token = job["playback_token"]
@@ -257,7 +288,12 @@ class LiveSessionHandoffMixin:
                 self.record_milestone("song_complete", f"播放完成《{title}》")
                 if hasattr(self, "poll_director"):
                     self.poll_director.record_playback_receipt(job["id"], event_type="song", summary=str(title))
-            elif event["type"] != "idle" and event["platform"] not in {HANDOFF_PLATFORM, PRIVATE_LIVE_VOICE_PLATFORM}:
+            elif event["type"] == "sfx":
+                label = str(spoken or meta.get("asset_id") or "音效").strip()[:120]
+                self.record_milestone("sfx_complete", f"音效播放完成：{label}")
+            elif event["type"] not in (*NON_SPEECH_LIVE_TYPES, "idle") and event["platform"] not in {
+                HANDOFF_PLATFORM, PRIVATE_LIVE_VOICE_PLATFORM,
+            }:
                 if account_id := meta.get("_live_account"):
                     event["account_id"] = account_id
                 confirm_audience_reply(self, character, event)
@@ -272,13 +308,7 @@ class LiveSessionHandoffMixin:
                         )
                 if event["type"] == "gift":
                     gift_ctx = meta.get("gift_context") if isinstance(meta.get("gift_context"), dict) else {}
-                    coins = int(
-                        gift_ctx.get("coins")
-                        or meta.get("price")
-                        or meta.get("coin")
-                        or meta.get("total_coin")
-                        or 0
-                    )
+                    coins = int(gift_ctx.get("coins") or gift_coin_value(meta))
                     gift_name = str(
                         gift_ctx.get("gift_name")
                         or meta.get("gift_name")

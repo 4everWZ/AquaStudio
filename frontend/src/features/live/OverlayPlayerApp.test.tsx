@@ -236,6 +236,33 @@ describe("OverlayPlayerApp", () => {
     expect(document.getElementById("connection")?.textContent).toBe("已有播放页面，当前待机");
   });
 
+  it("acknowledges only an exact scoped stop after media pauses", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(buildViewPayload())));
+    render(<OverlayPlayerApp />);
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const ws = MockWebSocket.instances[0];
+    const identity = { job_id: "job", session_id: "session", playback_token: "token" };
+    await act(async () => {
+      ws.triggerOpen();
+      ws.triggerMessage({ type: "hello" });
+      ws.triggerMessage({ type: "play", ...identity, audio_ref: "/media/audio/line.wav" });
+    });
+    const audio = MockAudio.instances[0];
+    expect(audio.paused).toBe(false);
+    await act(async () => {
+      ws.triggerMessage({ type: "stop", ...identity, playback_token: "wrong" });
+      ws.triggerMessage({ type: "stop", ...identity, session_id: "wrong" });
+      ws.triggerMessage({ type: "stop", ...identity, job_id: "wrong" });
+    });
+    expect(audio.paused).toBe(false);
+    expect(ws.sent.some((message) => message.type === "stopped")).toBe(false);
+    await act(async () => ws.triggerMessage({ type: "stop", ...identity }));
+    expect(audio.paused).toBe(true);
+    expect(ws.sent.at(-1)).toEqual({ type: "stopped", ...identity, paused: true });
+    await act(async () => ws.triggerMessage({ type: "stop", ...identity }));
+    expect(ws.sent.filter((message) => message.type === "stopped")).toHaveLength(1);
+  });
+
   it("reveals #enable-audio on NotAllowedError and unlocks via silent WAV blob", async () => {
     vi.stubGlobal(
       "fetch",

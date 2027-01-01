@@ -156,20 +156,45 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
+  gap: 8px;
+  padding-block: 2px;
+}
+
+/* The logical title box can be just 60px tall and users can resize it.
+   Keep its geometry and put metadata alongside the heading in shallow boxes. */
+.titleCompact .body {
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 0.6em;
+}
+
+.itemTitle strong,
+.itemTitle small {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .itemTitle strong {
-  font-size: 65px;
+  line-height: 1.12;
   font-weight: 800;
   letter-spacing: 5px;
   text-shadow: 0 3px 12px #00284288;
 }
 
 .itemTitle small {
-  font-size: 25px;
+  line-height: 1.18;
   color: #d8f7ed;
-  letter-spacing: 5px;
-  margin-top: 12px;
+  letter-spacing: 3px;
+}
+
+.titleCompact small {
+  max-width: 32%;
 }
 
 .itemAvatar .body {

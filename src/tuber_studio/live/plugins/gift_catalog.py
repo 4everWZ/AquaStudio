@@ -12,6 +12,8 @@ from ...core.live_plugins import (
     GiftResolution,
     GiftSemanticRule,
     LiveSessionHost,
+    gift_coin_value,
+    live_action_acknowledged,
 )
 
 
@@ -32,7 +34,7 @@ def extract_gift_fields(event: Any) -> tuple[str, int, int, str, str]:
         text = str(getattr(event, "text", "") or "")
         sender_name = str(getattr(event, "display_name", "观众") or "观众")
     gift_name = str(meta.get("gift_name") or meta.get("name") or text or "").strip()
-    coins = int(meta.get("price") or meta.get("coin") or meta.get("total_coin") or 0)
+    coins = gift_coin_value(meta)
     count = int(meta.get("num") or meta.get("count") or 1)
     return gift_name, max(0, coins), max(1, count), sender_name, text
 
@@ -153,6 +155,8 @@ class GiftSemanticsService:
         event: Any,
         *,
         registry: Any = None,
+        request_id: str | None = None,
+        verify=None,
     ) -> GiftResolution:
         """Resolve gift semantics and execute deterministic side effects respecting gates."""
         gift_name, coins, count, sender_name, text = extract_gift_fields(event)
@@ -191,6 +195,9 @@ class GiftSemanticsService:
             return resolution.model_copy(
                 update={"blocked_reason": "直播正在收尾下播，不再触发新的礼物互动效果"}
             )
+
+        if getattr(host, "state", "") != "live" or verify is not None and not verify():
+            return resolution.model_copy(update={"blocked_reason": "当前直播状态或场次授权不允许触发新的礼物互动效果"})
 
         # Gate 2: Require target plugin enabled when configured
         enabled_plugins = set(registry.config().enabled_plugins) if registry is not None else set()
@@ -263,16 +270,16 @@ class GiftSemanticsService:
                 params.setdefault("trigger_user", sender_name)
                 params.setdefault("gift_name", gift_name)
                 params.setdefault("text", text)
-                res = await _maybe_await(registry.execute_plugin_action(host, target_pid, action, params))
-                return resolution.model_copy(
-                    update={
-                        "executed": True,
-                        "effect_result": dict(res or {}),
-                    }
-                )
+                res = await _maybe_await(registry.execute_plugin_action(
+                    host, target_pid, action, params, request_id=request_id, verify=verify,
+                ))
+                result = dict(res or {})
+                completed = live_action_acknowledged(result)
+                return resolution.model_copy(update={"executed": completed, "effect_result": result,
+                    "blocked_reason": None if completed else str(result.get("error") or result.get("reason") or "本次动作无确认的新变化")})
             except Exception as exc:
                 return resolution.model_copy(
-                    update={"blocked_reason": str(exc)}
+                    update={"blocked_reason": str(exc), "effect_result": {"status": "unconfirmed"}}
                 )
 
         return resolution

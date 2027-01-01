@@ -130,30 +130,15 @@ class OperatorDropPlugin:
             f"{ctx.character_id}:{ctx.account_id}" if (ctx.character_id or ctx.account_id) else "global"
         )
         cursor = self._ledger.get_cursor(self.meta.id, scope_key)
-        last_seen_ts = float(cursor.get("last_observed_at") or 0.0)
-        rows = self._ledger.query_owner(
-            character_id=ctx.character_id,
-            account_id=ctx.account_id,
-            since=last_seen_ts if last_seen_ts > 0 else ctx.since_ts,
-            kinds=["operator_drop"],
-            limit=50,
+        rows, next_cursor = self._ledger.read_operator_drop_batch(
+            ctx.character_id, ctx.account_id, cursor, since=ctx.since_ts,
         )
-        new_items: list[ObservationItem] = []
-        max_ts = last_seen_ts
-        for row in rows:
-            obs_ts = float(row.get("observed_at") or 0.0)
-            if last_seen_ts > 0 and obs_ts <= last_seen_ts:
-                continue
-            max_ts = max(max_ts, obs_ts)
-            payload = {k: v for k, v in row.items() if k != "archived"}
-            new_items.append(ObservationItem.model_validate(payload))
-        if new_items:
-            self._ledger.set_cursor(
-                self.meta.id,
-                scope_key,
-                {"last_observed_at": max_ts},
-                updated_at=ctx.now_ts,
-            )
+        new_items = [
+            ObservationItem.model_validate({k: v for k, v in row.items() if k not in {"archived", "sequence"}})
+            for row in rows
+        ]
+        if next_cursor != cursor:
+            self._ledger.set_cursor(self.meta.id, scope_key, next_cursor, updated_at=ctx.now_ts)
         self._last_error = None
         return new_items
 

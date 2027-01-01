@@ -138,6 +138,7 @@ export function OverlayPlayerApp() {
         type,
         job_id: job.job_id,
         playback_token: job.playback_token,
+        ...(job.session_id ? { session_id: job.session_id } : {}),
         ...(error ? { error: String(error).slice(0, 300) } : {}),
       });
     },
@@ -372,7 +373,19 @@ export function OverlayPlayerApp() {
         }
       } else if (message.type === "stop") {
         const current = activeRef.current;
-        if (!message.job_id || !current || current.job_id === message.job_id) {
+        if (message.playback_token) {
+          if (!knownOwnerRef.current || !current || current.job_id !== message.job_id ||
+              current.playback_token !== message.playback_token || current.session_id !== message.session_id) return;
+          const audio = getAudio();
+          const ended = audio.ended;
+          stopPlayback();
+          if (audio.paused) sendWs({
+            type: ended ? "ended" : "stopped", job_id: current.job_id,
+            playback_token: current.playback_token, session_id: current.session_id, paused: true,
+          });
+          setConnectionStatus({ text: "", error: false });
+        } else if (!message.job_id || !current || current.job_id === message.job_id) {
+          // Compatibility with legacy unacknowledged stop messages.
           stopPlayback();
           setConnectionStatus({ text: "", error: false });
         }

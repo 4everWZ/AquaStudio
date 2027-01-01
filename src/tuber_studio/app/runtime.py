@@ -1,7 +1,6 @@
 """Compose the business runtime and coordinate shared generation."""
 
 import asyncio
-import inspect
 import json
 import socket
 import time
@@ -44,7 +43,7 @@ from ..persona.characters.front_persona import front_identity
 from ..persona.characters.pets import PetAppearances
 from ..persona.context.delivery import comment_scope
 from ..persona.context.manager import ContextManager
-from ..persona.context.temporal import format_volatile_clock
+from ..persona.context.situation import read_situation, situation_text
 from ..persona.context.tools import build_default_tool_registry
 from ..persona.control_specs import always_on_activity_enabled
 from ..persona.memory.activity_state import AlwaysOnActivityService
@@ -65,19 +64,7 @@ from ..persona.runtime.bootstrap import build_persona_runtime
 from ..persona.world import WorldState
 from .live_frame import build_live_world_state_messages
 from .plugin_wiring import build_runtime_plugin_hub, wire_media_services
-from .reply_frame import bind_highlight_dependencies, prepare_reply_frame
-
-
-def _comment_actor_formatter(event):
-    from ..operations.kernel import inputs as kernel_inputs
-
-    bound = kernel_inputs.bind_response_actors({"thread": event.get("comment_context", {})}, event["self_actor"])
-    compact_fn = getattr(kernel_inputs, "compact_actor_context", None)
-    if compact_fn is not None and "current_text_ref" in inspect.signature(compact_fn).parameters:
-        actors = compact_fn(bound, current_text_ref="当前观众消息.text")
-    else:
-        actors = bound
-    return actors, getattr(kernel_inputs, "RESPONSE_ACTOR_INSTRUCTION", "")
+from .reply_frame import bind_highlight_dependencies, comment_actor_formatter, prepare_reply_frame
 
 
 class Runtime:
@@ -154,13 +141,13 @@ class Runtime:
             game_livestream=self.live.game_livestream,
             draw_and_guess=self.live.draw_and_guess,
             tool_registry=self.tool_registry,
-            actor_formatter=_comment_actor_formatter,
+            actor_formatter=comment_actor_formatter,
         )
         self.operation_context = ContextManager(
             settings, store, self.operation_llm, daily_memory=self.daily_memory,
             game_livestream=self.live.game_livestream, draw_and_guess=self.live.draw_and_guess,
             tool_registry=self.tool_registry,
-            actor_formatter=_comment_actor_formatter,
+            actor_formatter=comment_actor_formatter,
         )
         self.retention = RetentionManager(settings, store)
         self.retention_worker = None
@@ -710,7 +697,8 @@ class Runtime:
                 character["id"], scope="public" if mode == "live" else activity_scope,
                 account_id=activity_account, tz_name=tz_name,
             )
-        local_clock = format_volatile_clock(tz_name=tz_name)
+        situation = read_situation(getattr(self, "plugins", None), tz_name)
+        local_clock = situation["clock"]
         generation_identity = self.identity_snapshot(character, event.get("account_id"))
         if is_live_world_state:
             brain = getattr(self.live, "cognitive_brain", None)
@@ -738,6 +726,7 @@ class Runtime:
                 scene=scene,
                 activity_state=activity_summary,
                 local_clock=local_clock,
+                situation=situation,
                 cognitive_brief=getattr(brain, "brief", None),
                 fictional_life=fictional_life,
                 interrupted_spoken=interrupted_spoken,
@@ -748,6 +737,8 @@ class Runtime:
             messages = identity_messages(messages, generation_identity)
         else:
             extra = []
+            if calendar_text := situation_text(situation):
+                extra.append({"role": "user", "kind": "context", "content": calendar_text})
             if mode == "operator_chat" and (owner_text := owner_world.text_context()):
                 extra.append({"role": "user", "kind": "context", "content": owner_text})
             if unified_items:

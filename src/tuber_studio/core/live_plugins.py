@@ -18,6 +18,12 @@ RoomStatusSection = Literal["all", "time", "plugins", "schedule", "music", "gift
 LIVE_SOURCE_PROOF_KEY = "_live_source_proof"
 
 
+def gift_coin_value(metadata: dict[str, Any]) -> int:
+    """Normalize existing gift amount aliases without changing their precedence or units."""
+    return int(metadata.get("price") or metadata.get("coin") or metadata.get("total_coin")
+               or metadata.get("coins") or 0)
+
+
 class LiveSourceProof(StrictModel):
     """Opaque, plugin-owned evidence requiring validation before public delivery."""
 
@@ -34,7 +40,17 @@ class PluginActionSpec(StrictModel):
     params_schema: dict[str, Any] = Field(default_factory=dict)
     supports_chat: bool = True
     supports_live: bool = True
+    supports_silent: bool = False
     requires_confirmation: bool = False
+
+
+def live_action_acknowledged(result: dict[str, Any]) -> bool:
+    """An accepted domain result may still only be enqueued; do not issue a new receipt for failure/no-op."""
+    return (
+        bool(result) and result.get("changed") is not False and result.get("executed") is not False
+        and result.get("ok") is not False and not result.get("error")
+        and result.get("status") not in {"failed", "blocked", "rejected", "uncertain", "unconfirmed", "cancelled", "skipped"}
+    )
 
 
 class GiftSemanticRule(StrictModel):

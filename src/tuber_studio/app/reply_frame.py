@@ -1,7 +1,21 @@
 """Assemble and measure the same reply envelope used by runtime generation."""
 
+import inspect
+
 from ..core.identity import identity_messages, operating_account_facts
 from ..core.turns import model_request_guard
+
+
+def comment_actor_formatter(event):
+    from ..operations.kernel import inputs as kernel_inputs
+
+    bound = kernel_inputs.bind_response_actors({"thread": event.get("comment_context", {})}, event["self_actor"])
+    compact_fn = getattr(kernel_inputs, "compact_actor_context", None)
+    if compact_fn is not None and "current_text_ref" in inspect.signature(compact_fn).parameters:
+        actors = compact_fn(bound, current_text_ref="当前观众消息.text")
+    else:
+        actors = bound
+    return actors, getattr(kernel_inputs, "RESPONSE_ACTOR_INSTRUCTION", "")
 
 
 def bind_highlight_dependencies(memory, scope, audit, remember_dependency, items):

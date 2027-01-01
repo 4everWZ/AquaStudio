@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import time
 from typing import Any
 
+from tests.support.live_overlay import _Overlay, _wait_for
 from tuber_studio.core.live_plugins import (
     GiftResolution,
     LiveSessionHost,
@@ -18,21 +18,6 @@ from tuber_studio.core.models import Event, LivePluginIntent, LiveReply, Reply
 from tuber_studio.live.options import LiveLookup, LiveOptions
 from tuber_studio.live.scene import LiveScene
 from tuber_studio.persona.context import compaction as compaction_mod
-
-
-class _Overlay:
-    def __init__(self) -> None:
-        self.messages: list[dict[str, Any]] = []
-
-    async def send_json(self, message: dict[str, Any]) -> None:
-        self.messages.append(message)
-
-
-async def _wait_for(predicate, *, timeout: float = 3.0):
-    async with asyncio.timeout(timeout):
-        while not (result := predicate()):
-            await asyncio.sleep(0.01)
-        return result
 
 
 class _DemoDecisionPlugin:

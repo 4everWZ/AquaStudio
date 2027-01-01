@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ...core.control_plane import merge_effective_dict
+from ...core.live_plugins import gift_coin_value
 from ...core.models import Event
 
 
@@ -222,7 +223,7 @@ class InteractiveRulesService:
         """Returns (gift_name, coin_amount, count)."""
         metadata = event.metadata or {}
         gift_name = metadata.get("gift_name") or metadata.get("name") or event.text or ""
-        coin = int(metadata.get("price") or metadata.get("coin") or metadata.get("total_coin") or 0)
+        coin = gift_coin_value(metadata)
         num = int(metadata.get("num") or metadata.get("count") or 1)
         return gift_name.strip(), coin, num
 

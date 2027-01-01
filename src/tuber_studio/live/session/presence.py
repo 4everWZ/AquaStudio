@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable
@@ -71,6 +73,7 @@ class LivePresenceLedger:
         self._entry_resolver: LiveEntryResolver | None = entry_resolver
         self._host_provider: Callable[[], Any] | None = host_provider
         self._seen_sources: OrderedDict[tuple[str, str, str, str], float] = OrderedDict()
+        self._welcome_offered: set[tuple[str, str, str]] = set()
         self._trusted_entries: OrderedDict[tuple[str, str, str], dict[str, Any]] = OrderedDict()
         self._recent_entries: deque[dict[str, Any]] = deque(maxlen=MAX_RECENT_ENTRIES)
         self._viewers: OrderedDict[tuple[str, str, str], dict[str, Any]] = OrderedDict()
@@ -114,11 +117,52 @@ class LivePresenceLedger:
         self.disconnected_at = None
         self._seen_sources.clear()
         self._trusted_entries.clear()
+        self._welcome_offered.clear()
         self._recent_entries.clear()
         self._viewers.clear()
         self._gift_totals.clear()
         self._total_gift_events = 0
         self._total_gift_coins = 0
+
+    def restore_persisted_projection(self, store) -> None:
+        """Restore only durable same-session gift totals and recorded welcome claims.
+
+        This is a read projection, not event ingress. Old entry evidence cannot
+        establish current presence, and no plugin, greeting or speech is replayed.
+        """
+        if not self.session_id:
+            return
+        rows = store.db.execute(
+            "SELECT payload,status,reason FROM events WHERE session_id=? ORDER BY id",
+            (self.session_id,),
+        )
+        for payload, status, reason in rows:
+            try:
+                event = json.loads(payload)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(event, dict) or not isinstance(meta := event.get("metadata"), dict):
+                continue
+            platform, room, uid = (str(event.get(key) or "").strip() for key in
+                                   ("platform", "room_id", "platform_user_id"))
+            if platform and room and uid and (meta.get("_first_viewer_chat") is True
+                                               or meta.get("_live_entry_welcome") is True):
+                self._claim_welcome((platform, room, uid))
+            gift = meta.get("gift_context")
+            if (event.get("type") != "gift" or status == "processing_gift" or not isinstance(gift, dict)
+                    or reason == "处理期间直播场次或角色已切换"):
+                continue
+            # Ingress strips caller-supplied gift_context; only resolved native
+            # records contain these fields. Do not infer totals from a claim
+            # whose resolution was never persisted or from raw price metadata.
+            name, coins, count = gift.get("gift_name"), gift.get("coins"), gift.get("count")
+            if not isinstance(name, str) or type(coins) is not int or type(count) is not int:
+                continue
+            event_at = _event_timestamp(event, -1.0)
+            if coins < 0 or count < 1 or not math.isfinite(event_at) or event_at <= 0:
+                continue
+            self.record_gift(event, gift_name=name, coins=coins, count=count, now=event_at)
+        self.on_disconnect()  # old entry recency is never restored
 
     def on_disconnect(self, *, now: float | None = None) -> None:
         """Invalidate pre-disconnect 'just entered' recency while preserving source deduplication."""
@@ -260,6 +304,24 @@ class LivePresenceLedger:
         self._recent_entries.append(record)
         self._ensure_viewer(platform, room_id, uid, display_name, entered_at)
         return {"status": "recorded", "reason": "可信入场已记录", "entry": dict(record)}
+
+    def claim_entry_welcome(self, entry: dict[str, Any]) -> bool:
+        """Offer at most one welcome decision per trusted identity in the current room/session."""
+        if not entry.get("trusted") or entry.get("session_id") != self.session_id:
+            return False
+        return self._claim_welcome((entry["platform"], entry["room_id"], entry["uid"]))
+
+    def _claim_welcome(self, key: tuple[str, str, str]) -> bool:
+        if key in self._welcome_offered or len(self._welcome_offered) >= MAX_TRACKED_VIEWERS:
+            return False
+        self._welcome_offered.add(key)
+        return True
+
+    def claim_first_chat_welcome(self, event: Any) -> bool:
+        """A real first message can invite a greeting, independently of entry evidence."""
+        uid = str(_event_field(event, "platform_user_id", "") or "").strip()
+        key = (str(_event_field(event, "platform", "")), str(_event_field(event, "room_id", "")), uid)
+        return bool(uid and self._viewers.get(key, {}).get("chat_count") == 1 and self._claim_welcome(key))
 
     def record_chat(self, event: Any, *, now: float | None = None) -> bool:
         """Record an admitted in-session chat interaction without fabricating entry status."""
@@ -471,6 +533,8 @@ class LivePresenceLedger:
             "familiarity_faded": fam_faded,
             "distinct_sessions_seen": distinct_sessions,
             "verified_shared_experiences": experiences,
+            "known_viewer": bool(clean_uid and (experiences or (distinct_sessions >= 2 and fam_band == "familiar" and not fam_faded))),
+            "welcome_already_offered": bool(key and key in self._welcome_offered),
             "boundaries": {
                 "entry": "已收到可信入场事件" if trusted_entry else "未收到可信入场事件，不得声称对方刚进场",
                 "leaderboard": "礼物榜单仅统计本场已核验记录，不可冒充平台总榜",

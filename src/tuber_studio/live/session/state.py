@@ -8,14 +8,19 @@ import re
 import time
 from collections import deque
 from collections.abc import Callable
+from copy import deepcopy
 from typing import Any
 from uuid import uuid4
 
 from ...core.control_plane import merge_effective_dict
+from ...core.models import NON_SPEECH_LIVE_TYPES
 from ...core.store import character_card
 from ...persona.characters.performance import performance
+from ...persona.context.situation import read_situation
 from ...persona.memory.live_receipts import (
     HANDOFF_PLATFORM,
+    non_speech_live_event_sql,
+    non_speech_live_grounded_sql,
     private_live_event_sql,
     private_live_grounded_sql,
     public_playback_sql,
@@ -202,6 +207,7 @@ class LiveSessionState:
         }
 
     def _clear_session_world_state(self) -> None:
+        self.plugin_registry.cancel_scoped_actions()
         self.session_milestones.clear()
         self._completed_spoken_turns = 0
         self._plugin_intent_cooldowns.clear()
@@ -210,6 +216,7 @@ class LiveSessionState:
         self._runner_live_decisions = False
         self.interrupted_spoken = None
         self.presence.reset(None)
+        self.media.clear_situational_decoration()
         self.poll_director.reset()
         self.cognitive_brain.invalidate()
         if hasattr(self, "arbiter"):
@@ -364,19 +371,20 @@ class LiveSessionState:
             return False
         if self.store.one(
             "SELECT 1 FROM jobs j JOIN events e ON e.id=j.event_id "
-            f"WHERE j.session_id=? AND j.status='completed' AND NOT ({private_live_event_sql('e.payload')}) LIMIT 1",
+            f"WHERE j.session_id=? AND {public_playback_sql()} LIMIT 1",
             (self.session_id,),
         ):
             return True
         return bool(
             self.store.one(
                 "SELECT 1 FROM grounded_memory WHERE scope=? "
-                f"AND NOT ({private_live_grounded_sql('grounded_memory.scope', 'grounded_memory.event_id')}) LIMIT 1",
+                f"AND NOT ({private_live_grounded_sql('grounded_memory.scope', 'grounded_memory.event_id')}) "
+                f"AND NOT ({non_speech_live_grounded_sql('grounded_memory.scope', 'grounded_memory.event_id')}) LIMIT 1",
                 ("live:" + self.session_id,),
             )
         )
 
-    def project_world_state(self, event=None, *, scene=None) -> dict[str, Any]:
+    def project_world_state(self, event=None, *, scene=None, situation=None) -> dict[str, Any]:
         """Return a strictly read-only snapshot of current live session world state."""
         plugins_snap = build_live_room_status(
             self, "plugins", registry=self.plugin_registry, gift_catalog=self.gift_catalog
@@ -412,6 +420,8 @@ class LiveSessionState:
         projected = {
             "session_id": self.session_id,
             "state": self.state,
+            "situation": (deepcopy(situation) if situation is not None else
+                          read_situation(getattr(self.runtime, "plugins", None), self.timezone())),
             "muted": bool(self.muted),
             "owner_present": owner_present,
             "plugins": plugins_snap,
@@ -467,6 +477,13 @@ class LiveSessionState:
                 display_name=str(event.get("display_name") or ""),
                 relationship_view=rel_view,
                 impression=impression,
+            )
+        if viewer := projected.get("current_viewer"):
+            # Entry claims refer only to the exact verified, still-recent source.
+            viewer["greeting_opportunity"] = (
+                "verified_entry" if meta.get("_live_entry_welcome") and viewer["can_claim_just_entered"]
+                and viewer["entry_event_id"] == event.get("event_id") else
+                "first_chat" if meta.get("_first_viewer_chat") else "ordinary"
             )
         if self.game_livestream.is_active():
             game_snap = self.game_livestream.planner.get_snapshot(self.game_livestream.active_game_id)
@@ -578,17 +595,20 @@ class LiveSessionState:
         character = self.runtime.character
         saved = self.store.get(ACTIVE_LIVE_SESSION_KEY, None) if recover else None
         resumed = saved and self.store.one(
-            "SELECT id FROM sessions WHERE id=? AND character_id=? AND character_version=?",
+            "SELECT id,started_at FROM sessions WHERE id=? AND character_id=? AND character_version=?",
             (saved, character["id"], character["version"]),
         )
         self.session_id = resumed["id"] if resumed else str(uuid4())
+        started_at = resumed["started_at"] if resumed else time.time()
         if not resumed:
             self.store.execute(
                 "INSERT INTO sessions VALUES(?,?,?,?,?)",
-                (self.session_id, character["id"], character["version"], time.time(), ""),
+                (self.session_id, character["id"], character["version"], started_at, ""),
             )
         self.store.set(ACTIVE_LIVE_SESSION_KEY, self.session_id)
-        self.presence.reset(self.session_id)
+        self.presence.reset(self.session_id, started_at=started_at)
+        if resumed:
+            self.presence.restore_persisted_projection(self.store)
         self.poll_director.reset()
         self.cognitive_brain.bind_scope(self.session_id, character, session_id=self.session_id)
         if resumed:
@@ -597,7 +617,8 @@ class LiveSessionState:
                 "WHERE j.session_id=? AND j.character_id=? AND j.character_version=? AND j.status='completed' "
                 f"AND NOT ({private_live_event_sql('e.payload')}) "
                 "AND json_extract(j.answer_check, '$.fictional_life') IS NULL "
-                "AND COALESCE(json_extract(e.payload, '$.type'), '') NOT IN ('idle', 'song') "
+                f"AND NOT ({non_speech_live_event_sql('e.payload')}) "
+                "AND COALESCE(json_extract(e.payload, '$.type'), '') != 'idle' "
                 "AND COALESCE(json_extract(e.payload, '$.platform'), '')!=? ORDER BY j.updated_at, j.id",
                 (self.session_id, character["id"], character["version"], HANDOFF_PLATFORM),
             )
@@ -607,6 +628,8 @@ class LiveSessionState:
                 self.arbiter.push_cognitive_event({"kind": "refresh", "reason": "force"})
 
     def record_spoken_observation(self, job_id, event, spoken, character):
+        if event.get("type") in NON_SPEECH_LIVE_TYPES:
+            return False
         meta = event.get("metadata") or {}
         owner = bool(meta.get("_is_owner") or meta.get("_actor_tier") == "bound_owner")
         high_value = event.get("type") == "gift" and bool(
@@ -686,6 +709,7 @@ class LiveSessionState:
             now_ts = time.time()
             deadline = (now_ts + timeout_min * 60.0) if timeout_min > 0 else None
             self.state = "winding_down"
+            self.plugin_registry.cancel_scoped_actions()
             if self.rundown.active and not self.rundown.paused:
                 self.rundown.pause()
             if self.idle_unplayed() or self.poll_cue_unplayed():
@@ -742,6 +766,7 @@ class LiveSessionState:
         elif action == "pause":
             if self.state not in {"stopped", "winding_down"}:
                 self.state = "paused"
+                self.plugin_registry.cancel_scoped_actions()
                 if self.rundown.active and not self.rundown.paused:
                     self.rundown.pause()
                 if self.idle_unplayed() or self.poll_cue_unplayed():
@@ -812,6 +837,7 @@ class LiveSessionState:
         self.cognitive_brain.invalidate()
         if previous_state == "live":
             self.state = "paused"
+            self.plugin_registry.cancel_scoped_actions()
         try:
             self.clear_queue("角色切换")
             await self.cancel_current("角色切换")
