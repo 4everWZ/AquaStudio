@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 from typing import Literal
@@ -10,6 +11,7 @@ from fastapi import Body, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 from ...agent.social.gallery import upload_targets as social_targets
+from ...infra.media.image_representation import display_copy
 from ...operations.channels.direct_messages.gallery import draft_audience, upload_targets
 from ...persona.assets.harvester import (
     MemeAvailability,
@@ -275,11 +277,14 @@ def register_meme_routes(app, settings, runtime, store, memes, require_admin, *,
             raise HTTPException(404, str(error)) from None
 
     @app.get(prefix + "/memes/{asset_id}/preview", **rk)
-    async def preview_meme(asset_id: str, character: str | None = None):
+    async def preview_meme(asset_id: str, character: str | None = None, thumbnail: bool = False):
         result = memes.read(asset_id, character or runtime.character["id"], allow_disabled=True)
         if result["asset"]["access"]["private"] and character and character != runtime.character["id"]:
             raise HTTPException(403, "请切回私图所属的角色")
-        return Response(result["content"], media_type=result["mime_type"], headers={"Cache-Control": "no-store"})
+        content, mime = result["content"], result["mime_type"]
+        if thumbnail:
+            content, mime = await asyncio.to_thread(display_copy, content, mime, 480)
+        return Response(content, media_type=mime, headers={"Cache-Control": "no-store"})
 
     @app.put(prefix + "/memes/{asset_id}", **rk)
     async def meme_availability(asset_id: str, body: MemeAvailability):

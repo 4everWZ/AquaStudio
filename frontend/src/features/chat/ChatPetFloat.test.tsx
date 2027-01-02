@@ -51,7 +51,7 @@ describe("ChatPetFloat", () => {
 
     await characterDisplayStore.refresh();
 
-    const character = { character_id: "whale", avatar: "/assets/whale/idle.gif" };
+    const character = { character_id: "whale", character_version: 3, avatar: "/assets/whale/idle.gif" };
     const { container, rerender, unmount } = render(
       <>
         <ChatHeaderMenu
@@ -71,6 +71,7 @@ describe("ChatPetFloat", () => {
     const avatar = container.querySelector<HTMLImageElement>("#chat-agent-avatar")!;
     const petBtn = container.querySelector<HTMLButtonElement>("#chat-pet")!;
     expect(avatar.getAttribute("src")).toBe("/assets/whale/idle.gif");
+    expect(avatar.getAttribute("srcset")).toBe("/api/v1/persona/pets/whale/idle-preview?version=3");
     expect(petBtn.hidden).toBe(false);
 
     // Ensure no meme or pet gallery fetch happened on initial render

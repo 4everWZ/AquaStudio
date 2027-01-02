@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, apiGet, apiPost, studioPath } from "@/shared/api/client";
 import { errorMessage } from "@/shared/lib/errors";
 import { illustrationStatus, illustrationUrl, type IllustrationRef } from "@/shared/lib/operationImage";
@@ -247,6 +247,32 @@ interface DynamicDraftCardData {
   receipt?: Record<string, unknown> | null;
 }
 
+function DraftImage({ url, thumbnail }: { url: string; thumbnail: boolean }) {
+  const link = useRef<HTMLAnchorElement>(null);
+  const [near, setNear] = useState(typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const element = link.current;
+    if (!element || near) return;
+    // Browser lazy loading can still fetch several screens of previous turns.
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) setNear(true);
+    }, { root: element.closest("#operator-chat-timeline"), rootMargin: "160px 0px" });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [near]);
+  return (
+    <a ref={link} className="dynamic-comment-card" href={url} target="_blank" rel="noopener noreferrer" aria-label="查看动态配图原图">
+      {near ? <img
+        className="dynamic-comment-card"
+        decoding="async"
+        fetchPriority="low"
+        src={thumbnail ? url + "?thumbnail=true" : url}
+        alt="随正文发布的动态配图"
+      /> : "查看动态配图"}
+    </a>
+  );
+}
+
 function DynamicDraftCard({ initial }: { initial: DynamicDraftCardData }) {
   const [override, setOverride] = useState<DynamicDraftCardData | null>(null);
   const [draftText, setDraftText] = useState<string | null>(null);
@@ -325,12 +351,7 @@ function DynamicDraftCard({ initial }: { initial: DynamicDraftCardData }) {
           {data.account_id && <p className="hint">发布账号 UID {data.account_id}</p>}
           {ref && <p className="hint">{illustrationStatus(ref)}</p>}
           {imageUrls.map((url, idx) => (
-            <img
-              key={`${url}-${idx}`}
-              className="dynamic-comment-card"
-              src={studioPath(url)}
-              alt="随正文发布的动态配图"
-            />
+            <DraftImage key={`${url}-${idx}`} url={studioPath(url)} thumbnail={Boolean(!data.comment_card && ref?.asset_id)} />
           ))}
           {data.image_uploads?.length ? (
             <p className="hint">已收到 {data.image_uploads.length} 条图片上传回执</p>
@@ -636,6 +657,9 @@ function VideoBrowsingCard({
             <summary>查看取到的画面</summary>
             {showInspection && (
               <img
+                loading="lazy"
+                decoding="async"
+                fetchPriority="low"
                 src={studioPath(`/api/v1/agent/chat/turns/${encodeURIComponent(turn.request_id)}/inspection-image`)}
                 alt={`P${data.inspection.part} ${formatTimecode(data.inspection.actual_time)} 的${
                   data.inspection.kind === "stream" ? "视频流" : "故事板"
@@ -930,7 +954,7 @@ export function OperatorChatCards({
     const url = studioPath(`/api/v1/agent/chat/turns/${encodeURIComponent(turn.request_id)}/picture`);
     return (
       <figure>
-        <img src={url} alt={`${turn.character_name || "角色"} 为这段对话新画的作品`} style={{ maxWidth: "100%", height: "auto" }} />
+        <img loading="lazy" decoding="async" fetchPriority="low" src={url} alt={`${turn.character_name || "角色"} 为这段对话新画的作品`} style={{ maxWidth: "100%", height: "auto" }} />
         <figcaption>
           {data.source_kind === "drawing" ? (data.plan_origin === "procedural" ? "程序绘图" : "画布手绘") : "模型插画"} · <a href={url} download="原创画.png">保存原图</a>
         </figcaption>

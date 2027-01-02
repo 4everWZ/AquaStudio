@@ -1,7 +1,9 @@
 import base64
+from io import BytesIO
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image, ImageSequence
 
 from tuber_studio.app import create_app
 from tuber_studio.persona.assets.memes import MAX_BYTES
@@ -154,3 +156,43 @@ def test_catalog_originals_are_not_evicted_by_media_cache(client, settings):
         client.post("/api/v1/persona/memes", content=b"x", headers={"Content-Length": str(20 * 1024 * 1024)}).status_code
         == 413
     )
+
+
+def test_idle_preview_preserves_motion_and_requires_current_character(client, settings):
+    url = "/api/v1/persona/pets/whale/idle-preview"
+    assert client.get(url, params={"version": "1"}).status_code == 401
+    login(client, settings)
+    chat = client.get("/api/v1/agent/chat").raise_for_status().json()
+    assert client.get(url, params={"version": "stale"}).status_code == 409
+    preview = client.get(url, params={"version": chat["character_version"]}).raise_for_status()
+    original = client.get(chat["avatar"]).raise_for_status()
+    assert preview.headers["cache-control"] == "no-store"
+    assert preview.headers["content-type"] == "image/webp"
+    assert len(preview.content) < len(original.content)
+    with Image.open(BytesIO(preview.content)) as small, Image.open(BytesIO(original.content)) as source:
+        assert max(small.size) == 224
+        assert source.n_frames == small.n_frames > 1
+        assert source.info["loop"] == small.info["loop"]
+
+        def durations(image):
+            result = []
+            for frame in ImageSequence.Iterator(image):
+                frame.load()
+                result.append(frame.info["duration"])
+            return result
+
+        assert durations(small) == durations(source)
+
+
+def test_thumbnail_does_not_replace_draft_original(client, settings):
+    login(client, settings)
+    items = client.get("/api/v1/persona/memes").raise_for_status().json()["items"]
+    asset = next(i for i in items if i["enabled"] and i["mime_type"] == "image/png")
+    path = f"/api/v1/persona/memes/{asset['asset_id']}/preview"
+    original = client.get(path).raise_for_status()
+    preview = client.get(path + "?thumbnail=true").raise_for_status()
+    assert preview.headers["cache-control"] == "no-store"
+    assert len(preview.content) < len(original.content)
+    with Image.open(BytesIO(preview.content)) as small:
+        assert max(small.size) <= 480
+    assert client.get(path).content == original.content

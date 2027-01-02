@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import mimetypes
 from typing import Annotated, Literal
 from uuid import uuid4
 
@@ -33,6 +34,7 @@ from ...core.models import DEFAULT_CHARACTER_MANIFEST, BilibiliOwner, StrictMode
 from ...core.store import CharacterConflict, character_card, dump
 from ...infra.inference.providers import public_error
 from ...infra.media.creative_space import budget
+from ...infra.media.image_representation import display_copy
 from ...live.facade import live_facade
 from ...operations import facade as _ops_facade
 from ...persona.assets.illustration_policy import (
@@ -658,6 +660,22 @@ def register_persona_routes(app, settings, runtime, store, comments, memes, requ
         if not changes:
             raise HTTPException(400, "请选择要修改的配图方式")
         return save_illustration_policy(store, illustration_policy(store).model_dump() | changes)
+
+    @app.get(prefix + "/pets/{character_id}/idle-preview", dependencies=deps, response_class=Response,
+             responses=ERROR_RESPONSES, tags=["persona"])
+    async def idle_pet_preview(character_id: str, version: str):
+        character = runtime.character
+        if character["id"] != character_id or str(character["version"]) != version:
+            raise HTTPException(409, "角色已更新，请重新读取")
+        avatar = settings.idle_avatar(character)
+        if not avatar.get("url", "").startswith("/assets/"):
+            raise HTTPException(404, "没有默认宠物形象")
+        path = settings.asset_path(avatar["path"])
+        mime = mimetypes.guess_type(path.name)[0]
+        if mime not in {"image/gif", "image/webp", "image/png", "image/jpeg"}:
+            raise HTTPException(404, "没有可用的宠物预览")
+        content, mime = await asyncio.to_thread(lambda: display_copy(path.read_bytes(), mime, 224))
+        return Response(content, media_type=mime)
 
     @app.get(prefix + "/pets/{character_id}", dependencies=deps, responses=ERROR_RESPONSES, tags=["persona"])
     async def pet_options(character_id: str):

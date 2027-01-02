@@ -17,6 +17,7 @@ from pydantic import Field
 from ...core.models import MAX_MEME_BYTES, StrictModel
 from ...core.sse import encode_event
 from ...infra.inference.providers import public_error
+from ...infra.media.image_representation import display_copy
 from ...infra.platforms import packages
 from ...operations.channels.comments.workbench import (
     generation_task,
@@ -120,13 +121,15 @@ def register_operations_channel_routes(app, store, account, comments, browsing, 
         return {**account.status(), "platform_label": provider.label}
 
     @app.get(prefix + "/account/avatar", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
-    async def account_avatar():
+    async def account_avatar(thumbnail: bool = False):
         if not active_provider():
             raise HTTPException(404, "平台账号不可用")
         try:
             image, mime = await account.avatar_image()
         except (ValueError, httpx.HTTPError):
             raise HTTPException(404, "账号头像暂时不可用") from None
+        if thumbnail:
+            image, mime = await asyncio.to_thread(display_copy, image, mime, 64)
         return Response(image, media_type=mime)
 
     if provider:

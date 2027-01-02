@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { OperatorChatCards } from "./OperatorChatCards";
 
@@ -14,4 +14,31 @@ it("shows the private turn PNG and saves exactly that original, never an arbitra
   const save = screen.getByRole("link", { name: "保存原图" });
   expect(save.getAttribute("href")).toBe(screen.getByRole("img").getAttribute("src"));
   expect(save).toHaveAttribute("download", "原创画.png");
+});
+
+it("defers previous draft images until near the viewport and links to the original", () => {
+  let reveal!: () => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+      reveal = () => callback([{ isIntersecting: true }]);
+    }
+    observe() {}
+    disconnect = disconnect;
+  });
+  try {
+    render(<OperatorChatCards turn={{
+      request_id: "draft", card: { type: "dynamic_draft",
+        data: { id: "7", status: "sent", meme_id: "meme_1" } },
+    }} sharedAutomation={null} controlsPending={false} onControlsPendingChange={vi.fn()}
+    onReflectAutomation={vi.fn()} onOpenTask={vi.fn()} onOpenArtifact={vi.fn()} onChatChanged={vi.fn()} />);
+    const link = screen.getByRole("link", { name: "查看动态配图原图" });
+    expect(link).toHaveAttribute("href", "/api/v1/persona/memes/meme_1/preview");
+    expect(link.querySelector("img")).toBeNull();
+    act(reveal);
+    expect(link.querySelector("img")).toHaveAttribute("src", "/api/v1/persona/memes/meme_1/preview?thumbnail=true");
+    expect(disconnect).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

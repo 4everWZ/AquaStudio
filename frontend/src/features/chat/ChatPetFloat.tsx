@@ -163,6 +163,10 @@ export function ChatPetFloat({
   }
 
   const resolvedUrl = url ? studioPath(url) : null;
+  // Keep the original source for clients without srcset and selected expressions.
+  const idlePreview = character?.character_version != null && url === character.avatar && url?.startsWith("/assets/") && !reducedMotion
+    ? studioPath(`/api/v1/persona/pets/${encodeURIComponent(character.character_id)}/idle-preview?version=${encodeURIComponent(character.character_version)}`)
+    : undefined;
   const imageHidden = petHidden || animated || !resolvedUrl || failedSrc === resolvedUrl;
   const isPlaceholder = !animated && (!resolvedUrl || failedSrc === resolvedUrl);
 
@@ -216,6 +220,9 @@ export function ChatPetFloat({
         alt=""
         draggable={false}
         hidden={imageHidden}
+        fetchPriority="low"
+        decoding="async"
+        srcSet={imageHidden ? undefined : idlePreview}
         src={imageHidden || !resolvedUrl ? undefined : resolvedUrl}
         onError={() => {
           if (resolvedUrl) setFailedSrc(resolvedUrl);

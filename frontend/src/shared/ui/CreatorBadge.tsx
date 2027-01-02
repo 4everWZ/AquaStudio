@@ -33,7 +33,10 @@ export function CreatorBadge({ account, id, href = "#accounts" }: {
       <span className="account-avatar">
         {profile?.avatar_url ? (
           <img
-            src={studioPath("/api/v1/operations/account/avatar")}
+            src={studioPath("/api/v1/operations/account/avatar?thumbnail=true")}
+            loading="lazy"
+            decoding="async"
+            fetchPriority="low"
             alt=""
             referrerPolicy="no-referrer"
           />
