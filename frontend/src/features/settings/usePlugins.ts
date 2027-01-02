@@ -11,28 +11,38 @@ export function usePlugins() {
   const [catalog, setCatalog] = useState<Catalog>();
   const [failure, setFailure] = useState("");
   const [saving, setSaving] = useState(false);
-  const generation = useRef(0);
+  const active = useRef(false);
+  const pending = useRef<AbortController | null>(null);
   const refresh = useCallback(async () => {
-    const seq = ++generation.current;
+    if (!active.current) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
     try {
-      const data = await apiGet(endpoint);
-      if (generation.current === seq) {
+      const data = await apiGet(endpoint, { signal: controller.signal });
+      if (!controller.signal.aborted) {
         setCatalog(data);
         setFailure("");
       }
     } catch (e) {
-      if (generation.current === seq) {
+      if (!controller.signal.aborted) {
         setCatalog(undefined);
         setFailure(errorMessage(e));
       }
+    } finally {
+      if (pending.current === controller) pending.current = null;
     }
   }, []);
   useEffect(() => {
+    active.current = true;
+    const onFocus = () => { if (!pending.current) void refresh(); };
     void refresh();
     window.addEventListener("tuber:control-sync", refresh);
-    window.addEventListener("focus", refresh);
+    window.addEventListener("focus", onFocus);
     return () => {
-      window.removeEventListener("focus", refresh);
+      active.current = false;
+      pending.current?.abort();
+      window.removeEventListener("focus", onFocus);
       window.removeEventListener("tuber:control-sync", refresh);
     };
   }, [refresh]);

@@ -19,6 +19,8 @@ def test_workstation_edge_renders_https_only_with_original_request_origin_and_sc
     assert "proxy_set_header Host $http_host;" in config
     assert "proxy_set_header X-Forwarded-Proto https;" in config
     assert "proxy_buffering off;" in config
+    assert "location ~ ^/studio-test/api/v1/system/plugins$ {" in config
+    assert config.count("gzip_types application/json;") == 1
     assert "/v1/(?:realtime|avatar/sessions/[A-Za-z0-9_-]+/events)" in config
     assert "proxy_pass $gateway$studio_gateway_path$is_args$args;" in config
     assert 'proxy_set_header Cookie "";' in config and 'proxy_set_header Authorization "";' in config
