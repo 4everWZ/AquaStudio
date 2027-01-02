@@ -2,105 +2,78 @@
 
 # Aqua Studio
 
-**大肥鱼工坊：面向创作者的自部署 AI 创作搭档与虚拟直播工作台（Aqua / 大肥鱼）——四支柱元认知 Agent、自主运营、Remotion 制片、OBS 直播舞台与内嵌 Aqua 桌宠（`0.3.0`）。**
+**和 Aqua 一起查素材、剪视频、准备直播的自托管 AI 工作台。**
 
 [English](README.md) · 简体中文
 
-[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=fff)](pyproject.toml)
-[![FastAPI](https://img.shields.io/badge/FastAPI-L0--L4_DAG-009688?style=flat-square&logo=fastapi&logoColor=fff)](docs/specs/foundation/architecture.md)
-[![React 19](https://img.shields.io/badge/React-19_工作台-149ECA?style=flat-square&logo=react&logoColor=fff)](frontend/package.json)
-[![Remotion](https://img.shields.io/badge/Remotion-横竖屏自动制片-0B84F3?style=flat-square)](docs/specs/operations/video-production.md)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
+<img src="assets/whale/idle.gif" alt="默认聊天搭档 Aqua（大肥鱼）" width="144">
 
-![首页的大肥鱼宠物](assets/whale/talking.gif)
-
-[文档索引](docs/README.md) · [工作站交接](docs/handoff.md) · [部署指南](docs/guides/deployment.md) · [架构规范](docs/specs/foundation/architecture.md)
+[快速开始](#快速开始) · [部署指南](docs/guides/deployment.md) · [开发与扩展](#开发与扩展) · [文档索引](docs/README.md)
 
 </div>
 
----
+> “Aqua，看看这个视频的 P2，挑两段适合今晚直播开场的画面。记下出处和时间，先别发。”
 
-**大肥鱼工坊（Aqua Studio）**是号主与 **Aqua**共同使用的自部署创作搭档。在首页告诉她要调研的内容，你可以一边聊天一边让她去后台看视频、查出处，稍后在任意设备上打开带时码的私有提纲，指定需要微调的地方。工坊独占持有目标、来源、成品版本、记忆、授权与平台回执；独立工作站网关通过标准 API 提供长上下文推理、全双工语音与生图能力。你也完全可以替换自己的角色卡、形象和音色。
+把视频链接发给 Aqua 后，你可以接着聊今晚的节目安排。等她看完，打开任务卡核对分 P、时码和画面，再引用原消息追问“第二段前面发生了什么？”聊天记录在一条时间线上，点「查看话题」就能单独读这一段讨论。
 
-> “小鱼，帮我准备下场直播。看看这个视频的 P2，挑两个适合开场的片段，带上时码和出处，先别发。”
+Aqua（大肥鱼）是工坊的默认搭档。你也可以[换一张角色卡](docs/guides/characters.md)，给她选形象和声音。工坊在你自己的设备上保存角色、记忆、任务、作品和平台回执，按需调用外部服务完成推理。
 
-## 主要能力
+## 从素材到发布
 
-- **四支柱情境元认知 + 可选视觉自锚点**：通过 [self_model.py](src/tuber_studio/persona/self_model.py) 清晰区分自己、对话者、运营账号与外部作品边界，并支持按开关在对话基座前缀中缓存注入 `224 px` OC 参考立绘（`visual_self_anchor_enabled`），避免幻觉编造自身形态与穿搭。
-- **Everything Plugin 与 T0/T1/T2 控制面**通过[协议与注册表](docs/specs/foundation/architecture.md)对接扩展能力，在[统一装配入口](src/tuber_studio/app/plugin_wiring.py)注册。单个插件故障独立降级，Chat、工作台和排班共用配置与授权。
-- **私有创作任务与可追溯偏好**：支持读取指定分 P 视频与公开网页出处，保存带时码短片供异地核对；号主原话沉淀的长期偏好可按作用域查看、修改与随时遗忘。[运营指南](docs/guides/operations.md) · [记忆设计](docs/specs/foundation/memory.md)
-- **双管线社区运营（`discovery` / `inbox`）**：统一协调 B 站视频探索、评论楼对话、私信邀请确认与动态草稿，`VisualDirector` 按渠道选择图库或生图；所有平台写入均受独立审核与发送开关约束并保留完整回执。
-- **Remotion 自动制片与 OBS 直播工作台**：支持 16:9 / 9:16 插件化视频模板、OBS 浏览器源舞台、参考音色朗读、点歌歌词口型、私有全双工语音电话，以及随工坊前端内嵌的 **Aqua 共享桌宠（`0.3.0`）**（支持浏览器自选本机 `aqua-sprite-pack`）。
+- **查出处。** Aqua 可以按指定分 P 读取 B 站视频的字幕和画面。任务卡记录取到了哪些材料、哪里还缺证据，方便你回到原片核对。[视频取材与任务续跑](docs/guides/operations.md)
+- **改成片。** 从直播高光创建原声工程，调整入点、出点和镜头顺序，再用 Remotion 渲染横屏或竖屏视频。看完成片再改标题和简介，可以沿用已渲染的视频。如果你已在聊天里改过稿，旧页面保存时会提示版本冲突。[视频制作与投稿](docs/specs/operations/video-production.md)
+- **准备直播。** 在直播台预览场景、字幕和音轨，用 OBS 浏览器源采集舞台。可以按需显示桌宠。连接真实直播平台和开播需要另行配置。[直播与媒体](docs/specs/live/live-and-media.md)
+- **跟进观众反馈。** 在工作台审阅评论回复、私信和动态草稿。新安装默认不自动发送。按渠道开启运营后，可选择人工审核或另行授权自动发送。平台没有返回明确结果时，先核对原提交，避免重复发送。[社区运营](docs/guides/operations.md)
 
-## 系统架构
+## 快速开始
 
-AquaStudio 采用领域导向的分层模块化单体、协议化插件宿主、持久状态机与事件／定时混合编排，接入外部推理和媒体执行服务。详见[权威架构与领域边界](docs/specs/foundation/architecture.md#当前架构定义)。
-
-```mermaid
-flowchart LR
-    UI["浏览器 / OBS（Aqua Studio React 19）<br/>内嵌 Aqua 桌宠 0.3.0 · 直播舞台"] <--> Core["tuber-core（FastAPI L0–L4）<br/>元认知 Agent · 控制面 · SQLite 业务库"]
-    Core <--> Reader["reading-worker<br/>受控离线阅读浏览器"]
-    Core <-- "OpenAI 兼容 / Realtime WS / Images" --> Omni["omni-avatar-api<br/>LLM (TP=2) · CPU 双工 · TTS · ASR · Klein + LoRA"]
-```
-
-## Aqua 生态仓库矩阵
-
-| 仓库 | 定位 | 运行载体 |
-|---|---|---|
-| [**AquaStudio**](https://github.com/4everWZ/AquaStudio) | 自部署 AI 创作搭档与虚拟直播工作台（Agent、社区运营、OBS 舞台、Remotion 制片与内嵌桌宠） | Linux / Windows 工作站与浏览器 |
-| [**AquaAvatar**](https://github.com/4everWZ/AquaAvatar) | 独立 Windows Tauri 2 多桌宠宿主、WebGL 2.5D 共享引擎（`0.3.0`）、Blender/WebP 管线与 Jetson 32K 聊天 | Windows 11 + Jetson Orin Nano 8GB |
-| [**omni-avatar-api**](https://github.com/4everWZ/omni-avatar-api) | 自部署多模态推理网关（双卡 `TP=2` Qwen4-35B-A3B 262K、纯 CPU 全双工、Qwen3-TTS、faster-whisper、FLUX.2-klein + LoRA） | 双 RTX 3090 Linux 工作站 |
-
-## 快速启动
-
-安装 [uv](https://docs.astral.sh/uv/)（Python 3.12），若需本地构建前端另需 Node 24 与 `pnpm@10.28.1`。在仓库根目录运行：
+本机查看工作台和插件目录无需模型或平台账号。准备 [uv](https://docs.astral.sh/uv/)、Python 3.12、Node.js 24 和 pnpm 10.28.1，在仓库根目录运行以下命令。
 
 ```sh
-uv sync --python 3.12
+uv sync --locked --python 3.12
 pnpm --dir frontend install --frozen-lockfile --ignore-scripts
 pnpm --dir frontend run build
-uv run python -m tuber_studio --port 8020
+uv run --locked python -m tuber_studio --port 8020
 ```
 
-直接打开[本地工作台](http://127.0.0.1:8020)无需管理令牌。工作站 HTTPS 部署、Compose 编排与远程登录见[部署指南](docs/guides/deployment.md)和[Deploy Compose](deploy/omni/README.md)。
+1. 打开[本机工作台](http://127.0.0.1:8020/)，进入「设置 → 插件管理」。搜索 `bilibili`，清空搜索后应重新显示完整列表。这里可以看到插件为什么生效或未生效。
+2. 如果页面打不开，查看 [`/healthz`](http://127.0.0.1:8020/healthz)。返回 `{"status":"ok"}` 表示后端能访问 SQLite。此时若工作台仍未加载，先检查前端构建是否成功。
+3. 要和 Aqua 对话，接入下方的推理服务，再回到首页发一条消息，确认能收到回复。
 
-开启 B 站运营前，在「设置 → 账号与权限」绑定并核验账号，并在运营设置分别勾选视频、评论、私信、动态的审核与发送权限；在「设置 → 角色与形象」可开启内嵌 Aqua 桌宠，并通过 **角色包 → 选择角色包目录** 挂载本机合规素材包。详见[社区运营指南](docs/guides/operations.md)。
+## 部署与外部服务
 
-## 部署架构
+**推理与语音。** 在「设置 → 基础设置 → 推理与任务」填写服务提供的模型别名。展开「共用连接与凭据」，填写 Omni 网关的 `/v1` 地址和应用凭据。修改后点击「保存推理设置」，再点「检查已保存的连接」。连接检查读取模型信息，实际对话、看帧、语音和生图取决于网关提供的能力。[服务接入契约](docs/specs/foundation/omni-deployment.md)
 
-`tuber-core` 运行工作台与常驻 Agent 并独占持久化 SQLite，统一连接外部 Omni 网关获取文字对话、后台 Responses、视觉看帧、参考音色朗读与生图服务，私有通话通过短时浏览器票据直连实时网关。[API 接入契约](docs/specs/foundation/omni-deployment.md)
+**平台与渲染。** 使用 B 站账号前，到「设置 → 账号与登录」扫码并核验，再按需设置运营权限。插件开关不会授予发布权限。导出成片需要单独准备 [Remotion 渲染器](remotion-studio/)，工作台预览使用前端自己的依赖。
 
-## 项目进度
+**远程访问。** 默认仅监听本机回环地址。通过代理或远程登录需要管理令牌，默认保存在 `runtime/admin-token`。显式设置 `TUBER_ADMIN_TOKEN` 后，本机访问也需要令牌。部署 HTTPS、备份运行数据或升级工作站前，请阅读[部署指南](docs/guides/deployment.md)和 [Compose 配置](deploy/omni/README.md)。
 
-| 方向 | 当前状态 |
-| --- | --- |
-| 架构与工作台 | React 19 工作台与 L0–L4 后端共用 [T0–T2 控制面](docs/specs/foundation/control-plane.md)。[桌面观察](docs/specs/desktop-perception.md)与[内嵌 Pets](docs/guides/private-avatar-call.md)分别管理权限。 |
-| 社区运营 | 探索与收件可独立推进，[待核对提交](docs/specs/operations/comment-operations.md)保留原目标防重。[QQ 与微信](docs/specs/operations/social-transports.md)仍需账号实测。 |
-| 创作与投稿 | [长图文](docs/specs/operations/articles.md)与[视频](docs/specs/operations/video-production.md)均支持起稿和审核，各自管理投稿授权。平台实测见[待验收项](docs/plans/current.md)。 |
-| 直播与游戏 | 默认使用图片／GIF（OBS 已测可选 Live2D 口型与回退）；星露谷与植物大战僵尸具备离线模拟，真实平台开播、混合负载与实机闭环按当前计划推进。 |
+## 开发与扩展
 
-完整规范、测试结论与当前工作站交接状态见[文档索引](docs/README.md)与[工作站交接](docs/handoff.md)。
+[React 工作台](frontend/)和聊天入口共用 [FastAPI 后端](src/tuber_studio/)的业务规则、授权与审计。Python Agent 分别跟踪每条消息和长期任务，SQLite 保存进度与回执。了解实现可从[分层架构](docs/specs/foundation/architecture.md)、[Agent 协议](docs/specs/foundation/agent-runtime.md#agent-protocol-v1)和[控制面](docs/specs/foundation/control-plane.md)读起。
 
-## 开发与校验
+可移除插件的专属代码和资源放在同一个 [`src/tuber_studio/plugins/<id>/`](src/tuber_studio/plugins/) 目录。以 [QQ](src/tuber_studio/plugins/qq/) 和 [Bilibili](src/tuber_studio/plugins/bilibili/) 为例，`manifest.json` 声明插件身份，`backend/` 提供实现。普通设置由工作台根据公开的 Schema 生成表单，只有扫码登录等特殊交互才需要 `frontend/`。增删插件后重新构建前端。[插件接入与测试](.agents/skills/tuber-plugin-development/SKILL.md)
 
-`src/tuber_studio/` 为 FastAPI 后端，`frontend/` 为 React 19 工作台，`components/song_requests/` 为可选点歌组件。提交前使用锁定环境执行校验：
+完成快速开始后，可在仓库根目录运行以下检查。完整清单见[提交前检查](docs/guides/deployment.md#提交前检查)。
 
 ```sh
 uv sync --locked --group dev --python 3.12
 uv run --locked python tools/ci/export_openapi.py --check
 uv run --locked python tools/ci/check_style.py
 uv run --locked pytest -q
-pnpm --dir frontend test
+pnpm --dir frontend run typecheck
+pnpm --dir frontend run test
 ```
 
-完整 CI 与脱敏检查（`tools/check_release_privacy.py`）说明见[部署指南](docs/guides/deployment.md#提交前检查)。
+## 项目进展与相关仓库
 
-## 致谢
+长话题跨设备恢复、真实平台投稿与私信发送、长时间直播仍需分项验证。[当前计划](docs/plans/current.md)列出未完成事项和验收条件，[工作站交接](docs/handoff.md)记录部署基线，[验收记录](evaluations/results/)保留各次实测结果。
 
-随附第三方材料的条款见 [Codex 声明](third_party/openai-codex/NOTICE)。
+- [omni-avatar-api](https://github.com/4everWZ/omni-avatar-api) 提供独立部署的推理与媒体服务。
+- [AquaAvatar](https://github.com/4everWZ/AquaAvatar) 是独立的 Windows 桌宠应用。使用工坊内嵌桌宠无需安装它。
 
-工坊自有代码和文档采用 [MIT 协议](LICENSE)。第三方代码、角色形象和声音各自沿用原许可。
+## 致谢与许可
 
-## 大肥鱼的形象与署名
+Aqua 的六种默认 GIF 取自 [YunYueSama 的图集](https://github.com/YunYueSama/codex-deepseek-pet)，经裁帧、缩放和重新编码。来源与修改详见[形象说明](third_party/whale-avatar/UPSTREAM.md)和[素材清单](assets/whale/manifest.json)。
 
-默认六种 GIF 从 [YunYueSama 的图集](https://github.com/YunYueSama/codex-deepseek-pet)裁帧、缩放并重新编码。具体来源和修改见[形象说明](third_party/whale-avatar/UPSTREAM.md)与[素材清单](assets/whale/manifest.json)。[可选 Live2D 模型](assets/whale/community-live2d.json)和[录音](config/voices.json)分别按各自的来源记录条款。
+工坊自有代码和文档采用 [MIT 许可](LICENSE)。第三方材料各自沿用原许可，详见 [Codex 声明](third_party/openai-codex/NOTICE)、[Live2D 模型记录](assets/whale/community-live2d.json)和[录音来源](config/voices.json)。

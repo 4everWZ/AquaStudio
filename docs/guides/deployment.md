@@ -4,10 +4,10 @@
 
 本地开发使用项目专用 Python 3.12（`uv`）与独立前端工程 `frontend/`（Node 24 + `pnpm@10.28.1` + React 19 + Vite），不向系统／base 环境安装依赖：
 
-    uv sync --python 3.12
+    uv sync --locked --python 3.12
     pnpm --dir frontend install --frozen-lockfile --ignore-scripts
     pnpm --dir frontend run build
-    uv run python -m tuber_studio --port 8020
+    uv run --locked python -m tuber_studio --port 8020
 
 发布 Python wheel 时先构建当前工作台，再执行 `uv run --locked python tools/ci/check_wheel.py` 核对所有已安装插件的清单、后端入口和实际静态资源。检查使用临时构建目录。制作保留的安装包另执行 `uv build --wheel`。删除或添加插件后必须重新构建前端，避免沿用上次的专用组件。
 
@@ -56,7 +56,7 @@ GitHub Actions 工作流（`.github/workflows/ci.yml`）按 `song-component`、`
 - **状态、密钥与备份分离：** 业务 SQLite 与运行状态持久化挂载在 `/data/business`；网关令牌、环境配置与正式备份目录保留在 `<state-root>/{secrets,backups}`，严格脱离代码树与 Git 仓库。
 - **切换前清理清单：** 正式上线切换前，在 `<code-root>/` 保留好回滚归档包再退役旧解包发布目录，并提前停止占用失效本地路径与未使用端口的旧静态文件进程。
 
-在「设置 → 共用 Omni API」填写网关地址、图文与语音模型别名、后台 Responses 别名和普通应用凭据，点击「保存 Omni 设置」。新装示例的 `omni.base_url` 为 `http://127.0.0.1:8000/v1`。使用工作站时填 Core 可达的网关地址。前台和后台可使用服务分配的不同别名；后台 Responses、视频取帧、参考朗读和配图共用这项连接。[能力路由及验收](../specs/foundation/omni-deployment.md)
+在「设置 → 基础设置 → 推理与任务」填写前台模型和后台 Responses 别名，展开「共用连接与凭据」填写网关地址和普通应用凭据。修改后点击「保存推理设置」，再点「检查已保存的连接」。新装示例的 `omni.base_url` 为 `http://127.0.0.1:8000/v1`。使用工作站时填 Core 可达的网关地址。前台和后台可使用服务分配的不同别名；后台 Responses、视频取帧、参考朗读和配图共用这项连接。[能力路由及验收](../specs/foundation/omni-deployment.md)
 
 浏览器从受信任的 HTTPS 入口访问电话，拨号时由 Core 换取限定 Realtime 的短时票据。直播演出偏好在工作台保存。[电话与直播演出](private-avatar-call.md)
 
@@ -64,7 +64,7 @@ Compose 的网络、网关根地址和凭据文件见 [Core 部署](../../deploy
 
 Windows 业务主机也可使用项目环境直接启动。启用在线点歌时，安装 Node.js 22 或更高版本并执行第二条命令。
 
-    uv sync --python 3.12
+    uv sync --locked --python 3.12
     npm --prefix components/song_requests ci --ignore-scripts
     & tools/deployment/run-business.ps1 -Data runtime/desktop/business -Background
 
