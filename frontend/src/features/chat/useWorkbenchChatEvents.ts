@@ -54,10 +54,8 @@ export function useWorkbenchChatEvents(onUnauthorized: () => void, onEvent: Chat
                 established.current.add(stream);
                 return;
               }
-              if (stream === "control") {
-                controlUpdated(null);
-                return;
-              }
+              if (stream === "control" || legacyControlStream) controlUpdated(null);
+              if (stream === "control") return;
             }
             if (event === "control_updated") {
               // Older servers provide updates on the delivery stream. With the

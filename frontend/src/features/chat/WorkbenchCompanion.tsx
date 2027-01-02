@@ -134,7 +134,7 @@ export function WorkbenchCompanion({ children, chatVisible, routeKey = "", accou
     if (event === "ready") {
       setTaskSnapshot(null);
       setRevision((value) => value + 1);
-      void characterDisplayStore.refresh().catch(() => {});
+      // Display settings belong to control sync, including after a shared outage.
       void refreshStatus().catch(() => {});
     }
     if (event === "delivery") {

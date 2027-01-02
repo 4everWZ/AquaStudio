@@ -56,6 +56,9 @@ it("keeps one connection per stream, reconciles gaps and discards retired scope 
     expect(current).toHaveBeenCalledTimes(1);
     delivery.mock.calls[1][0].onEvent("ready", {});
     expect(current).toHaveBeenLastCalledWith("ready", {});
+    expect(sync).toHaveBeenCalledTimes(1);
+    control.mock.calls[2][0].onEvent("ready", {});
+    expect(sync).toHaveBeenCalledTimes(2);
   } finally {
     view.unmount();
     window.removeEventListener("tuber:control-sync", sync);

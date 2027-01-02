@@ -836,6 +836,8 @@ describe("ChatPage", () => {
   it("delivers shared background/voice-call task completions via /chat/events SSE and displays them in TaskActivityDrawer", async () => {
     let pushDelivery: ((frame: string) => void) | null = null;
     let eventConnections = 0;
+    let displayReads = 0;
+    let pushControlReady: (() => void) | undefined;
     const closeStreamRef = { close: () => {} };
 
     vi.stubGlobal(
@@ -859,6 +861,19 @@ describe("ChatPage", () => {
             status: 200,
             headers: { "Content-Type": "application/json" },
           });
+        }
+        if (url === "/api/v1/system/settings/performance") {
+          displayReads++;
+          return Response.json({ pets_enabled: true, avatar_enabled: false });
+        }
+        if (url === "/api/v1/control/events") {
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              pushControlReady = () => controller.enqueue(new TextEncoder().encode('event: ready\ndata: {}\n\n'));
+              pushControlReady();
+            },
+          });
+          return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
         }
         if (url === "/api/v1/agent/chat/events") {
           eventConnections++;
@@ -948,6 +963,13 @@ describe("ChatPage", () => {
       expect(screen.getByText("通话交办：核对粉丝热评")).toBeInTheDocument();
     });
     expect(eventConnections).toBe(1);
+    expect(displayReads).toBe(0);
+    // A shared outage produces a new ready frame on each subscription.
+    await act(async () => {
+      pushControlReady!();
+      pushDelivery!("event: ready\ndata: {}\n\n");
+    });
+    expect(displayReads).toBe(1);
 
     closeStreamRef.close();
     unmount();
