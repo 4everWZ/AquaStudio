@@ -1,10 +1,10 @@
 # AquaStudio 工作站接手指南
 
-<!-- deployed-app: 0b9be0ed -->
+<!-- deployed-app: c3caaa9b -->
 
-工作站最近一次验收通过的应用是 **`0b9be0ed`**，于 2027-01-01 01:42（UTC+8）完成切换。当时三个工坊组件健康，HTTPS 已验通，审核队列 123 项、待核对提交 1 项、视频任务 5 项。以现场只读查询确认后续变化。
+工作站最近一次验收通过的应用是 **`c3caaa9b`**，于 2027-01-02 14:05:51（UTC+8）完成切换。当时三个工坊组件健康，HTTPS 已验通，审核队列 170 项、待核对提交 1 项、视频任务 5 项。以现场只读查询确认后续变化。
 
-[本次发布证据](../evaluations/results/20261218-code-to-video.md#2027-01-01-统一发布与真实保护校验) · [历次交接存档](../evaluations/results/20261231-deployment-history.md) · [待实测与未结风险](plans/current.md)
+[本次发布证据](../evaluations/results/20270102-workstation.md) · [历次交接存档](../evaluations/results/20261231-deployment-history.md) · [待实测与未结风险](plans/current.md)
 
 ## 从这里开始
 
@@ -20,8 +20,8 @@
 
 ## 本次交付基线
 
-- 工坊核心、离线阅读进程和 TLS 入口使用本页顶部同一应用。原微信宿主仍为 024ec728。本轮代码整合未切换工作站、推理或媒体服务。
-- 切换后三个工坊应用组件健康，HTTPS真实验通。自主运营保持19–23窗口、动态间隔90分钟及当前关闭状态，未强制启用或生成。检查 `autonomous_window`、`text_lease`、当前总开关和[按需推理](specs/foundation/omni-deployment.md)。只有此前启用且授权仍有效的实例才自动恢复剩余时段。
+- 工坊核心、离线阅读进程和 TLS 入口使用本页顶部同一应用。原微信宿主仍为 024ec728。本轮只切换工坊应用，推理和媒体服务未换版。
+- 切换后三个工坊应用组件健康，HTTPS真实验通。自主运营按原配置恢复运行，19–23 窗口在核验时尚未开放，动态间隔 90 分钟。未强制启用或触发发布。检查 `autonomous_window`、`text_lease`、当前总开关和[按需推理](specs/foundation/omni-deployment.md)。只有此前启用且授权仍有效的实例才自动恢复剩余时段。
 - 现场已升级到 Aqua 版本 4，保留原先的角色与形象绑定。Q 版女仆装与常规版常服的侧身原垫图和 LoRA 绑定保留，自动生图关闭。Qwen Image 2.1 仅在独立环境做无 LoRA 对照，未切换线上生图后端。
 - 主评里主动 @ 号主的授权保留。号主与其他观众共用楼内回复权限。没有试发。开窗后按游标核对通知、原楼、角色选择和平台回执。连续两条评论未公开可见会触发 30 分钟临时暂停，冷却到期按当时的时段和权限执行。五个外部社交通道均离线。早间预览检查点和历史待审稿保留。
 
@@ -55,7 +55,7 @@ uv run --locked pytest -q tests/operations/test_browsing_scope_isolation.py test
 
 | 回退范围 | 原应用 | 回退依据 |
 | --- | --- | --- |
-| 工坊 | `5d3475c7` | 已验证冷备 `0b9be0ed-20261231T174206Z` 及同编号切换前配置。先恢复兼容应用，保留现有业务卷、授权及新增回执。 |
+| 工坊 | `4dd0a280` | 已验证冷备 `c3caaa9b-20270102T060502Z` 及同编号切换前配置。先恢复兼容应用，保留现有业务卷、授权及新增回执。 |
 | Omni 图片工作进程 | `omni-api-images:before-53d222b` | 按服务仓交接恢复旧镜像标签，只重建停止态图片容器，刷新控制器绑定并复核五类资源。 |
 | Omni 按需启停 | 原常驻进程配置 | 参照服务仓 [实机验收](https://github.com/4everWZ/omni-avatar-api/blob/main/evaluations/results/workstation-on-demand-lifecycle-20261222.json)和保留的回退包，先恢复原服务再移除按需控制 |
 | Omni 双工 | 切换前的双工镜像 | 保留标签 `omni-api-duplex:pre-20261221T122609Z`，按原 Compose 仅重建双工引擎 |
