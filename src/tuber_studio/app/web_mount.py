@@ -34,5 +34,6 @@ def route_path(request):
 
 def web_page(request, content):
     base = escape(request.scope.get("root_path", "").rstrip("/") + "/", quote=True)
-    head = f'<head><base href="{base}"><script src="static/studio-path.js" defer></script>'
+    # Legacy global for external consumers. The SPA resolves paths from <base> itself.
+    head = f'<head><base href="{base}"><script src="static/studio-path.js" async></script>'
     return HTMLResponse(content.replace("<head>", head, 1), headers={"Cache-Control": "no-cache, must-revalidate"})

@@ -84,12 +84,12 @@ def test_synthetic_web_dist_serves_entries_and_bundle_assets_at_root_and_prefix(
             root_page = client.get(route)
             assert root_page.status_code == 200
             assert root_page.text.startswith("<!doctype html>")
-            assert '<head><base href="/"><script src="static/studio-path.js" defer></script>' in root_page.text
+            assert '<head><base href="/"><script src="static/studio-path.js" async></script>' in root_page.text
 
             prefixed_path = "/dafeiyu/" if route == "/" else f"/dafeiyu{route}"
             mounted_page = client.get(prefixed_path)
             assert mounted_page.status_code == 200
-            assert '<head><base href="/dafeiyu/"><script src="static/studio-path.js" defer></script>' in mounted_page.text
+            assert '<head><base href="/dafeiyu/"><script src="static/studio-path.js" async></script>' in mounted_page.text
 
             refs = ASSET_REF_RE.findall(mounted_page.text)
             assert refs, f"expected bundle asset refs on {route}"
@@ -116,7 +116,7 @@ def test_built_web_dist_serves_all_entries_and_bundle_assets(settings, monkeypat
             prefixed = "/dafeiyu/" if route == "/" else f"/dafeiyu{route}"
             mounted_res = client.get(prefixed)
             assert mounted_res.status_code == 200
-            assert '<head><base href="/dafeiyu/"><script src="static/studio-path.js" defer></script>' in mounted_res.text
+            assert '<head><base href="/dafeiyu/"><script src="static/studio-path.js" async></script>' in mounted_res.text
 
             refs = ASSET_REF_RE.findall(mounted_res.text)
             assert refs, f"expected built bundle script/link references in {route}"

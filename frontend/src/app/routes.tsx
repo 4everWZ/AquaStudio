@@ -23,6 +23,7 @@ const operations = workspace(() => import("@/features/operations").then(m => m.O
 const live = workspace(() => import("@/features/live/LiveFeature").then(m => m.LiveFeature));
 const persona = workspace(() => import("@/features/persona").then(m => m.PersonaFeature));
 const personalization = workspace(() => import("@/features/persona/PersonalizationPage").then(m => m.PersonalizationPage));
+const plugins = workspace(() => import("@/features/settings/PluginsPage").then(m => m.PluginsPage));
 const settings = workspace(() => import("@/features/settings").then(m => m.SettingsFeature));
 const replay = workspace(async () => {
   const { ReplayStudio } = await import("@/features/live/replay/ReplayStudio");
@@ -38,7 +39,7 @@ const slots: Record<PageId, ReturnType<typeof workspace>> = {
   videos: operations, issues: operations,
   live, "live-scene": live, "live-interaction": live, "live-music": live, "live-settings": live,
   characters: persona, voices: persona, assets: persona, personalization,
-  settings, plugins: settings, accounts: settings, overview: settings,
+  settings, plugins, accounts: settings, overview: settings,
 };
 
 function currentSlot(route: ParsedRoute) {

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ApiError, apiGet, apiPost, studioPath } from "@/shared/api/client";
 import { errorMessage } from "@/shared/lib/errors";
 import { illustrationStatus, illustrationUrl, type IllustrationRef } from "@/shared/lib/operationImage";
-import { MarkdownText } from "@/shared/ui/MarkdownText";
+import { ChatMarkdown } from "./ChatMarkdown";
 import { MentionLinks, type PublicMention } from "@/shared/ui/MentionLinksAndEditor";
 import { StatusPill, type StatusPillTone } from "@/shared/ui/StatusPill";
 import { ResourceProposalCard, type ResourceProposal } from "@/shared/resources/ResourceProposalCard";
@@ -223,7 +223,7 @@ function HistoryArtifactCard({
         ) : loaded ? (
           <>
             <small className="hint">{loaded.author === "owner" ? "你的编辑" : "角色交付"}</small>
-            <MarkdownText allowLinks text={loaded.body} />
+            <ChatMarkdown allowLinks text={loaded.body} />
           </>
         ) : loading ? (
           <p className="hint">正在读取原稿…</p>

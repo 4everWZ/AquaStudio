@@ -1281,6 +1281,7 @@ describe("ChatPage", () => {
     const toggle = container.querySelector<HTMLButtonElement>("#chat-activity-toggle")!;
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     expect(toggle.getAttribute("data-active")).toBe("false");
+    expect(container.querySelector("#chat-activity")).toBeNull();
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     expect(toggle.getAttribute("data-active")).toBe("true");
@@ -1291,6 +1292,9 @@ describe("ChatPage", () => {
 
     const siblingStatus = container.querySelector<HTMLElement>("#chat-activity-status")!;
     expect(siblingStatus.hidden).toBe(true);
+    fireEvent.click(container.querySelector("#chat-activity-close")!);
+    expect(container.querySelector("#chat-activity")).toBeNull();
+    expect(toggle).toHaveFocus();
   });
 
   it("displays Always-On Goals (active/waiting_approval/paused/completed) in #chat-activity and wires pause/resume/approve/cancel", async () => {

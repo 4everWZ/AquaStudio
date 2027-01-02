@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useRef,
@@ -7,7 +9,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { useAppSession } from "@/shared/hooks/useAppSession";
-import { MarkdownText } from "@/shared/ui/MarkdownText";
+import { ChatMarkdown } from "./ChatMarkdown";
 import { ReasoningControls } from "@/shared/ui/ReasoningControls";
 import { inferenceDisplay } from "@/shell/InferenceStatusBadge";
 import { AssistantAnswer, MemoryUpdatedPill, ToolActivityDisclosure } from "./AssistantAnswer";
@@ -17,7 +19,7 @@ import { ChatHeaderMenu, focusMenuButtonByKey } from "./ChatHeaderMenu";
 import styles from "./ChatPage.module.css";
 import companionStyles from "./Companion.module.css";
 import { OperatorChatCards } from "./OperatorChatCards";
-import { TaskActivityDrawer, type ActivitySection } from "./TaskActivityDrawer";
+import type { ActivitySection } from "./TaskActivityDrawer";
 import { TemporaryChatDialog } from "./TemporaryChatDialog";
 import {
   calmChatMessage,
@@ -29,6 +31,8 @@ import {
 } from "./chatComposer";
 import { useOperatorChatStream } from "./useOperatorChatStream";
 import { ChatTopicDialog, type TopicSelection } from "./ChatTopicDialog";
+
+const TaskActivityDrawer = lazy(() => import("./TaskActivityDrawer").then(m => ({ default: m.TaskActivityDrawer })));
 
 export function ChatPage({ routeTaskId }: { routeTaskId?: string } = {}) {
   const companion = useCompanion();
@@ -646,7 +650,7 @@ function ChatContent({ routeTaskId }: { routeTaskId?: string }) {
                   {active ? (
                     <>
                       {!!running?.toolActivities.length && <ToolActivityDisclosure activities={running.toolActivities} defaultOpen />}
-                      {running?.partial ? <MarkdownText allowLinks={false} text={running.partial} /> :
+                      {running?.partial ? <ChatMarkdown allowLinks={false} text={running.partial} /> :
                         <span className="chat-thinking-stage">
                           <span className="chat-thinking-dot" aria-hidden="true" />
                           <span>{running?.stageText || (status === "dispatching" ? "正在处理操作" : "思考中…")}</span>
@@ -960,25 +964,29 @@ function ChatContent({ routeTaskId }: { routeTaskId?: string }) {
             }}
           />
         )}
-        <TaskActivityDrawer
-          open={drawerOpen}
-          section={drawerSection}
-          selectedTaskId={selectedTaskId}
-          onSelectView={(taskId, sec) => {
-            setSelectedTaskId(taskId);
-            if (sec) setDrawerSection(sec);
-          }}
-          onClose={(restoreFocus) => {
-            setDrawerOpen(false);
-            if (routeTaskId) window.location.hash = "#chat";
-            if (restoreFocus) {
-              activityToggleRef.current?.focus({ preventScroll: true });
-            }
-          }}
-          onArtifactOpened={chat.rememberOpenedArtifact}
-          onAttentionChanged={() => void chat.refreshAttention()}
-          onChatChanged={() => void chat.refresh()}
-        />
+        {drawerOpen && (
+          <Suspense fallback={<aside id="chat-activity" className="chat-activity" role="status">正在加载任务与权限…</aside>}>
+            <TaskActivityDrawer
+              open={drawerOpen}
+              section={drawerSection}
+              selectedTaskId={selectedTaskId}
+              onSelectView={(taskId, sec) => {
+                setSelectedTaskId(taskId);
+                if (sec) setDrawerSection(sec);
+              }}
+              onClose={(restoreFocus) => {
+                setDrawerOpen(false);
+                if (routeTaskId) window.location.hash = "#chat";
+                if (restoreFocus) {
+                  activityToggleRef.current?.focus({ preventScroll: true });
+                }
+              }}
+              onArtifactOpened={chat.rememberOpenedArtifact}
+              onAttentionChanged={() => void chat.refreshAttention()}
+              onChatChanged={() => void chat.refresh()}
+            />
+          </Suspense>
+        )}
       </div>
 
       <TemporaryChatDialog open={tempChatOpen} onClose={() => setTempChatOpen(false)} />

@@ -1,4 +1,4 @@
-import { MarkdownText } from "@/shared/ui/MarkdownText";
+import { ChatMarkdown } from "./ChatMarkdown";
 import {
   calmChatMessage,
   dispatchOpenManageMemories,
@@ -238,7 +238,7 @@ export function AssistantAnswer({ turn }: AssistantAnswerProps) {
           ))}
         </ol>
       ) : turn.reply_format === "markdown" ? (
-        <MarkdownText
+        <ChatMarkdown
           text={turn.reply_text || ""}
           allowLinks={turn.task_delivery?.status === "completed" && turn.card?.type === "task_delivery"
             && typeof turn.card.data.artifact_download === "string"}

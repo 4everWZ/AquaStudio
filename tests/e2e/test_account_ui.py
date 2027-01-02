@@ -14,7 +14,7 @@ def test_workbench_serves_built_spa_shell_and_assets(settings):
         page = client.get("/").raise_for_status().text
         assert "<!-- page:" not in page
         assert '<base href="/">' in page
-        assert '<script src="static/studio-path.js" defer></script>' in page
+        assert '<script src="static/studio-path.js" async></script>' in page
         assert '<div id="root"></div>' in page
         assert client.get("/static/studio-path.js").status_code == 200
         refs = BUNDLE_REF_RE.findall(page)
