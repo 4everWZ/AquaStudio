@@ -142,3 +142,22 @@ def test_only_fingerprinted_frontend_bundles_are_immutable(settings, tmp_path, m
                          "/static/bundle/missing-HG_38-sD.js"):
                 assert client.get(prefix + path).headers["cache-control"] == "no-cache"
             assert client.get(prefix + "/api/v1/system/status").headers["cache-control"] == "no-store"
+
+
+def test_workbench_login_hint_follows_session_without_exposing_credentials(settings, tmp_path, monkeypatch):
+    dist = tmp_path / "web_dist"
+    _write_synthetic_web_dist(dist)
+    monkeypatch.setattr(factory_module, "_default_web_dist", lambda: dist)
+    monkeypatch.setenv("TUBER_WEB_PREFIX", "/dafeiyu")
+    with TestClient(create_app(settings), base_url="https://studio.example") as client:
+        page = client.get("/dafeiyu/")
+        assert "data-studio-login" in page.text
+        assert settings.admin_token not in page.text
+        assert "data-studio-login" not in client.get("/live").text
+        assert client.get("/api/v1/operations/discovery/unread").status_code == 401
+        client.post("/api/v1/system/auth/login", json={"token": settings.admin_token}).raise_for_status()
+        assert "data-studio-login" not in client.get("/dafeiyu/").text
+        records = client.get("/api/v1/operations/discovery/records").raise_for_status().json()
+        assert client.get("/api/v1/operations/discovery/unread").raise_for_status().json() == len(records["issues"])
+        client.post("/api/v1/system/auth/logout").raise_for_status()
+        assert "data-studio-login" in client.get("/dafeiyu/").text

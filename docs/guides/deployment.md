@@ -41,6 +41,8 @@ GitHub Actions 工作流（`.github/workflows/ci.yml`）按 `song-component`、`
 
 大肥鱼工坊的正式入口部署在工作站。Core（`src/tuber_studio/app/__init__.py`）在同一进程提供打包后的 React 前端（`src/tuber_studio/web_dist/`）、静态资源与 `/api/v1/*` 业务 API，工作站同时承载数据库、推理与 Avatar。笔电浏览器打开如 `https://192.0.2.10:18443/dafeiyu/` 的带端口 HTTPS 地址。端口由 `TUBER_WORKSTATION_HTTPS_PORT` 控制，麦克风需要信任该 IP 对应的服务器证书。TLS 边缘对支持的浏览器以 ALPN 协商 HTTP/2，让各标签的常驻控制、聊天、私有通话事件和普通 API 请求共用多路复用连接；保留 HTTP/1.1 客户端回退、Core 与 Omni 的 HTTP/1.1 上游及 WebSocket 升级契约。直接明文 HTTP 的开发浏览器不具备此 TLS 多路复用资格。切换后同步更新书签和 OBS 浏览器源。 [工作站 IP 部署](../../deploy/omni/README.md#工作站-ip-入口)
 
+首屏验收须同时检查首次访问和已登录刷新。未认证的首页带 `data-studio-login` 展示提示，登录表单先加载，工作台和默认聊天视图并行下载。认证状态仍由服务端逐次校验。只在工坊挂载后开启业务请求与事件流。确认首屏每种 SSE 只有一次连接，路由切换不重连，掉线恢复会补读。侧栏未读数走 `GET /api/v1/operations/discovery/unread`，核对同一作用域内完整记录的未读组数。
+
 工作站生产构造遵循统一代码目录与运行时隔离约定：
 
 - **统一代码与镜像：** 容器内应用源码和静态资源由 Dockerfile 统一设为非 root 服务账号可读、目录可遍历；正式业务卷和密钥权限不随构建改变。发布前用镜像默认 UID 导入应用入口，健康失败回退原镜像。

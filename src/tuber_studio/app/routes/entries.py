@@ -13,7 +13,7 @@ from ..web_mount import web_page
 _MISSING_BUILD_HINT = "pnpm --dir frontend build"
 
 
-def _serve_entry_html(request: Request, web_dist: Path, filename: str) -> HTMLResponse:
+def _serve_entry_html(request: Request, web_dist: Path, filename: str, *, login=False) -> HTMLResponse:
     target = web_dist / filename
     if not web_dist.is_dir() or not target.is_file():
         return HTMLResponse(
@@ -27,7 +27,11 @@ def _serve_entry_html(request: Request, web_dist: Path, filename: str) -> HTMLRe
             ),
             status_code=503,
         )
-    return web_page(request, target.read_text(encoding="utf-8"))
+    content = target.read_text(encoding="utf-8")
+    if login:
+        # Presentation hint only. Every API request still checks its own credentials.
+        content = content.replace("<html", "<html data-studio-login", 1)
+    return web_page(request, content)
 
 
 def register_entry_routes(app, settings, store, auth, *, web_dir: Path | None = None) -> None:
@@ -40,7 +44,7 @@ def register_entry_routes(app, settings, store, auth, *, web_dir: Path | None = 
 
     @app.get("/")
     async def index(request: Request):
-        return _serve_entry_html(request, web_dist, "index.html")
+        return _serve_entry_html(request, web_dist, "index.html", login=not auth.admin_ok(request))
 
     @app.get("/live")
     async def workbench(request: Request):
