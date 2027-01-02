@@ -8,7 +8,6 @@ from ...core.store import dump
 from ..kernel.models import PENDING_IMAGE_STATES
 from ..kernel.repository import BrowsingRepository, eligible_event_heads, event_scope
 
-
 _VIDEO_WORK_STATES = ("selected", "running", "paused", "failed", "later", "daily_wait")
 
 
