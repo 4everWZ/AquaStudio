@@ -9,11 +9,11 @@
 
 ## 主线重构与交付
 
-[主线合流记录、架构符合度和验证范围](../../evaluations/results/20270102-mainline.md)记录 M0–M5 的阶段成果。[工作站切换和冷启动实测](../../evaluations/results/20270102-workstation.md)记录最初四次部署、状态比对和延时。后续三次[首屏与事件流专项](../../evaluations/results/20270102-first-paint.md)记录同一路径的浏览器对照。应用部署以[工作站交接](../handoff.md)为准。下表跟踪仍未闭环的内容。
+[主线合流记录、架构符合度和验证范围](../../evaluations/results/20270102-mainline.md)记录 M0–M5 的阶段成果。[工作站切换和冷启动实测](../../evaluations/results/20270102-workstation.md)记录最初四次部署、状态比对和延时。后续三次[首屏与事件流专项](../../evaluations/results/20270102-first-paint.md)记录同一路径的浏览器对照。另见[远程首屏与插件管理](../../evaluations/results/20270102-remote-workbench.md)的媒体竞争对照和两次应用切换。应用部署以[工作站交接](../handoff.md)为准。下表跟踪仍未闭环的内容。
 
 | 项目 | 状态 | 剩余范围 | 下一次验收 |
 | --- | --- | --- | --- |
-| 聊天布局 | 持续复验 | [工作站五种视口](../../evaluations/results/20270102-workstation.md#界面和素材)及[布局回放](../../tests/agent/test_chat_pet_layout.py)已过。[首屏与事件流](../../evaluations/results/20270102-first-paint.md)已在工作站测量。继续跟踪慢连接下刷新输入框延迟、插件目录偶发超时、重连与定时轮询相邻、首次登记素材和快速缩窗。 | 复验桌面与窄屏标题、滚动定位、输入区和通话切换，保留键盘可达性。 |
+| 聊天布局 | 持续复验 | [工作站五种视口](../../evaluations/results/20270102-workstation.md#界面和素材)及[布局回放](../../tests/agent/test_chat_pet_layout.py)已过。[首屏与事件流](../../evaluations/results/20270102-first-paint.md)已在工作站测量。[远程媒体与目录优化](../../evaluations/results/20270102-remote-workbench.md)已部署。继续跟踪跨网首字节与冷启动尾延迟、弱网切页、重连与定时轮询相邻、首次登记素材和快速缩窗。 | 复验桌面与窄屏标题、滚动定位、输入区和通话切换，保留键盘可达性。 |
 | 领域内置扩展 | 待开发 | 按[包协议](../specs/foundation/architecture.md#插件包的发现和边界)继续抽出仍可独立替换的内置实现，清理宿主历史平台链接。 | 逐个移除并回装，保留历史作品、账号来源及回执。支持第二套主创作平台前明确账号选择和授权归属。 |
 | 旧分支差异 | 待开发 | 逐项比较公开纠错、既有账号发言、私有图片证据与可选语音资产的差异。 | 对齐当前授权和投递语义，验证相同输入的行为。保留未证明等价的原分支。 |
 | 长话题与跨设备恢复 | 待实测 | 复测冷话题长链、同文多目标、跨设备撤回与长对话压缩。 | 结合[离线对照](../../evaluations/results/chat-topic-profile.md)复核首屏、真实网关 Token、进程内存和任务让出。 |

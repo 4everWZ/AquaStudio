@@ -1,10 +1,10 @@
 # AquaStudio 工作站接手指南
 
-<!-- deployed-app: c23bf1d4 -->
+<!-- deployed-app: f995209e -->
 
-工作站最近一次验收通过的应用是 **`c23bf1d4`**，于 2027-01-02 16:17:39（UTC+8）完成切换。当时三个工坊组件健康，HTTPS 已验通，审核队列 170 项、待核对提交 1 项、视频任务 5 项。以现场只读查询确认后续变化。
+工作站最近一次验收通过的应用是 **`f995209e`**，于 2027-01-02 17:01:06（UTC+8）完成切换。当时三个工坊组件健康，HTTPS 已验通，审核队列 170 项、待核对提交 1 项、视频任务 5 项。以现场只读查询确认后续变化。
 
-[本次发布证据](../evaluations/results/20270102-first-paint.md) · [历次交接存档](../evaluations/results/20261231-deployment-history.md) · [待实测与未结风险](plans/current.md)
+[本次发布证据](../evaluations/results/20270102-remote-workbench.md) · [历次交接存档](../evaluations/results/20261231-deployment-history.md) · [待实测与未结风险](plans/current.md)
 
 ## 从这里开始
 
@@ -55,7 +55,7 @@ uv run --locked pytest -q tests/operations/test_browsing_scope_isolation.py test
 
 | 回退范围 | 原应用 | 回退依据 |
 | --- | --- | --- |
-| 工坊 | `000e83b7` | 已验证冷备 `c23bf1d4-20270102T081650Z` 及同编号切换前配置。先恢复兼容应用，保留现有业务卷、授权及新增回执。 |
+| 工坊 | `51eeecf1` | 已验证冷备 `f995209e-20270102T090017Z` 及同编号切换前配置。先恢复兼容应用，保留现有业务卷、授权及新增回执。 |
 | Omni 图片工作进程 | `omni-api-images:before-53d222b` | 按服务仓交接恢复旧镜像标签，只重建停止态图片容器，刷新控制器绑定并复核五类资源。 |
 | Omni 按需启停 | 原常驻进程配置 | 参照服务仓 [实机验收](https://github.com/4everWZ/omni-avatar-api/blob/main/evaluations/results/workstation-on-demand-lifecycle-20261222.json)和保留的回退包，先恢复原服务再移除按需控制 |
 | Omni 双工 | 切换前的双工镜像 | 保留标签 `omni-api-duplex:pre-20261221T122609Z`，按原 Compose 仅重建双工引擎 |
