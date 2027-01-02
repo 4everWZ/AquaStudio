@@ -140,6 +140,9 @@ class PetAppearances:
             if not isinstance(asset_id, str) or len(asset_id) > 80:
                 raise ValueError("请选择当前角色的已有宠物资源")
             item = self._lookup(character, asset_id)
+            if not item and ASSET_ID.fullmatch(asset_id) and self._whale_manifest(character):
+                await self.catalog.seed_existing()
+                item = self._lookup(self._character(character_id), asset_id)
             if not item:
                 raise ValueError("该宠物资源不在当前角色可用清单")
             if item["is_default"]:

@@ -934,8 +934,6 @@ class PersonaControlProvider:
             pets = getattr(runtime, "pets", None)
             if pets is None or not char_id:
                 raise ValueError("当前运行时未挂载宠物外观服务")
-            if val is not None and callable(getattr(pets, "options", None)):
-                await _maybe_await(pets.options(char_id))
             return await _maybe_await(pets.select(char_id, val))
 
         if op.target.startswith("memory."):

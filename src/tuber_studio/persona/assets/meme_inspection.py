@@ -44,9 +44,9 @@ def _file_bytes(path):
 class ImageInspector:
     """Bounded native decode; the original bytes, including GIF frames, survive."""
 
-    def __init__(self):
+    def __init__(self, *, concurrency=1):
         self.binary = shutil.which("ffprobe")
-        self.gate = asyncio.Semaphore(1)
+        self.gate = asyncio.Semaphore(concurrency)
 
     async def inspect(self, content, *, mime=None):
         actual, extension, demuxer, codec = _format(content, mime)
