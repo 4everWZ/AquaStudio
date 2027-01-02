@@ -130,11 +130,7 @@ def backlog_status(svc, *, persist=True):
         "SELECT COUNT(*) AS n FROM drafts WHERE account_id=? AND character_id=? AND status='publish_uncertain'",
         (account, character),
     )["n"]
-    videos = svc.store.one(
-        "SELECT COUNT(*) AS pending,COALESCE(SUM(history_count),0) AS history "
-        "FROM browsing_video_work WHERE account_id=? AND character_id=? AND review=? AND preview=0",
-        (account, character, review or ""),
-    )
+    videos = svc.repo.batches.video_work_counts(account, character, review)
     latest = svc.store.one(
         "SELECT * FROM browsing_rounds WHERE account_id=? AND character_id=? AND preview=0 "
         "AND json_extract(config,'$.review_session_id') IS NULL ORDER BY created_at DESC LIMIT 1",

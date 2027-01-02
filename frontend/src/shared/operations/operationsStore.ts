@@ -128,7 +128,9 @@ class OperationsStoreImpl {
     if (!automation) return;
     const prev = this.state.status;
     if (!prev) {
-      void this.refreshStatus();
+      // A summary also arrives on Chat and Settings. Only mounted operations
+      // consumers need the full ledger, and their initial request may be in flight.
+      if (this.listeners.size > 0) void this.refreshStatus({ background: true });
       return;
     }
     const prevPolicy = prev.policy || {};

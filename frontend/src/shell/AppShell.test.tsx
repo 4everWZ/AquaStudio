@@ -44,6 +44,7 @@ describe("AppShell", () => {
 
   it("authenticates into Aqua Studio workspace, toggles collapsible sidebar, forwards automation events, enforces dirty guard, and falls back to LoginGate on 401", async () => {
     let return401 = false;
+    let ledgerRequests = 0;
     let lastSocket: FakeWebSocket | null = null;
     class TrackingWebSocket extends FakeWebSocket {
       constructor(url: string) {
@@ -84,6 +85,7 @@ describe("AppShell", () => {
           return Response.json({ pets_enabled: true, avatar_enabled: false });
         }
         if (url.endsWith("/api/v1/operations/automation")) {
+          ledgerRequests++;
           return Response.json({ state: "off", policy: { enabled: false } });
         }
         if (url.endsWith("/api/v1/operations/account")) {
@@ -147,6 +149,8 @@ describe("AppShell", () => {
         );
       });
       expect(automationEvents.some((d) => (d.automation as { state?: string })?.state === "starting")).toBe(true);
+
+      expect(ledgerRequests).toBe(0);
 
       // Verify beforeunload dirty registry protection
       const unregister = registerDirtySource("test-form", () => true);

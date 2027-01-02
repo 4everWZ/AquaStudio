@@ -32,6 +32,29 @@ def backlog(browsing, count):
     return row
 
 
+async def test_backlog_projection_matches_per_video_ledger_without_loading_payloads(browsing):
+    await authorize(browsing)
+    backlog(browsing, 3)
+    backlog(browsing, 2)
+    account, character, _ = browsing.operation_scope()
+    db = browsing.store.db
+    statements = []
+    for scope in [(account, character, ""), (account, character, "other"), ("other", character, "")]:
+        expected = browsing.store.one(
+            "SELECT COUNT(*) AS pending,COALESCE(SUM(history_count),0) AS history FROM browsing_video_work "
+            "WHERE account_id=? AND character_id=? AND review=? AND preview=0", scope,
+        )
+        db.set_trace_callback(statements.append)
+        try:
+            assert browsing.repo.batches.video_work_counts(*scope) == expected
+        finally:
+            db.set_trace_callback(None)
+    assert browsing.repo.batches.video_work_counts(account, character, None) == {"pending": 3, "history": 5}
+    query = next(q for q in statements if "SUM(n)" in q)
+    plan = [step[3] for step in db.execute("EXPLAIN QUERY PLAN " + query)]
+    assert any("COVERING INDEX browsing_batch_work" in step for step in plan), plan
+
+
 async def test_candidate_wait_and_recent_task_use_video_lookups_across_batches(browsing):
     await authorize(browsing)
     row = backlog(browsing, 2)

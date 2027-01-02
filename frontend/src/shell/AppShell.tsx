@@ -157,7 +157,6 @@ export function AppShell({
 
   const refreshShellBadges = useCallback(async () => {
     const results = await Promise.allSettled([
-      apiGet<"/api/v1/operations/automation", AutomationSummary>("/api/v1/operations/automation"),
       apiGet<"/api/v1/operations/account", WorkspaceAccount>(
         "/api/v1/operations/account"
       ),
@@ -165,10 +164,9 @@ export function AppShell({
         "/api/v1/operations/discovery/records"
       ),
     ]);
-    if (results[0].status === "fulfilled") setAutomation(results[0].value);
-    if (results[1].status === "fulfilled") setAccount(results[1].value);
-    if (results[2].status === "fulfilled") {
-      const issues = results[2].value.issue_history || [];
+    if (results[0].status === "fulfilled") setAccount(results[0].value);
+    if (results[1].status === "fulfilled") {
+      const issues = results[1].value.issue_history || [];
       setRemoteUnreadIssuesCount(
         issues.filter((item) => (item.unread_occurrences ?? item.occurrences ?? 1) > 0).length
       );

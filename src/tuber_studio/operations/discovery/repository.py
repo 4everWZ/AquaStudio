@@ -9,6 +9,9 @@ from ..kernel.models import PENDING_IMAGE_STATES
 from ..kernel.repository import BrowsingRepository, eligible_event_heads, event_scope
 
 
+_VIDEO_WORK_STATES = ("selected", "running", "paused", "failed", "later", "daily_wait")
+
+
 class BrowsingBatchStore:
     """SQLite ledger for autonomous discovery batches, comment revisits, and failures."""
 
@@ -47,15 +50,35 @@ class BrowsingBatchStore:
                 batch_id TEXT NOT NULL,bvid TEXT NOT NULL,signature TEXT NOT NULL,
                 error TEXT NOT NULL,count INTEGER NOT NULL,updated_at REAL NOT NULL,
                 PRIMARY KEY(batch_id,bvid,signature));
+            CREATE INDEX IF NOT EXISTS browsing_batch_work ON browsing_batch_items(batch_id,status,bvid,kind);
+        """)
+        store.db.executescript(f"""
             CREATE VIEW IF NOT EXISTS browsing_video_work AS
                 SELECT r.account_id,r.character_id,r.preview,COALESCE(json_extract(r.config,'$.review_session_id'),'') AS review,
                        i.bvid,i.kind,COUNT(*) AS history_count,MIN(b.created_at) AS first_at,
                        MAX(CASE WHEN i.status='daily_wait' THEN COALESCE(json_extract(i.payload,'$.next_at'),0) ELSE 0 END) AS wake_at
                 FROM browsing_batch_items i JOIN browsing_batches b ON b.id=i.batch_id
                 JOIN browsing_rounds r ON r.id=b.round_id
-                WHERE b.state<>'invalid' AND i.status IN ('selected','running','paused','failed','later','daily_wait')
+                WHERE b.state<>'invalid' AND i.status IN {_VIDEO_WORK_STATES}
                 GROUP BY r.account_id,r.character_id,r.preview,review,i.bvid,i.kind;
         """)
+
+    def video_work_counts(self, account, character, review):
+        # Resolve the batch scope once. The status panel needs no payloads or
+        # wake times, and a BV can recur across batches and character revisions.
+        return self.store.one(
+            f"""SELECT COUNT(*) AS pending, COALESCE(SUM(n),0) AS history FROM (
+                    SELECT i.bvid,i.kind,COUNT(*) AS n
+                    FROM browsing_batch_items i
+                    WHERE i.batch_id IN (
+                        SELECT b.id FROM browsing_rounds r JOIN browsing_batches b ON r.id=b.round_id
+                        WHERE b.state<>'invalid' AND r.account_id=? AND r.character_id=?
+                        AND COALESCE(json_extract(r.config,'$.review_session_id'),'')=? AND r.preview=0
+                    ) AND i.status IN {_VIDEO_WORK_STATES}
+                    GROUP BY i.bvid,i.kind
+                )""",
+            (account, character, review or ""),
+        )
 
     def ensure(self, row):
         identity = row["config"].get("batch_id")
