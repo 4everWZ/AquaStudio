@@ -1,8 +1,8 @@
 # AquaStudio 工作站接手指南
 
-<!-- deployed-app: c3caaa9b -->
+<!-- deployed-app: f2598a03 -->
 
-工作站最近一次验收通过的应用是 **`c3caaa9b`**，于 2027-01-02 14:05:51（UTC+8）完成切换。当时三个工坊组件健康，HTTPS 已验通，审核队列 170 项、待核对提交 1 项、视频任务 5 项。以现场只读查询确认后续变化。
+工作站最近一次验收通过的应用是 **`f2598a03`**，于 2027-01-02 14:25:09（UTC+8）完成切换。当时三个工坊组件健康，HTTPS 已验通，审核队列 170 项、待核对提交 1 项、视频任务 5 项。以现场只读查询确认后续变化。
 
 [本次发布证据](../evaluations/results/20270102-workstation.md) · [历次交接存档](../evaluations/results/20261231-deployment-history.md) · [待实测与未结风险](plans/current.md)
 
@@ -55,7 +55,7 @@ uv run --locked pytest -q tests/operations/test_browsing_scope_isolation.py test
 
 | 回退范围 | 原应用 | 回退依据 |
 | --- | --- | --- |
-| 工坊 | `4dd0a280` | 已验证冷备 `c3caaa9b-20270102T060502Z` 及同编号切换前配置。先恢复兼容应用，保留现有业务卷、授权及新增回执。 |
+| 工坊 | `c3caaa9b` | 已验证冷备 `f2598a03-20270102T062420Z` 及同编号切换前配置。先恢复兼容应用，保留现有业务卷、授权及新增回执。 |
 | Omni 图片工作进程 | `omni-api-images:before-53d222b` | 按服务仓交接恢复旧镜像标签，只重建停止态图片容器，刷新控制器绑定并复核五类资源。 |
 | Omni 按需启停 | 原常驻进程配置 | 参照服务仓 [实机验收](https://github.com/4everWZ/omni-avatar-api/blob/main/evaluations/results/workstation-on-demand-lifecycle-20261222.json)和保留的回退包，先恢复原服务再移除按需控制 |
 | Omni 双工 | 切换前的双工镜像 | 保留标签 `omni-api-duplex:pre-20261221T122609Z`，按原 Compose 仅重建双工引擎 |
