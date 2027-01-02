@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { ApiError } from "@/shared/api/client";
 import { subscribeAgentChatEvents, subscribeControlEvents } from "@/shared/api/sse";
 import { dispatchControlSync } from "@/shared/ui/SessionOverrideBanner";
@@ -6,9 +6,16 @@ import { dispatchAutomationSync } from "./types";
 import type { ChatEventListener } from "./CompanionContext";
 
 /** The authenticated workbench owns the existing push stream even off the Chat route. */
-export function useWorkbenchChatEvents(onUnauthorized: () => void, onEvent: ChatEventListener) {
+type Stream = "delivery" | "control";
+
+export function useWorkbenchChatEvents(onUnauthorized: () => void, onEvent: ChatEventListener, scope: string) {
+  const callbacks = useRef({ onUnauthorized, onEvent });
+  const established = useRef(new Set<Stream>());
+  useLayoutEffect(() => {
+    callbacks.current = { onUnauthorized, onEvent };
+  }, [onUnauthorized, onEvent]);
+
   useEffect(() => {
-    type Stream = "delivery" | "control";
     const reconnects = new Map<Stream, ReturnType<typeof setTimeout>>();
     const controllers = new Map<Stream, AbortController>();
     let disposed = false;
@@ -37,12 +44,20 @@ export function useWorkbenchChatEvents(onUnauthorized: () => void, onEvent: Chat
         const subscribe = stream === "control" ? subscribeControlEvents : subscribeAgentChatEvents;
         await subscribe({
           signal: controller.signal,
-          onUnauthorized,
+          onUnauthorized: () => { if (!disposed) callbacks.current.onUnauthorized(); },
           onEvent(event, data) {
             if (disposed) return;
-            if (stream === "control" && event === "ready") {
-              controlUpdated(null);
-              return;
+            if (event === "ready") {
+              // Initial data is owned by the mounted views. A reconnect can have
+              // missed events, so reconcile that stream once after a real gap.
+              if (!established.current.has(stream)) {
+                established.current.add(stream);
+                return;
+              }
+              if (stream === "control") {
+                controlUpdated(null);
+                return;
+              }
             }
             if (event === "control_updated") {
               // Older servers provide updates on the delivery stream. With the
@@ -52,7 +67,7 @@ export function useWorkbenchChatEvents(onUnauthorized: () => void, onEvent: Chat
             } else if (event === "delivery") {
               dispatchAutomationSync({ refresh: true });
             }
-            onEvent(event, data);
+            callbacks.current.onEvent(event, data);
           },
         });
       } catch (error) {
@@ -61,7 +76,11 @@ export function useWorkbenchChatEvents(onUnauthorized: () => void, onEvent: Chat
           return;
         }
       }
-      if (!disposed) reconnects.set(stream, setTimeout(() => void connect(stream), 2000));
+      if (!disposed) {
+        // Also reconcile if the previous attempt failed before its first frame.
+        established.current.add(stream);
+        reconnects.set(stream, setTimeout(() => void connect(stream), 2000));
+      }
     }
     void connect("control");
     void connect("delivery");
@@ -70,5 +89,5 @@ export function useWorkbenchChatEvents(onUnauthorized: () => void, onEvent: Chat
       for (const controller of controllers.values()) controller.abort();
       for (const reconnect of reconnects.values()) clearTimeout(reconnect);
     };
-  }, [onUnauthorized, onEvent]);
+  }, [scope]);
 }

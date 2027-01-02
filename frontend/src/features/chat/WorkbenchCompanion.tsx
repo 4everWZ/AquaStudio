@@ -73,6 +73,7 @@ export function WorkbenchCompanion({ children, chatVisible, routeKey = "", accou
   const listeners = useRef(new Set<ChatEventListener>());
   const reconciliation = useRef<AbortController | null>(null);
   const previousAccountSignal = useRef(accountSignal);
+  const [accountEpoch, setAccountEpoch] = useState(0);
   const taskScope = useRef("");
   const successUntil = useRef(0);
   const chatActivity = useRef<"idle" | "thinking" | "working">("idle");
@@ -141,8 +142,8 @@ export function WorkbenchCompanion({ children, chatVisible, routeKey = "", accou
       if (!chatVisibleRef.current) refreshIdentity();
     }
     for (const listener of listeners.current) listener(event, data);
-  }, [markChatSuccess, refreshIdentity, refreshStatus, accountSignal, characterId, characterVersion]);
-  useWorkbenchChatEvents(onUnauthorized, handleStream);
+  }, [markChatSuccess, refreshIdentity, refreshStatus]);
+  useWorkbenchChatEvents(onUnauthorized, handleStream, JSON.stringify([characterId, characterVersion, accountEpoch]));
 
   useEffect(() => {
     if (!chatVisible) refreshIdentity();
@@ -153,6 +154,8 @@ export function WorkbenchCompanion({ children, chatVisible, routeKey = "", accou
     const previous = previousAccountSignal.current;
     previousAccountSignal.current = accountSignal;
     if (previous && accountSignal && previous !== accountSignal) {
+      setAccountEpoch((value) => value + 1);
+      setTaskSnapshot(null);
       setIdentity(null);
       successUntil.current = 0;
       refreshIdentity();
@@ -207,7 +210,8 @@ export function WorkbenchCompanion({ children, chatVisible, routeKey = "", accou
     taskSnapshot.character_id === character.character_id &&
     String(taskSnapshot.character_version) === String(character.character_version) ? taskSnapshot.tasks : [];
   const backgroundWorking = useRef(false);
-  useLayoutEffect(() => { backgroundWorking.current = currentTasks.some((task) => task.status === "running"); }, [currentTasks]);
+  const working = currentTasks.some((task) => task.status === "running");
+  useLayoutEffect(() => { backgroundWorking.current = working; }, [working]);
   const notifyChatChanged = useCallback(() => {
     document.dispatchEvent(new Event("operator-chat-changed"));
   }, []);

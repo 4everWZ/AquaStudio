@@ -381,16 +381,22 @@ export function useOperatorChatStream({
     liveSessionAutomation?.emergency,
   ]);
 
+  const attentionRequest = useRef(0);
+  const attentionPending = useRef(false);
   const refreshAttention = useCallback(async () => {
+    const request = ++attentionRequest.current;
+    attentionPending.current = true;
     try {
       const result = await apiGet<"/api/v1/agent/attention", { count?: number }>(
         "/api/v1/agent/attention"
       );
-      if (mountedRef.current) {
+      if (mountedRef.current && request === attentionRequest.current) {
         setAttentionCount(Number(result?.count) || 0);
       }
     } catch {
       // Attention count stays on its last verified value if transient polling fails.
+    } finally {
+      if (request === attentionRequest.current) attentionPending.current = false;
     }
   }, []);
 
@@ -516,7 +522,7 @@ export function useOperatorChatStream({
 
   const refreshCards = useCallback(async () => {
     if (!mountedRef.current || cardRefreshPendingRef.current) return;
-    void refreshAttention();
+    if (!attentionPending.current) void refreshAttention();
 
     const currentTurns = turnsRef.current;
     const timeline = timelineRef.current;
@@ -920,12 +926,13 @@ export function useOperatorChatStream({
   // Initial load + cleanup
   useEffect(() => {
     mountedRef.current = true;
+    const flights = inFlightRef.current;
     void refresh();
     void refreshAttention();
     return () => {
       mountedRef.current = false;
-      for (const flight of inFlightRef.current.values()) flight.controller.abort();
-      inFlightRef.current.clear();
+      for (const flight of flights.values()) flight.controller.abort();
+      flights.clear();
     };
   }, [refresh, refreshAttention]);
 
