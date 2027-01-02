@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { type Metadata, type State, usePlugins } from "./usePlugins";
+import type { Metadata, State, usePlugins } from "./usePlugins";
 import styles from "./PluginsPage.module.css";
 
 type Save = ReturnType<typeof usePlugins>["save"];
@@ -52,8 +52,7 @@ function SchemaFields({ meta, state, save, saving }: {
 const keyOf = (m: Metadata) => m.domain + "." + m.id;
 const healthName = { ready: "正常", degraded: "已降级", disabled: "未启用", error: "故障" };
 
-export function PluginsPage() {
-  const { catalog, failure, refresh, saving, save } = usePlugins();
+export function PluginsPage({ catalog, failure, refresh, saving, save }: ReturnType<typeof usePlugins>) {
   const [query, setQuery] = useState("");
   const [domain, setDomain] = useState("");
   const [status, setStatus] = useState("");

@@ -133,6 +133,19 @@ describe("routes.tsx ManageMemoriesHost & AutomationStatusBridge", () => {
     expect(refreshSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("loads the catalog on entry and cancels the read on exit even while the panel is loading", () => {
+    const requests: AbortSignal[] = [];
+    vi.stubGlobal("fetch", vi.fn((path: string, init: RequestInit) => {
+      if (path === "/api/v1/system/plugins") requests.push(init.signal!);
+      return new Promise<Response>(() => {});
+    }));
+    const view = render(<>{renderWorkbenchRoute(parseHashRoute("#plugins"))}</>);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].aborted).toBe(false);
+    view.unmount();
+    expect(requests[0].aborted).toBe(true);
+  });
+
   it("maps all five live routes and #live-game-panel anchor to LiveFeature", async () => {
     for (const hash of [
       "#live",

@@ -1,15 +1,17 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { WorkbenchCompanion } from "@/features/chat/WorkbenchCompanion";
+import { usePlugins } from "@/features/settings/usePlugins";
 import { prepareRoom } from "@/features/persona/home/loadRoom";
 import type { OpenManageMemoriesDetail } from "@/features/persona/types";
 import { operationsStore } from "@/shared/operations/operationsStore";
 import type { AutomationStatus } from "@/shared/operations/types";
 import type { PageId, ParsedRoute } from "@/shell/navigation";
 
-type Slot = ComponentType<{ route: ParsedRoute }>;
+type RouteProps = { route: ParsedRoute };
+type Slot = { View: ComponentType<RouteProps>; prepare: () => void };
 
-function workspace(load: () => Promise<Slot>) {
-  let request: Promise<{ default: Slot }> | undefined;
+function workspace<Props extends object = RouteProps>(load: () => Promise<ComponentType<Props>>) {
+  let request: Promise<{ default: ComponentType<Props> }> | undefined;
   // Reuse the in-flight CSS + JS import during the initial authentication.
   const routeModule = () => request ??= load().then(component => ({ default: component }));
   return {
@@ -23,7 +25,21 @@ const operations = workspace(() => import("@/features/operations").then(m => m.O
 const live = workspace(() => import("@/features/live/LiveFeature").then(m => m.LiveFeature));
 const persona = workspace(() => import("@/features/persona").then(m => m.PersonaFeature));
 const personalization = workspace(() => import("@/features/persona/PersonalizationPage").then(m => m.PersonalizationPage));
-const plugins = workspace(() => import("@/features/settings/PluginsPage").then(m => m.PluginsPage));
+const pluginPanel = workspace<ReturnType<typeof usePlugins>>(() =>
+  import("@/features/settings/PluginsPage").then(m => m.PluginsPage));
+
+// Start the catalog read on navigation, even when a slow link is still loading
+// the panel. The page owns the read, so navigating away also cancels it.
+function PluginsRoute() {
+  const state = usePlugins();
+  return (
+    <Suspense fallback={<p role="status">正在打开插件管理…</p>}>
+      <pluginPanel.View {...state} />
+    </Suspense>
+  );
+}
+
+const plugins = { View: PluginsRoute, prepare: pluginPanel.prepare };
 const settings = workspace(() => import("@/features/settings").then(m => m.SettingsFeature));
 const replay = workspace(async () => {
   const { ReplayStudio } = await import("@/features/live/replay/ReplayStudio");
@@ -33,7 +49,7 @@ const replay = workspace(async () => {
 const ManageMemoriesModal = lazy(() => import("@/features/persona/ManageMemoriesModal")
   .then(m => ({ default: m.ManageMemoriesModal })));
 
-const slots: Record<PageId, ReturnType<typeof workspace>> = {
+const slots: Record<PageId, Slot> = {
   chat, automation: operations, "automation-records": operations, "automation-settings": operations,
   comments: operations, messages: operations, social: operations, dynamics: operations,
   videos: operations, issues: operations,
