@@ -295,6 +295,7 @@ export function useOperatorChatStream({
   const scopeRef = useRef<string | null>(null);
   const conversationIdRef = useRef<string | null>(null);
   const recentRequestRef = useRef(0);
+  const loadingRecentRef = useRef<number | null>(null);
   const historyPendingRef = useRef(false);
   const cardRefreshPendingRef = useRef(false);
   const inFlightRef = useRef(new Map<string, InFlightState>());
@@ -415,6 +416,7 @@ export function useOperatorChatStream({
 
   const refresh = useCallback(async () => {
     const request = ++recentRequestRef.current;
+    loadingRecentRef.current = request;
     const currentEpoch = epochRef.current;
     try {
       const result = await apiGet<"/api/v1/agent/chat", ChatHistoryResponse>("/api/v1/agent/chat", {
@@ -468,6 +470,8 @@ export function useOperatorChatStream({
       ) {
         setHistoryNote(`对话读取暂不可用：${calmChatMessage(errorMessage(error))}`);
       }
+    } finally {
+      if (loadingRecentRef.current === request) loadingRecentRef.current = null;
     }
   }, [nearEnd, publishHistory, updatePending]);
 
@@ -513,7 +517,6 @@ export function useOperatorChatStream({
   const refreshCards = useCallback(async () => {
     if (!mountedRef.current || cardRefreshPendingRef.current) return;
     void refreshAttention();
-    void refresh();
 
     const currentTurns = turnsRef.current;
     const timeline = timelineRef.current;
@@ -986,7 +989,9 @@ export function useOperatorChatStream({
       }
     }, 2500);
     const historyTimer = setInterval(() => {
-      if (typeof document === "undefined" || !document.hidden) {
+      // Polls must not supersede a slow history response. Scope changes, SSE
+      // deliveries and explicit refreshes still invalidate earlier requests.
+      if (loadingRecentRef.current === null && (typeof document === "undefined" || !document.hidden)) {
         void refresh();
       }
     }, 10000);

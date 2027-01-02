@@ -72,6 +72,40 @@ describe("ChatPage", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows slow history even when several card and history timers fire while loading", async () => {
+    vi.useFakeTimers();
+    let resolveFirst!: (value: Response) => void;
+    const first = new Promise<Response>((resolve) => { resolveFirst = resolve; });
+    let reads = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith("/api/v1/agent/chat?limit=")) {
+        reads++;
+        return reads === 1 ? first : Response.json({ character: "Aqua", turns: [] });
+      }
+      return Response.json({ count: 0 });
+    }));
+    const { container, unmount } = render(
+      <AppSessionProvider value={makeSession()}><ChatPage /></AppSessionProvider>
+    );
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(12000); });
+      expect(reads).toBe(1);
+      await act(async () => {
+        resolveFirst(Response.json({
+          character: "Aqua", character_id: "whale", character_version: 1,
+          turns: [{ request_id: "slow", message: "这条记录", reply_text: "已接续" }],
+        }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(container.querySelector('[data-request-id="slow"]')).not.toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+      expect(reads).toBe(2);
+    } finally {
+      unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("streams stage/delta/done SSE replies, falls back on 405, and preserves request_id on incomplete EOF retry", async () => {
     const chatStreamRequests: Array<{ request_id: string; message: string }> = [];
     let streamBehavior: "sse" | "405" | "eof" | "retry_ok" = "sse";
