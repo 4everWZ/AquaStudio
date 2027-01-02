@@ -37,12 +37,17 @@
 .chatColumn {
   --pet-size: clamp(96px, 14dvh, 124px);
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
   min-width: 0;
   min-height: 0;
 }
 
+.chatColumn:has(:global(.chat-pet-float:not([hidden]) > button:not([hidden]))) :global(.operator-chat-timeline) {
+  border-block-start: var(--pet-size) solid transparent;
+}
+
 .chatRoot :global(.operator-chat-timeline) {
+  grid-area: 1 / 1;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -265,7 +270,7 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.65rem clamp(1rem, 2.5vw, 1.75rem);
+  padding: 4px clamp(1rem, 2.5vw, 1.75rem);
   border-bottom: 1px solid var(--win-border-light);
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(8px);
@@ -281,7 +286,9 @@
   justify-content: center;
   align-items: center;
   flex: none;
-  padding: 0.35rem 0 0.15rem;
+  grid-area: 1 / 1;
+  align-self: start;
+  z-index: 1;
   background: var(--panel);
 }
 

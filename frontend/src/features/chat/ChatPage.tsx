@@ -45,6 +45,20 @@ function ChatContent({ routeTaskId }: { routeTaskId?: string }) {
 
   const sectionRef = useRef<HTMLElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const timeline = timelineRef.current;
+    const column = timeline?.parentElement;
+    if (!column || !timeline) return;
+    // The companion is portalled outside the scrolling feed.
+    const scrollOverPet = (event: WheelEvent) => {
+      if (event.ctrlKey || !(event.target instanceof Element) || !event.target.closest(".chat-pet-float")) return;
+      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? timeline.clientHeight : 1;
+      timeline.scrollTop += event.deltaY * scale;
+    };
+    column.addEventListener("wheel", scrollOverPet, { passive: true });
+    return () => column.removeEventListener("wheel", scrollOverPet);
+  }, []);
   const formRef = useRef<HTMLFormElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const videoIdRef = useRef<HTMLInputElement | null>(null);
