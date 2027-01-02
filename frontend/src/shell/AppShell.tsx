@@ -160,17 +160,10 @@ export function AppShell({
       apiGet<"/api/v1/operations/account", WorkspaceAccount>(
         "/api/v1/operations/account"
       ),
-      apiGet<"/api/v1/operations/discovery/records", { issue_history?: Array<{ unread_occurrences?: number; occurrences?: number }> }>(
-        "/api/v1/operations/discovery/records"
-      ),
+      apiGet("/api/v1/operations/discovery/unread"),
     ]);
     if (results[0].status === "fulfilled") setAccount(results[0].value);
-    if (results[1].status === "fulfilled") {
-      const issues = results[1].value.issue_history || [];
-      setRemoteUnreadIssuesCount(
-        issues.filter((item) => (item.unread_occurrences ?? item.occurrences ?? 1) > 0).length
-      );
-    }
+    if (results[1].status === "fulfilled") setRemoteUnreadIssuesCount(results[1].value);
   }, []);
 
   useEffect(() => {
@@ -255,8 +248,10 @@ export function AppShell({
   // Background poll (skips /api/v1/system/status whenever WS /ws/admin is OPEN)
   useEffect(() => {
     if (!authenticated) return;
+    let polling = false;
     const poll = async () => {
-      if (typeof document !== "undefined" && document.hidden) return;
+      if (polling || (typeof document !== "undefined" && document.hidden)) return;
+      polling = true;
       const tasks: Array<Promise<unknown>> = [];
       if (!wsClientRef.current?.isOpen || !hasStatusRef.current) {
         tasks.push(refreshStatus().catch(() => {}));
@@ -268,6 +263,7 @@ export function AppShell({
         tasks.push(refreshShellBadges());
       }
       await Promise.allSettled(tasks);
+      polling = false;
     };
 
     const interval = setInterval(() => {

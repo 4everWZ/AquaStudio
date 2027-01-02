@@ -377,6 +377,10 @@ def register_browsing_routes(app, browsing, require_admin, *, messages=None, acc
         await browsing.discovery.restore_history_scope()
         return browsing.discovery.status() | {"active_overrides": _overrides_payload(browsing, messages=message_service)}
 
+    @app.get(prefix + "/discovery/unread", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
+    async def automation_discovery_unread() -> int:
+        return browsing.discovery.unread_issue_count()
+
     @app.get(prefix + "/discovery/records", dependencies=deps, responses=ERROR_RESPONSES, tags=["operations"])
     async def automation_discovery_records(recent: bool = False):
         return browsing.discovery.records(recent=recent)

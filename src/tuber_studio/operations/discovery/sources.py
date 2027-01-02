@@ -280,6 +280,24 @@ class BackgroundDiscovery:
                     item["visibility_detail"] = json.loads(item["visibility_detail"])
                 except ValueError:
                     item["visibility_detail"] = None
+        since = store.get("browsing_history_visible_since", 0)
+        sent = [item for item in sent if item["updated_at"] >= since]
+        history = self._issue_history(scope, since)
+        issues = [
+            item | {"total_occurrences": item.get("occurrences", 1), "occurrences": item["unread_occurrences"]}
+            for item in history
+            if item["unread_occurrences"]
+        ]
+        return {"sent": sent, "issues": issues, "issue_history": history, "activity": self.activity(scope)}
+
+    def unread_issue_count(self) -> int:
+        store = self.browsing.store
+        since = store.get("browsing_history_visible_since", 0)
+        history = self._issue_history(self.history_scope(), since)
+        return sum(1 for item in history if item["unread_occurrences"])
+
+    def _issue_history(self, scope, since):
+        store = self.browsing.store
         issues = store.all(
             """SELECT t.id,t.round_id,t.bvid,t.error,t.updated_at,t.status
                FROM browsing_tasks t JOIN browsing_rounds r ON r.id=t.round_id
@@ -311,15 +329,7 @@ class BackgroundDiscovery:
                     "status": "blocked",
                 },
             )
-        since = store.get("browsing_history_visible_since", 0)
-        sent = [item for item in sent if item["updated_at"] >= since]
-        history = issue_history(self.browsing, [item for item in issues if item.get("updated_at", 0) >= since])
-        issues = [
-            item | {"total_occurrences": item.get("occurrences", 1), "occurrences": item["unread_occurrences"]}
-            for item in history
-            if item["unread_occurrences"]
-        ]
-        return {"sent": sent, "issues": issues, "issue_history": history, "activity": self.activity(scope)}
+        return issue_history(self.browsing, [item for item in issues if item.get("updated_at", 0) >= since])
 
     @staticmethod
     def merge_issues(items):

@@ -91,8 +91,8 @@ describe("AppShell", () => {
         if (url.endsWith("/api/v1/operations/account")) {
           return Response.json({ state: "logged_in", profile: { name: "测试号" } });
         }
-        if (url.endsWith("/api/v1/operations/discovery/records")) {
-          return Response.json({ issue_history: [] });
+        if (url.endsWith("/api/v1/operations/discovery/unread")) {
+          return Response.json(0);
         }
         return Response.json({});
       })
@@ -266,8 +266,8 @@ describe("AppShell", () => {
         if (url.endsWith("/api/v1/operations/account")) {
           return Response.json({ state: "logged_in", profile: { name: "测试号" } });
         }
-        if (url.endsWith("/api/v1/operations/discovery/records")) {
-          return Response.json({ issue_history: [{ id: "r1", unread_occurrences: 1 }] });
+        if (url.endsWith("/api/v1/operations/discovery/unread")) {
+          return Response.json(1);
         }
         return Response.json({});
       })
