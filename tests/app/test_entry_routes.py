@@ -161,3 +161,30 @@ def test_workbench_login_hint_follows_session_without_exposing_credentials(setti
         assert client.get("/api/v1/operations/discovery/unread").raise_for_status().json() == len(records["issues"])
         client.post("/api/v1/system/auth/logout").raise_for_status()
         assert "data-studio-login" in client.get("/dafeiyu/").text
+
+
+def test_bundle_encoding_is_negotiated_with_identity_and_range_fallback(settings, tmp_path, monkeypatch):
+    dist = tmp_path / "web_dist"
+    _write_synthetic_web_dist(dist)
+    script = dist / "bundle/client-abcd1234.js"
+    script.write_bytes(b"console.log(1);")
+    encoded = bytes.fromhex("0b0780636f6e736f6c652e6c6f672831293b03")
+    script.with_suffix(".js.br").write_bytes(encoded)
+    monkeypatch.setattr(factory_module, "_default_web_dist", lambda: dist)
+    monkeypatch.setenv("TUBER_WEB_PREFIX", "/dafeiyu")
+    path = "/dafeiyu/static/bundle/" + script.name
+    with TestClient(create_app(settings)) as client:
+        with client.stream("GET", path, headers={"Accept-Encoding": "gzip, br"}) as response:
+            assert response.headers["content-encoding"] == "br"
+            assert response.headers["content-type"] == "text/javascript"
+            assert response.headers["vary"] == "Accept-Encoding"
+            assert "immutable" in response.headers["cache-control"]
+            assert int(response.headers["content-length"]) == len(encoded)
+            tag = response.headers["etag"]
+        plain = client.get(path, headers={"Accept-Encoding": "br;q=0, gzip", "If-None-Match": tag})
+        assert plain.status_code == 200 and plain.content == script.read_bytes()
+        assert plain.headers["vary"] == "Accept-Encoding"
+        assert client.get(path, headers={"Accept-Encoding": "br", "If-None-Match": tag}).status_code == 304
+        part = client.get(path, headers={"Range": "bytes=0-3", "Accept-Encoding": "br"})
+        assert part.status_code == 206 and part.content == b"cons"
+        assert client.get("/static/studio-path.js", headers={"Accept-Encoding": "br"}).status_code == 200

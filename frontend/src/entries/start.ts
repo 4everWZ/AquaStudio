@@ -1,4 +1,5 @@
 import "@/shared/styles/global.css";
+import { beginSession } from "@/shell/sessionBootstrap";
 import { mountLogin } from "@/shell/loginForm";
 
 const root = document.getElementById("root")!;
@@ -13,8 +14,12 @@ function loadWorkspace() {
 
 let workspace: ReturnType<typeof loadWorkspace> | undefined;
 async function openWorkspace() {
+  const initialSession = beginSession();
+  // Attach a rejection handler immediately, even while the shell is downloading.
+  // AppShell consumes this same promise and presents any authentication error.
+  void initialSession.catch(() => {});
   const { mountWorkbench } = await (workspace ??= loadWorkspace());
-  mountWorkbench(root);
+  mountWorkbench(root, initialSession);
 }
 
 if (guest) {

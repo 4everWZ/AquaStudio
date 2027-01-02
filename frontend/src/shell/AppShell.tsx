@@ -13,6 +13,7 @@ import { hasAnyUnsavedChanges } from "@/shared/lib/dirtyRegistry";
 import { emitNotice, errorMessage, subscribeWorkspaceIssues } from "@/shared/lib/errors";
 import styles from "@/shared/styles/workbench.module.css";
 import { ToastNotice } from "@/shared/ui/ToastNotice";
+import { beginSession, readSettings, readStatus, type SessionBootstrap } from "./sessionBootstrap";
 import { LoginGate } from "./LoginGate";
 import {
   PAGE_TITLES,
@@ -38,6 +39,7 @@ export interface AppShellProps {
   renderRoute: (route: ParsedRoute) => ReactNode;
   renderWorkspace?: (route: ParsedRoute, children: ReactNode, accountSignal: string) => ReactNode;
   queryClient?: QueryClient;
+  initialSession?: SessionBootstrap;
 }
 
 function createDefaultQueryClient(): QueryClient {
@@ -91,6 +93,7 @@ export function AppShell({
   renderRoute,
   renderWorkspace = (_route, children) => children,
   queryClient: providedQueryClient,
+  initialSession,
 }: AppShellProps) {
   const [queryClient] = useState(() => providedQueryClient ?? createDefaultQueryClient());
   const [authenticated, setAuthenticated] = useState(false);
@@ -133,13 +136,12 @@ export function AppShell({
   }, [handleUnauthorized]);
 
   const refreshSettings = useCallback(async (): Promise<SystemSettings | null> => {
-    const next = await apiGet<"/api/v1/system/settings", SystemSettings>("/api/v1/system/settings");
+    const next = await readSettings();
     setSettings(next);
     return next;
   }, []);
 
-  const refreshStatus = useCallback(async (): Promise<SystemStatus | null> => {
-    const next = await apiGet<"/api/v1/system/status", SystemStatus>("/api/v1/system/status");
+  const applyStatus = useCallback((next: SystemStatus) => {
     setStatus(next);
     if (next?.automation) {
       setAutomation((prev) => ({
@@ -154,6 +156,8 @@ export function AppShell({
     }
     return next;
   }, []);
+
+  const refreshStatus = useCallback(async () => applyStatus(await readStatus()), [applyStatus]);
 
   const refreshShellBadges = useCallback(async () => {
     const results = await Promise.allSettled([
@@ -173,25 +177,26 @@ export function AppShell({
     return () => window.removeEventListener("tuber:control-sync", sync);
   }, [authenticated, refreshShellBadges]);
 
-  const enterWorkspace = useCallback(async () => {
+  const enterWorkspace = useCallback(async (session = beginSession()) => {
     setBootError("");
-    const [loadedSettings, loadedStatus] = await Promise.all([
-      refreshSettings(),
-      refreshStatus(),
-      characterDisplayStore.refresh().catch((err) => {
-        emitNotice(errorMessage(err), true);
-      }),
-    ]);
+    const [loadedSettings, loadedStatus, display] = await session;
+    try {
+      if ("error" in display) throw display.error;
+      characterDisplayStore.publish(display.value);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) throw error;
+      emitNotice(errorMessage(error), true);
+    }
     setSettings(loadedSettings);
-    setStatus(loadedStatus);
+    applyStatus(loadedStatus);
     setAuthenticated(true);
     setBooting(false);
     void refreshShellBadges();
-  }, [refreshSettings, refreshStatus, refreshShellBadges]);
+  }, [applyStatus, refreshShellBadges]);
 
   useEffect(() => {
     let active = true;
-    enterWorkspace().catch((error) => {
+    enterWorkspace(initialSession).catch((error) => {
       if (!active) return;
       if (!(error instanceof ApiError && error.status === 401)) {
         setBootError(errorMessage(error));
@@ -201,7 +206,7 @@ export function AppShell({
     return () => {
       active = false;
     };
-  }, [enterWorkspace, handleUnauthorized]);
+  }, [enterWorkspace, initialSession, handleUnauthorized]);
 
   // Connect WS /ws/admin when authenticated; suppress duplicate /status polls while OPEN.
   useEffect(() => {

@@ -1,17 +1,13 @@
 import { useSyncExternalStore } from "react";
-import { apiGet, apiPut } from "../api/client";
+import { apiPut } from "../api/client";
+import { PERFORMANCE_PATH, readDisplay, type CharacterDisplaySettings } from "../api/display";
 
-export interface CharacterDisplaySettings {
-  pets_enabled: boolean;
-  avatar_enabled: boolean;
-}
+export type { CharacterDisplaySettings } from "../api/display";
 
 export interface CharacterDisplaySnapshot {
   value: CharacterDisplaySettings | null;
   saving: boolean;
 }
-
-const PERFORMANCE_PATH = "/api/v1/system/settings/performance";
 
 function isValidDisplay(data: unknown): data is CharacterDisplaySettings {
   return (
@@ -64,7 +60,7 @@ export class CharacterDisplayStore {
   async refresh(): Promise<CharacterDisplaySettings | undefined> {
     if (this.saving) return undefined;
     const revision = ++this.revision;
-    const data = await apiGet<typeof PERFORMANCE_PATH, CharacterDisplaySettings>(PERFORMANCE_PATH);
+    const data = await readDisplay();
     if (revision === this.revision) {
       return this.publish(data);
     }

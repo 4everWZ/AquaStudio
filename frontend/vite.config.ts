@@ -1,10 +1,29 @@
+import { writeFileSync } from "node:fs";
 import path from "node:path";
+import { brotliCompressSync, constants } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { frontendDir, hostResolve } from "./vite.host";
 
 const entriesDir = path.resolve(frontendDir, "entries");
 const outDir = path.resolve(frontendDir, "../src/tuber_studio/web_dist");
+
+function precompressBundles(): Plugin {
+  return {
+    name: "studio-brotli",
+    writeBundle(_options, bundle) {
+      for (const asset of Object.values(bundle)) {
+        if (!/^bundle\/.+\.(js|css)$/.test(asset.fileName)) continue;
+        const content = asset.type === "chunk" ? asset.code : asset.source;
+        if (content.length < 1024) continue;
+        const compressed = brotliCompressSync(content, {
+          params: { [constants.BROTLI_PARAM_QUALITY]: 10 },
+        });
+        writeFileSync(path.join(outDir, asset.fileName + ".br"), compressed);
+      }
+    },
+  };
+}
 
 function flattenEntriesAndRelativeStaticBase(): Plugin {
   return {
@@ -33,7 +52,7 @@ export default defineConfig(({ command }) => ({
   root: frontendDir,
   publicDir: path.resolve(frontendDir, "public"),
   base: command === "build" ? "static/" : "/",
-  plugins: [react(), ...(command === "build" ? [flattenEntriesAndRelativeStaticBase()] : [])],
+  plugins: [react(), ...(command === "build" ? [flattenEntriesAndRelativeStaticBase(), precompressBundles()] : [])],
   resolve: hostResolve,
   server: {
     host: "127.0.0.1",

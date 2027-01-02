@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { apiGet } from "@/shared/api/client";
 import { useAppSession } from "@/shared/hooks/useAppSession";
 import { registerDirtySource, clearDirtyRegistry } from "@/shared/lib/dirtyRegistry";
+import { beginSession } from "./sessionBootstrap";
 import { AppShell } from "./AppShell";
 
 class FakeWebSocket {
@@ -45,6 +46,7 @@ describe("AppShell", () => {
   it("authenticates into Aqua Studio workspace, toggles collapsible sidebar, forwards automation events, enforces dirty guard, and falls back to LoginGate on 401", async () => {
     let return401 = false;
     let ledgerRequests = 0;
+    const requests: string[] = [];
     let lastSocket: FakeWebSocket | null = null;
     class TrackingWebSocket extends FakeWebSocket {
       constructor(url: string) {
@@ -65,6 +67,7 @@ describe("AppShell", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        requests.push(url);
         if (return401) {
           return new Response(JSON.stringify({ code: "UNAUTHORIZED", message: "过期", details: null }), {
             status: 401,
@@ -99,7 +102,8 @@ describe("AppShell", () => {
     );
 
     try {
-      render(<AppShell
+      const initialSession = beginSession();
+      render(<AppShell initialSession={initialSession}
         renderRoute={(route) => <div data-testid="route-slot">{route.page}</div>}
         renderWorkspace={(_route, children) => <TestWorkspace>{children}</TestWorkspace>}
       />);
@@ -109,6 +113,9 @@ describe("AppShell", () => {
       });
 
       expect(document.title).toBe("对话与脉冲 · Aqua Studio");
+      for (const path of ["system/settings", "system/status", "system/settings/performance"]) {
+        expect(requests.filter(url => url.endsWith("/api/v1/" + path))).toHaveLength(1);
+      }
       const workspaceOwner = screen.getByTestId("workspace-owner");
       expect(workspaceOwner).toHaveAttribute("data-authenticated", "true");
       await act(async () => { window.location.hash = "#settings"; });

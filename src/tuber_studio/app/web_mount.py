@@ -4,6 +4,33 @@ import re
 from html import escape
 
 from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
+from starlette.exceptions import HTTPException
+
+
+class WorkbenchFiles(StaticFiles):
+    """Serve build-time Brotli variants without changing Vite URLs or private APIs."""
+
+    async def get_response(self, path, scope):
+        if not path.endswith((".js", ".css")):
+            return await super().get_response(path, scope)
+        headers = Headers(scope=scope)
+        encodings = headers.get("accept-encoding", "").lower().split(",")
+        if "range" not in headers and any(item.strip() == "br" for item in encodings):
+            try:
+                response = await super().get_response(path + ".br", scope)
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
+            else:
+                response.headers["Content-Encoding"] = "br"
+                response.headers["Content-Type"] = "text/javascript" if path.endswith(".js") else "text/css"
+                response.headers.add_vary_header("Accept-Encoding")
+                return response
+        response = await super().get_response(path, scope)
+        response.headers.add_vary_header("Accept-Encoding")
+        return response
 
 
 class WebMount:

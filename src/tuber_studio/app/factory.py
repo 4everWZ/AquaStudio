@@ -62,7 +62,7 @@ from .routes.replays import register_replay_routes
 from .routes.resources import register_resource_routes
 from .routes.social import register_social_routes
 from .runtime import Runtime
-from .web_mount import WebMount
+from .web_mount import WebMount, WorkbenchFiles
 
 
 def _default_web_dist() -> Path:
@@ -93,7 +93,7 @@ def register_all_routes(
     web_dist = _default_web_dist()
     if mount_static:
         if web_dist.is_dir():
-            app.mount("/static", StaticFiles(directory=web_dist), name="static")
+            app.mount("/static", WorkbenchFiles(directory=web_dist), name="static")
         assets_dir = settings.root / "assets"
         if assets_dir.is_dir():
             app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
