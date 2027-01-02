@@ -1,16 +1,13 @@
 """Turn routing classifiers for text chat turns and signed voice utterances."""
 
-import asyncio
 import re
 import time
-from contextlib import nullcontext
 
 import httpx
 from fastapi import HTTPException
 
 from ....core.errors import ContextWindowExceeded
-from ....core.identity import without_model_identity
-from ....core.turns import model_request_guard
+from ...owner_model import routing_generation
 from ...voice.work import classify as route_voice_utterance  # noqa: F401
 from ..context import ChatContext
 from ..models import (
@@ -83,17 +80,15 @@ async def route_chat_turn(context: ChatContext, char, account, request_id, data,
         started = time.monotonic()
         if report:
             report("routing")
-        slot = getattr(runtime, "chat_routing_generation", nullcontext)
         try:
-            async with slot(), asyncio.timeout(45):
-                with without_model_identity(), model_request_guard(verify):
-                    if getattr(client, "_accepts_studio_dialogue", False):
-                        options["studio_dialogue"] = True
-                    elif callable(getattr(client, "count_input_tokens", None)):
-                        messages = await runtime.operation_context.prepare_dialogue(char, client, messages, options)
-                    verify()
-                    reply = await client(input=messages, **options)
-                    verify()
+            async with routing_generation(runtime, client, verify):
+                if getattr(client, "_accepts_studio_dialogue", False):
+                    options["studio_dialogue"] = True
+                elif callable(getattr(client, "count_input_tokens", None)):
+                    messages = await runtime.operation_context.prepare_dialogue(char, client, messages, options)
+                verify()
+                reply = await client(input=messages, **options)
+                verify()
         except ContextWindowExceeded as error:
             raise HTTPException(422, str(error)) from error
         except HTTPException:

@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import json
 import re
-from contextlib import nullcontext
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -16,10 +14,10 @@ from ...core.control_plane import (
     ControlOp,
     ControlScope,
 )
-from ...core.identity import without_model_identity
 from ...core.store import dump
 from ...live.facade import live_facade
 from ...operations import facade as ops_facade
+from ..owner_model import chat_model_provider, routing_client, routing_generation
 from .registry import ControlRegistry
 from .schedule_payload import create_schedule_payload
 
@@ -60,31 +58,6 @@ _T2_FALLBACK_PATTERNS: tuple[tuple[re.Pattern[str], str, str], ...] = (
 
 class ControlClarificationNeeded(ValueError):
     """Raised when Stage-2 cannot unambiguously map a message to control ops."""
-
-
-def _chat_model_provider(runtime: Any) -> Any:
-    fn = getattr(runtime, "foreground_chat_llm", None)
-    if callable(fn):
-        return fn()
-    return getattr(runtime, "chat_llm", None) or getattr(runtime, "llm", None)
-
-
-def _routing_client(runtime: Any) -> Any:
-    provider = _chat_model_provider(runtime)
-    if not getattr(provider, "uses_model_card", False):
-        return None
-    tasks = getattr(runtime, "tasks", None)
-    get_client = getattr(tasks, "responses_client", None)
-    if not callable(get_client):
-        return None
-    client = get_client()
-    if client is None:
-        return None
-    if getattr(client, "_requires_omni_key", False):
-        settings = getattr(runtime, "settings", None)
-        if not settings or not settings.provider_key("omni"):
-            return None
-    return client
 
 
 def infer_control_scope(
@@ -839,23 +812,21 @@ async def compile_control_batch(
         {"role": "user", "content": dump(user_payload)},
     ]
 
-    client = _routing_client(runtime)
+    client = routing_client(runtime)
     if client is not None:
         tool = _compiler_tool(selected_domains)
-        slot = getattr(runtime, "chat_routing_generation", nullcontext)
-        async with slot(), asyncio.timeout(45):
-            with without_model_identity():
-                reply = await client(
-                    input=messages,
-                    tools=[tool],
-                    tool_choice="required",
-                    parallel_tool_calls=False,
-                    max_output_tokens=1024,
-                    store=False,
-                    thinking=True,
-                    thinking_budget_tokens=160,
-                    temperature=0.0,
-                )
+        async with routing_generation(runtime, client):
+            reply = await client(
+                input=messages,
+                tools=[tool],
+                tool_choice="required",
+                parallel_tool_calls=False,
+                max_output_tokens=1024,
+                store=False,
+                thinking=True,
+                thinking_budget_tokens=160,
+                temperature=0.0,
+            )
         calls = getattr(reply, "calls", None) or ()
         if len(calls) != 1 or calls[0].name != "emit_control_batch":
             return _deterministic_fallback_compile(
@@ -884,7 +855,7 @@ async def compile_control_batch(
             raise ControlClarificationNeeded("没有匹配到可执行的控制项，请说明具体的预设或设置名称。")
         return batch
 
-    provider = _chat_model_provider(runtime)
+    provider = chat_model_provider(runtime)
     gen_assistant = getattr(provider, "generate_assistant_json", None)
     if callable(gen_assistant):
         schema = _compiler_tool(selected_domains)["parameters"] | {"title": "ControlBatch"}

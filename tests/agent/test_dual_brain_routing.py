@@ -185,7 +185,11 @@ async def test_background_router_uses_chat_lane_and_releases_before_foreground_d
             yield
         lifecycle.append("exit_front_op")
 
+    async def prepare_routing():
+        lifecycle.append("ready")
+
     async def fake_router(**kwargs):
+        assert lifecycle[-1] == "ready"
         router_calls.append(kwargs)
         assert not runtime.generation_lock.locked()
         return ResponseTurn("resp_1", (FunctionCall("c1", "chat", {}),), "", {"usage": {"input_tokens": 50, "output_tokens": 10}})
@@ -197,6 +201,7 @@ async def test_background_router_uses_chat_lane_and_releases_before_foreground_d
             on_content("在这里。")
         return "在这里。"
 
+    fake_router.prepare_routing = prepare_routing
     monkeypatch.setattr(runtime, "chat_routing_generation", tracked_route_slot)
     monkeypatch.setattr(runtime, "operator_generation", tracked_op_async_slot)
     monkeypatch.setattr(runtime.llm, "uses_model_card", True, raising=False)
@@ -208,7 +213,7 @@ async def test_background_router_uses_chat_lane_and_releases_before_foreground_d
         reply = (await client.post(CHAT, json={"request_id": str(uuid4()), "message": "聊聊海浪"})).raise_for_status().json()
         assert reply["reply_text"] == "在这里。"
 
-    assert lifecycle == ["enter_chat_route", "exit_chat_route", "enter_front_op", "exit_front_op"]
+    assert lifecycle == ["enter_chat_route", "ready", "exit_chat_route", "enter_front_op", "exit_front_op"]
     req, = router_calls
     assert req["thinking"] is True
     assert req["thinking_budget_tokens"] == 160

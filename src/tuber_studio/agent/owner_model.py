@@ -1,6 +1,7 @@
 """Structured operator requests share the same gateway, budget and foreground priority."""
 
 import asyncio
+from contextlib import asynccontextmanager, nullcontext
 
 import httpx
 from fastapi import HTTPException
@@ -14,7 +15,7 @@ from ..core.turns import model_request_guard
 def chat_model_provider(runtime):
     """Resolve foreground text chat provider (9B /llm/v1 in runtime; test doubles preserved)."""
     fn = getattr(runtime, "foreground_chat_llm", None)
-    return fn() if callable(fn) else (getattr(runtime, "chat_llm", None) or runtime.llm)
+    return fn() if callable(fn) else (getattr(runtime, "chat_llm", None) or getattr(runtime, "llm", None))
 
 
 def text_generation_slot(runtime):
@@ -66,3 +67,20 @@ def routing_client(runtime):
         if not settings or not settings.provider_key("omni"):
             return None
     return client
+
+
+@asynccontextmanager
+async def routing_generation(runtime, client, verify=None):
+    """Keep an on-demand gateway wake-up outside the routing inference budget."""
+    slot = getattr(runtime, "chat_routing_generation", nullcontext)
+    async with slot():
+        with without_model_identity(), model_request_guard(verify):
+            prepare = getattr(client, "prepare_routing", None)
+            if callable(prepare):
+                if verify:
+                    verify()
+                await prepare()
+                if verify:
+                    verify()
+            async with asyncio.timeout(45):
+                yield

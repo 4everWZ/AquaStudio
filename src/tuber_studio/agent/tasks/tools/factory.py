@@ -375,6 +375,12 @@ def create_task_runtime(runtime, store, browsing, *, registrars=()):
             with model_request_guard(generation_guard):
                 return await client.create(input, defer_queue_busy=False, **options)
 
+    async def prepare_routing():
+        if runtime.settings.data["omni"].get("context_source") == "model_card":
+            async with ResponsesClient.from_settings(runtime.settings) as client:
+                await client.context_window()
+
+    respond.prepare_routing = prepare_routing
     respond._requires_omni_key = True
     respond._accepts_studio_task = True
     respond._accepts_studio_dialogue = True
