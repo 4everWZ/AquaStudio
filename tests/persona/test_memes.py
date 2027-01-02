@@ -235,11 +235,25 @@ async def test_expired_pin_does_not_block_explicit_deletion(catalog, image, stor
     assert catalog.delete(asset["asset_id"])["deleted"]
 
 
-async def test_bootstrap_preserves_disabled_deleted_preferences_and_original_files(catalog, settings, store):
+async def test_bootstrap_preserves_disabled_deleted_preferences_and_original_files(catalog, settings, store, monkeypatch):
     if not catalog.inspector.binary:
         pytest.skip("真实ffprobe未安装")
     original = {p.name: p.read_bytes() for p in (settings.root / "assets/whale").glob("*.gif")}
+    inspect = catalog.inspector.inspect
+    active = peak = 0
+
+    async def track_decoder(content):
+        nonlocal active, peak
+        active += 1
+        peak = max(active, peak)
+        try:
+            return await inspect(content)
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(catalog.inspector, "inspect", track_decoder)
     rows = await catalog.seed_existing()
+    assert 1 < peak <= 3 and active == 0
     gifs = [row for row in rows if row["animated"] and not row["enabled"]]
     new_clips = [row for row in rows if row["animated"] and row["enabled"]]
     reactions = [row for row in rows if not row["animated"]]

@@ -1,5 +1,5 @@
 :global(.win-main-shell:has(.operator-chat:not([hidden]))) {
-  height: var(--operator-chat-height, 100dvh);
+  height: min(100dvh, var(--operator-chat-height, 100dvh));
   min-height: 0;
   overflow: hidden;
 }

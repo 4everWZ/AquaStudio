@@ -195,7 +195,7 @@ class MemeProvider(Protocol):
     def undo_rejection(self, sha256, *, owner) -> bool: ...
 
 
-_BUNDLED_BATCH = 3
+_BUNDLED_WORKERS = 3
 
 
 class MemeCatalog(GalleryCuration):
@@ -204,7 +204,7 @@ class MemeCatalog(GalleryCuration):
         self.directory = settings.runtime / "memes"
         self.library = self.directory / "library"
         self._safe_directory()
-        self.inspector = ImageInspector(concurrency=_BUNDLED_BATCH)
+        self.inspector = ImageInspector(concurrency=_BUNDLED_WORKERS)
         self.lock, self.upload_gate = asyncio.Lock(), asyncio.Lock()
         self.store.db.executescript("""
             CREATE TABLE IF NOT EXISTS meme_assets(
@@ -571,74 +571,77 @@ class MemeCatalog(GalleryCuration):
             + "。底层社区参考见项目素材清单，包含第三方来源。",
         }
 
+        workers = asyncio.Semaphore(_BUNDLED_WORKERS)
+
         async def inspect_new(preset):
             asset_id = "meme_" + uuid5(NAMESPACE_URL, "tuber-studio:existing-whale-meme:" + preset["id"]).hex
             if self.store.one("SELECT 1 FROM meme_assets WHERE asset_id=?", (asset_id,)):
                 return asset_id, None
             try:
-                content = _file_bytes(preset["file"])
-                return asset_id, (content, await self.inspector.inspect(content))
+                async with workers:
+                    content = _file_bytes(preset["file"])
+                    info = await self.inspector.inspect(content)
+                    dhash = await asyncio.to_thread(compute_dhash, content)
+                    return asset_id, (info, len(content), hashlib.sha256(content).hexdigest(), dhash)
             except (FileNotFoundError, ValueError) as error:
                 reason = "缺少图片文件，未登记" if isinstance(error, FileNotFoundError) else str(error)
-                raise ValueError(f"内置表情「{preset['title']}」（{preset['file'].name}）：{reason}") from error
+                return ValueError(f"内置表情「{preset['title']}」（{preset['file'].name}）：{reason}")
 
         # Bound both decoder processes and retained originals. Commit in manifest order.
-        for offset in range(0, len(presets), _BUNDLED_BATCH):
-            batch = presets[offset:offset + _BUNDLED_BATCH]
-            async with self.lock:
-                checks = await asyncio.gather(*(inspect_new(p) for p in batch), return_exceptions=True)
-                for preset, checked in zip(batch, checks, strict=True):
-                    if isinstance(checked, BaseException):
-                        raise checked
-                    asset_id, decoded = checked
-                    entry = preset["entry"]
-                    if "credit" in entry:
-                        credit = credits[entry["credit"]]
-                        license = credit["license"]
-                        kind = "licensed_pack"
-                    else:
-                        if not entry["source"].startswith(f"{attribution['repository']}/blob/{attribution['revision']}/"):
-                            raise ValueError("其他来源的内置表情须登记自己的作者、修订与许可")
-                        credit, license, kind = attribution, pet_license, "existing_user_assets"
-                    source = {
-                        "kind": kind,
-                        "author": credit["author"],
-                        "url": entry["source"],
-                        "revision": credit["revision"],
-                        "note": entry.get("note") or "项目现有素材，保留登记时的图像字节。",
-                    }
-                    labels = MemeLabels(tags=entry.get("tags", []), description=entry.get("description", ""))
-                    existing = self.store.one(ASSET_SELECT + "WHERE a.asset_id=?", (asset_id,))
-                    if existing is None and decoded is not None:
-                        content, info = decoded
-                        info.pop("extension")
-                        self._insert(
-                            asset_id,
-                            preset["title"],
-                            preset["emotions"],
-                            hashlib.sha256(content).hexdigest(),
-                            "existing_user_assets",
-                            preset["storage_name"],
-                            info,
-                            len(content),
-                            source,
-                            license,
-                            preset["enabled"],
-                            labels,
-                            dhash=compute_dhash(content),
-                        )
-                    elif existing and not existing["deleted"]:
-                        if existing["tags"] is None:
-                            self.update_labels(asset_id, labels, manual=False)
-                        if not (existing.get("dhash") or "") or existing["dhash"].count(":") == 1:
-                            try:
-                                content = _file_bytes(preset["file"])
-                                self.store.execute(
-                                    "UPDATE meme_assets SET dhash=? WHERE asset_id=?",
-                                    (compute_dhash(content), asset_id),
-                                )
-                            except (OSError, ValueError):
-                                pass
+        async with self.lock:
+            checks = await asyncio.gather(*(inspect_new(p) for p in presets), return_exceptions=True)
+            for preset, checked in zip(presets, checks, strict=True):
+                if isinstance(checked, BaseException):
+                    raise checked
+                asset_id, decoded = checked
+                entry = preset["entry"]
+                if "credit" in entry:
+                    credit = credits[entry["credit"]]
+                    license = credit["license"]
+                    kind = "licensed_pack"
+                else:
+                    if not entry["source"].startswith(f"{attribution['repository']}/blob/{attribution['revision']}/"):
+                        raise ValueError("其他来源的内置表情须登记自己的作者、修订与许可")
+                    credit, license, kind = attribution, pet_license, "existing_user_assets"
+                source = {
+                    "kind": kind,
+                    "author": credit["author"],
+                    "url": entry["source"],
+                    "revision": credit["revision"],
+                    "note": entry.get("note") or "项目现有素材，保留登记时的图像字节。",
+                }
+                labels = MemeLabels(tags=entry.get("tags", []), description=entry.get("description", ""))
+                existing = self.store.one(ASSET_SELECT + "WHERE a.asset_id=?", (asset_id,))
+                if existing is None and decoded is not None:
+                    info, size, digest, dhash = decoded
+                    info.pop("extension")
+                    self._insert(
+                        asset_id,
+                        preset["title"],
+                        preset["emotions"],
+                        digest,
+                        "existing_user_assets",
+                        preset["storage_name"],
+                        info,
+                        size,
+                        source,
+                        license,
+                        preset["enabled"],
+                        labels,
+                        dhash=dhash,
+                    )
+                elif existing and not existing["deleted"]:
+                    if existing["tags"] is None:
+                        self.update_labels(asset_id, labels, manual=False)
+                    if not (existing.get("dhash") or "") or existing["dhash"].count(":") == 1:
+                        try:
+                            content = _file_bytes(preset["file"])
+                            self.store.execute(
+                                "UPDATE meme_assets SET dhash=? WHERE asset_id=?",
+                                (compute_dhash(content), asset_id),
+                            )
+                        except (OSError, ValueError):
+                            pass
         for row in self.store.all("SELECT * FROM meme_assets WHERE deleted=0 AND (dhash IS NULL OR dhash='' OR length(dhash)=33)"):
             try:
                 content = _file_bytes(self._path(row))
